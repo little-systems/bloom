@@ -48,10 +48,13 @@ function Elapsed({ started, ended }: { started: number; ended?: number }) {
 
 export function AgentAlert({
 	alert,
-	onWidthChange
+	onWidthChange,
+	clock
 }: {
 	alert: Alert & { started?: number; received?: number };
 	onWidthChange?: (width: number) => void;
+	/** The notch's formatted time; shown in place of the elapsed time when set. */
+	clock?: string;
 }) {
 	useTranslation();
 	const isPresent = useIsPresent();
@@ -96,10 +99,17 @@ export function AgentAlert({
 				</div>
 				<span className="agent-activity-status">{label}</span>
 			</div>
-			<Elapsed
-				started={alert.started ?? fallbackStart}
-				ended={working ? undefined : (alert.received ?? fallbackStart)}
-			/>
+			{clock !== undefined ? (
+				// Same class as the elapsed time, so the width measurement covers it.
+				<span className="agent-elapsed" aria-hidden="true">
+					{clock}
+				</span>
+			) : (
+				<Elapsed
+					started={alert.started ?? fallbackStart}
+					ended={working ? undefined : (alert.received ?? fallbackStart)}
+				/>
+			)}
 		</motion.div>
 	);
 }

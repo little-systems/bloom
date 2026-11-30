@@ -4380,6 +4380,7 @@ function App() {
 											key={`${agentAlert.agent}:${agentAlert.session}`}
 											alert={agentAlert}
 											onWidthChange={setAgentActivityFitWidth}
+											clock={time}
 										/>
 									)}
 								</AnimatePresence>
