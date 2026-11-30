@@ -38,6 +38,7 @@ import { ShelfTypeIcon } from "./components/ShelfTypeIcon";
 import { WifiPanel } from "./components/WifiPanel";
 import { BluetoothPanel } from "./components/BluetoothPanel";
 import { AudioOutputPanel } from "./components/AudioOutputPanel";
+import { TrayAppsPanel } from "./components/TrayAppsPanel";
 import { DeviceArt, DeviceArtDefs } from "./devices/DeviceArt";
 import { deviceArtFor } from "./devices/deviceArtFor";
 import { deviceLookFor } from "./devices/deviceLooks";
@@ -454,6 +455,7 @@ type BloomMode =
 	| "wifi"
 	| "bluetooth"
 	| "audio-output"
+	| "tray"
 	| "devices"
 	| "device";
 
@@ -1702,6 +1704,7 @@ function App() {
 			prev === "wifi" ||
 			prev === "bluetooth" ||
 			prev === "audio-output" ||
+			prev === "tray" ||
 			prev === "devices"
 				? restingModeRef.current
 				: prev
@@ -3154,7 +3157,12 @@ function App() {
 		if (isCalendarMode) return 480;
 		if (bloomMode === "shelf") return 380;
 		if (bloomMode === "command-center" && isOpen) return COMMAND_CENTER_WIDTH;
-		if (bloomMode === "wifi" || bloomMode === "bluetooth" || bloomMode === "audio-output")
+		if (
+			bloomMode === "wifi" ||
+			bloomMode === "bluetooth" ||
+			bloomMode === "audio-output" ||
+			bloomMode === "tray"
+		)
 			return COMMAND_CENTER_WIDTH;
 		if (bloomMode === "devices") return 350;
 		if (showMusicOnStatusHover) {
@@ -3201,7 +3209,12 @@ function App() {
 		if (bloomMode === "devices") {
 			return devicesPanelHeight;
 		}
-		if (bloomMode === "wifi" || bloomMode === "bluetooth" || bloomMode === "audio-output")
+		if (
+			bloomMode === "wifi" ||
+			bloomMode === "bluetooth" ||
+			bloomMode === "audio-output" ||
+			bloomMode === "tray"
+		)
 			return 300;
 		if (bloomMode === "status") return 36;
 		if (isMusicMode && isOpen) {
@@ -3990,6 +4003,21 @@ function App() {
 									)}
 								</AnimatePresence>
 
+								{/* Tray apps, opened from the controls panel's tray button */}
+								<AnimatePresence>
+									{bloomMode === "tray" && (
+										<motion.div
+											key="tray-view"
+											initial={{ opacity: 0 }}
+											animate={{ opacity: 1 }}
+											exit={{ opacity: 0, filter: "blur(4px)", transition: { duration: 0.1 } }}
+											transition={{ type: "spring", stiffness: 400, damping: 30 }}
+										>
+											<TrayAppsPanel onBack={() => setBloomMode("command-center")} />
+										</motion.div>
+									)}
+								</AnimatePresence>
+
 								{/* Connected devices: everything connected, with its battery, by priority */}
 								<AnimatePresence>
 									{bloomMode === "devices" && (
@@ -4187,9 +4215,13 @@ function App() {
 													className="cc-circular-btn"
 													onClick={(e) => {
 														e.stopPropagation();
+														setBloomMode("tray");
+													}}
+													onContextMenu={(e) => {
+														e.preventDefault();
 														openSystemTray(e);
 													}}
-													title={t("notch.commandCenter.systemTray")}
+													title={t("ui.app.trayButtonHint")}
 												>
 													<TrayIcon />
 												</button>

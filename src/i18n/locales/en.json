@@ -343,7 +343,8 @@
 			"copiedToClipboard": "Copied to clipboard",
 			"fileNoLongerExistsRemovedFromShelf": "File no longer exists — removed from shelf",
 			"couldnTOpenTheFile": "Couldn't open the file",
-			"audioOutputs": "Sound outputs"
+			"audioOutputs": "Sound outputs",
+			"trayButtonHint": "Background apps (right-click for the Windows tray)"
 		},
 		"bluetoothPanel": {
 			"type": "Type ",
@@ -693,6 +694,14 @@
 			"notFound": "This output is no longer available",
 			"failed": "Couldn't switch to this output",
 			"moreSoundSettings": "More sound settings"
+		},
+		"trayPanel": {
+			"title": "Background apps",
+			"backToControls": "Back to controls",
+			"noApps": "No apps in the tray",
+			"tileHint": "{{name}}: click to open, right-click for its menu",
+			"couldNotOpen": "Couldn't open {{name}}",
+			"openWindowsTray": "Open the Windows tray"
 		}
 	},
 	"preview": {

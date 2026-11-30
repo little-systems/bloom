@@ -429,6 +429,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.app.fileNoLongerExistsRemovedFromShelf` | File no longer exists — removed from shelf |
 | `ui.app.couldnTOpenTheFile` | Couldn't open the file |
 | `ui.app.audioOutputs` | Sound outputs |
+| `ui.app.trayButtonHint` | Background apps (right-click for the Windows tray) |
 
 ## Bluetooth panel
 
@@ -841,6 +842,17 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.audioOutputPanel.notFound` | This output is no longer available |
 | `ui.audioOutputPanel.failed` | Couldn't switch to this output |
 | `ui.audioOutputPanel.moreSoundSettings` | More sound settings |
+
+## Tray Panel
+
+| Reference key | English text |
+| --- | --- |
+| `ui.trayPanel.title` | Background apps |
+| `ui.trayPanel.backToControls` | Back to controls |
+| `ui.trayPanel.noApps` | No apps in the tray |
+| `ui.trayPanel.tileHint` | {{name}}: click to open, right-click for its menu |
+| `ui.trayPanel.couldNotOpen` | Couldn't open {{name}} |
+| `ui.trayPanel.openWindowsTray` | Open the Windows tray |
 
 ## Settings previews
 
