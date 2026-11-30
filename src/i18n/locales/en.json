@@ -342,7 +342,8 @@
 			"shelfIsFullAddedRoomOfValue2Items": "Shelf is full — added {{room}} of {{value2}} items",
 			"copiedToClipboard": "Copied to clipboard",
 			"fileNoLongerExistsRemovedFromShelf": "File no longer exists — removed from shelf",
-			"couldnTOpenTheFile": "Couldn't open the file"
+			"couldnTOpenTheFile": "Couldn't open the file",
+			"audioOutputs": "Sound outputs"
 		},
 		"bluetoothPanel": {
 			"type": "Type ",
@@ -681,6 +682,17 @@
 			"powerModeValue1": "Power mode: {{value1}}",
 			"energySaverIsOn": "Energy saver is on",
 			"batteryHealthValue1OfOriginalCapacity": "Battery health: {{value1}}% of original capacity"
+		},
+		"audioOutputPanel": {
+			"title": "Sound output",
+			"backToControls": "Back to controls",
+			"inUse": "In use",
+			"clickToSwitch": "Click to switch",
+			"switching": "Switching…",
+			"noOutputs": "No sound outputs found",
+			"notFound": "This output is no longer available",
+			"failed": "Couldn't switch to this output",
+			"moreSoundSettings": "More sound settings"
 		}
 	},
 	"preview": {

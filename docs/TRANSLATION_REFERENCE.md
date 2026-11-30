@@ -428,6 +428,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.app.copiedToClipboard` | Copied to clipboard |
 | `ui.app.fileNoLongerExistsRemovedFromShelf` | File no longer exists — removed from shelf |
 | `ui.app.couldnTOpenTheFile` | Couldn't open the file |
+| `ui.app.audioOutputs` | Sound outputs |
 
 ## Bluetooth panel
 
@@ -826,6 +827,20 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.batteryTooltip.powerModeValue1` | Power mode: {{value1}} |
 | `ui.batteryTooltip.energySaverIsOn` | Energy saver is on |
 | `ui.batteryTooltip.batteryHealthValue1OfOriginalCapacity` | Battery health: {{value1}}% of original capacity |
+
+## Audio Output Panel
+
+| Reference key | English text |
+| --- | --- |
+| `ui.audioOutputPanel.title` | Sound output |
+| `ui.audioOutputPanel.backToControls` | Back to controls |
+| `ui.audioOutputPanel.inUse` | In use |
+| `ui.audioOutputPanel.clickToSwitch` | Click to switch |
+| `ui.audioOutputPanel.switching` | Switching… |
+| `ui.audioOutputPanel.noOutputs` | No sound outputs found |
+| `ui.audioOutputPanel.notFound` | This output is no longer available |
+| `ui.audioOutputPanel.failed` | Couldn't switch to this output |
+| `ui.audioOutputPanel.moreSoundSettings` | More sound settings |
 
 ## Settings previews
 

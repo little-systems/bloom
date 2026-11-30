@@ -37,6 +37,7 @@ import { EdgeSurface } from "./components/EdgeSurface";
 import { ShelfTypeIcon } from "./components/ShelfTypeIcon";
 import { WifiPanel } from "./components/WifiPanel";
 import { BluetoothPanel } from "./components/BluetoothPanel";
+import { AudioOutputPanel } from "./components/AudioOutputPanel";
 import { DeviceArt, DeviceArtDefs } from "./devices/DeviceArt";
 import { deviceArtFor } from "./devices/deviceArtFor";
 import { deviceLookFor } from "./devices/deviceLooks";
@@ -452,6 +453,7 @@ type BloomMode =
 	| "shelf"
 	| "wifi"
 	| "bluetooth"
+	| "audio-output"
 	| "devices"
 	| "device";
 
@@ -1699,6 +1701,7 @@ function App() {
 			prev === "shelf" ||
 			prev === "wifi" ||
 			prev === "bluetooth" ||
+			prev === "audio-output" ||
 			prev === "devices"
 				? restingModeRef.current
 				: prev
@@ -3151,7 +3154,8 @@ function App() {
 		if (isCalendarMode) return 480;
 		if (bloomMode === "shelf") return 380;
 		if (bloomMode === "command-center" && isOpen) return COMMAND_CENTER_WIDTH;
-		if (bloomMode === "wifi" || bloomMode === "bluetooth") return COMMAND_CENTER_WIDTH;
+		if (bloomMode === "wifi" || bloomMode === "bluetooth" || bloomMode === "audio-output")
+			return COMMAND_CENTER_WIDTH;
 		if (bloomMode === "devices") return 350;
 		if (showMusicOnStatusHover) {
 			return 170 + (settingsVisualizerEnabled ? 30 : 0);
@@ -3197,7 +3201,8 @@ function App() {
 		if (bloomMode === "devices") {
 			return devicesPanelHeight;
 		}
-		if (bloomMode === "wifi" || bloomMode === "bluetooth") return 300;
+		if (bloomMode === "wifi" || bloomMode === "bluetooth" || bloomMode === "audio-output")
+			return 300;
 		if (bloomMode === "status") return 36;
 		if (isMusicMode && isOpen) {
 			const hasProgressBar = (mediaInfo.duration_ms ?? 0) > 0;
@@ -3970,6 +3975,21 @@ function App() {
 									)}
 								</AnimatePresence>
 
+								{/* Sound outputs, opened from the controls panel's volume row */}
+								<AnimatePresence>
+									{bloomMode === "audio-output" && (
+										<motion.div
+											key="audio-output-view"
+											initial={{ opacity: 0 }}
+											animate={{ opacity: 1 }}
+											exit={{ opacity: 0, filter: "blur(4px)", transition: { duration: 0.1 } }}
+											transition={{ type: "spring", stiffness: 400, damping: 30 }}
+										>
+											<AudioOutputPanel onBack={() => setBloomMode("command-center")} />
+										</motion.div>
+									)}
+								</AnimatePresence>
+
 								{/* Connected devices: everything connected, with its battery, by priority */}
 								<AnimatePresence>
 									{bloomMode === "devices" && (
@@ -4207,8 +4227,15 @@ function App() {
 
 											{/* Classic Sliders Area */}
 											<div className="cc-classic-sliders-area">
-												{/* Volume Slider */}
-												<div className="cc-classic-slider-row">
+												{/* Volume Slider; its chevron (or a right-click) opens the sound outputs */}
+												<div
+													className="cc-classic-slider-row"
+													onContextMenu={(e) => {
+														e.preventDefault();
+														e.stopPropagation();
+														setBloomMode("audio-output");
+													}}
+												>
 													<div className="cc-classic-slider-label">
 														<button
 															type="button"
@@ -4251,6 +4278,18 @@ function App() {
 													<span className="cc-classic-percentage">
 														{Math.round(displayVolume * 100)}%
 													</span>
+													<button
+														type="button"
+														className="cc-pill-more"
+														aria-label={t("ui.app.audioOutputs")}
+														title={t("ui.app.audioOutputs")}
+														onClick={(e) => {
+															e.stopPropagation();
+															setBloomMode("audio-output");
+														}}
+													>
+														<ChevronRight />
+													</button>
 												</div>
 
 												{/* Brightness Slider */}
@@ -4295,6 +4334,8 @@ function App() {
 														/>
 													</div>
 													<span className="cc-classic-percentage">{currentBrightness}%</span>
+													{/* Keeps the track as wide as the volume row's, which has a chevron */}
+													<span className="cc-slider-trailing" aria-hidden="true" />
 												</div>
 											</div>
 										</motion.div>

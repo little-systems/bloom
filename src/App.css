@@ -2616,3 +2616,9 @@ img {
 	font-size: 11px;
 	opacity: 0.6;
 }
+
+/* Matches the volume row's sound-output chevron, so both slider tracks line up */
+.cc-slider-trailing {
+	width: 18px;
+	flex: none;
+}
