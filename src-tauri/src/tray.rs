@@ -799,6 +799,25 @@ fn dock_bar_top() -> Option<i32> {
 /// clicked), above the pointer and kept on that monitor. The menu is found by
 /// its process's executable: many icons are identified by GUID and carry no
 /// window to take the process from.
+/// The top of a tray menu `height` tall opened from a click at `anchor_y`, on
+/// a monitor spanning `area_top..area_bottom`. From the dock (lower half) it
+/// opens above the click and the dock bar; from the notch (upper half) it
+/// opens below the click, so it doesn't cover the notch and the pointer.
+fn menu_top(
+    anchor_y: i32,
+    height: i32,
+    dock_top: Option<i32>,
+    area_top: i32,
+    area_bottom: i32,
+) -> i32 {
+    let lowest = (area_bottom - height).max(area_top);
+    if anchor_y < area_top + (area_bottom - area_top) / 2 {
+        return anchor_y.clamp(area_top, lowest);
+    }
+    let bottom = dock_top.map_or(anchor_y, |top| top.min(anchor_y));
+    (bottom - height).clamp(area_top, lowest)
+}
+
 unsafe fn move_new_menu_to(app_path: &str, before: &[HWND], anchor: POINT) -> Option<(HWND, i32)> {
     use windows::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
@@ -841,8 +860,7 @@ unsafe fn move_new_menu_to(app_path: &str, before: &[HWND], anchor: POINT) -> Op
         let x = anchor
             .x
             .clamp(area.left, (area.right - width).max(area.left));
-        let bottom = dock_bar_top().map_or(anchor.y, |top| top.min(anchor.y));
-        let y = (bottom - height).clamp(area.top, (area.bottom - height).max(area.top));
+        let y = menu_top(anchor.y, height, dock_bar_top(), area.top, area.bottom);
         let _ = SetWindowPos(
             menu,
             None,
@@ -937,6 +955,18 @@ pub fn interact(key: &str, context_menu: bool) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tray_menus_open_away_from_the_screen_edge_they_were_opened_at() {
+        // From the dock: above the click and the bar.
+        assert_eq!(menu_top(1050, 300, Some(1020), 0, 1080), 720);
+        // From the notch: below the click.
+        assert_eq!(menu_top(30, 300, Some(1020), 0, 1080), 30);
+        // A tall menu still fits on screen.
+        assert_eq!(menu_top(500, 900, None, 0, 1080), 180);
+        // Second monitor above the first.
+        assert_eq!(menu_top(-1050, 300, None, -1080, 0), -1050);
+    }
 
     #[test]
     fn overflow_labels_match_the_start_menu_name_of_a_packaged_app() {

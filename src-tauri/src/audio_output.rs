@@ -222,9 +222,19 @@ pub async fn audio_output_list() -> Result<Vec<AudioOutput>, String> {
     .await
 }
 
-/// Makes `id` the default output for every role, as the Sound settings do.
+/// Makes `id` the default output for every role, as the Sound settings do,
+/// then sends the new output's volume so the sliders follow it at once (the
+/// volume worker only notices the new device on its next check).
 #[tauri::command]
-pub async fn audio_output_set_default(id: String) -> Result<(), String> {
+pub async fn audio_output_set_default(app: AppHandle, id: String) -> Result<(), String> {
+    set_default(id).await?;
+    if let Ok(state) = crate::commands::get_volume_state().await {
+        let _ = app.emit("volume-change", state);
+    }
+    Ok(())
+}
+
+async fn set_default(id: String) -> Result<(), String> {
     with_com(move || unsafe {
         use policy_config::{set_default_endpoint, IPolicyConfig, CLSID_POLICY_CONFIG};
         // Only an active output may become the default.
