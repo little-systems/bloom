@@ -918,11 +918,14 @@ function App() {
 
 	const isAnyInteraction = isHovered || isNotchHovered || isEdgeHovered;
 	const onboardingReveal = useOnboardingReveal("island");
+	// An agent that's only working doesn't hold the notch on screen in smart or
+	// peek mode; alerts that need the user (attention, done) still do, and so
+	// does an alert fading out.
+	const agentHoldsNotch = agentAlert ? agentAlert.kind !== "working" : agentAlertOnScreen;
 	const isHidden =
 		!onboardingReveal &&
 		!startupAnimating &&
-		!agentAlert &&
-		!agentAlertOnScreen &&
+		!agentHoldsNotch &&
 		!deviceAlertOnScreen &&
 		((notchMode === "smart" && isOverlapped && interactionState === "none") ||
 			(notchMode === "peek" && interactionState === "none" && !eventPeek));
