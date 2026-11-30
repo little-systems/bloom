@@ -1,6 +1,6 @@
 import { t, tCount, useTranslation, resolveLanguage, setLocale } from "./i18n";
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, memo } from "react";
-import { motion, AnimatePresence, Reorder } from "framer-motion";
+import { motion, AnimatePresence, Reorder, useReducedMotion } from "framer-motion";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import "./Dock.css";
@@ -307,6 +307,18 @@ const Dock = memo(function Dock() {
 	// longer looks like a cut-out around the centered pill.
 	const isAdaptive =
 		dockAdaptive && dockMode === "fixed" && isMaximized && isExpanded && !isHidden && isVisible;
+
+	// Hiding (smart/peek) only slides the dock off the bottom edge; it keeps its
+	// size, so revealing it is a pure transform instead of a pill re-growing into
+	// the dock. The offset is the dock's on-screen height, so large icons hide too.
+	const reduceMotion = useReducedMotion();
+	const dockShown = isExpanded && isVisible;
+	const hiddenOffset = Math.max(100, Math.ceil((dockRef.current?.offsetHeight ?? 0) * scale) + 12);
+	const revealTransition = reduceMotion
+		? // Fade instead of sliding: the slide waits until the fade-out is done.
+			{ duration: 0, delay: isHidden ? 0.15 : 0 }
+		: // No bounce; a spring so a reveal reversed mid-way keeps its velocity.
+			{ type: "spring" as const, visualDuration: isHidden ? 0.24 : 0.3, bounce: 0 };
 	// Nearly full width — 24px margin per side at the visual (scaled) size.
 	// Pre-transform: visual = width * scale, so width = (viewport - 48*scale) / scale.
 	const adaptiveWidth = (viewportWidth - 48 * scale) / scale;
@@ -1383,19 +1395,24 @@ const Dock = memo(function Dock() {
 						borderBottomRightRadius: 17
 					}}
 					animate={{
-						y: !isReady ? -800 : isVisible ? (isHidden ? 100 : 0) : 150,
-						width:
-							isExpanded && !isHidden && isVisible ? (isAdaptive ? adaptiveWidth : "auto") : 34,
-						height: isExpanded && !isHidden && isVisible ? "auto" : 34,
-						borderTopLeftRadius: (isImpacted || isExpanded) && !isHidden && isVisible ? 18 : 17,
-						borderTopRightRadius: (isImpacted || isExpanded) && !isHidden && isVisible ? 18 : 17,
-						borderBottomLeftRadius: (isImpacted || isExpanded) && !isHidden && isVisible ? 0 : 17,
-						borderBottomRightRadius: (isImpacted || isExpanded) && !isHidden && isVisible ? 0 : 17,
-						opacity: isVisible ? 1 : 0,
+						y: !isReady
+							? -800
+							: isVisible
+								? isHidden
+									? hiddenOffset
+									: 0
+								: hiddenOffset + 50,
+						width: dockShown ? (isAdaptive ? adaptiveWidth : "auto") : 34,
+						height: dockShown ? "auto" : 34,
+						borderTopLeftRadius: (isImpacted || isExpanded) && isVisible ? 18 : 17,
+						borderTopRightRadius: (isImpacted || isExpanded) && isVisible ? 18 : 17,
+						borderBottomLeftRadius: (isImpacted || isExpanded) && isVisible ? 0 : 17,
+						borderBottomRightRadius: (isImpacted || isExpanded) && isVisible ? 0 : 17,
+						opacity: isVisible && !(reduceMotion && isHidden) ? 1 : 0,
 						scale: scale
 					}}
 					transition={{
-						y: { type: "spring", stiffness: 400, damping: 35, mass: 0.8 },
+						y: revealTransition,
 						width: { type: "spring", stiffness: 250, damping: 22, mass: 0.8 },
 						height: { type: "spring", stiffness: 250, damping: 22, mass: 0.8 },
 						layout: isDragging ? { duration: 0 } : { type: "spring", stiffness: 300, damping: 25 },
