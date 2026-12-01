@@ -216,7 +216,8 @@
 			"imageAlt": "Preview {{index}}"
 		},
 		"toast": {
-			"setIconFailed": "Failed to set icon"
+			"setIconFailed": "Failed to set icon",
+			"actionFailed": "Could not complete this action."
 		}
 	},
 	"notch": {
@@ -316,7 +317,8 @@
 			"leftClickToToggleRightClickForNetworks": "Left-click to toggle, Right-click for networks",
 			"wiFiNetworks": "Wi-Fi networks",
 			"leftClickToToggleRightClickForDevices": "Left-click to toggle, Right-click for devices",
-			"value1Connected": "{{value1}} connected",
+			"connectedCount_one": "{{count}} connected",
+			"connectedCount_other": "{{count}} connected",
 			"bluetoothDevices": "Bluetooth devices",
 			"doNotDisturbOpenWindowsNotificationSettings": "Do Not Disturb — Open Windows notification settings",
 			"muteVolume": "Mute volume",
@@ -328,7 +330,8 @@
 			"dropFilesOrSelectedTextHere": "Drop files or selected text here",
 			"textValue1Chars": "Text · {{value1}} chars",
 			"removeFromShelf": "Remove from shelf",
-			"openShelfValue1ItemValue2": "Open shelf: {{value1}} item{{value2}}",
+			"openShelfCount_one": "Open shelf: {{count}} item",
+			"openShelfCount_other": "Open shelf: {{count}} items",
 			"openMusicValue1": "Open music: {{value1}}",
 			"inserted": "Inserted",
 			"removed": "Removed",
@@ -510,6 +513,7 @@
 			"close": "Close",
 			"allWindows": "all windows",
 			"window": "window",
+			"installedApps": "Installed Apps",
 			"powerOptions": "Power Options",
 			"deviceManager": "Device Manager",
 			"networkConnections": "Network Connections",
@@ -599,9 +603,11 @@
 		"generalTab": {
 			"welcomeToBloom": "Welcome to Bloom",
 			"replaySetupAndTheQuickGuide": "Replay setup and the quick guide",
-			"openSetup": "Open setup"
+			"openSetup": "Open setup",
+			"saveBeforeSetup": "Save your settings successfully before opening setup."
 		},
 		"notchTab": {
+			"atLeastOnePanel": "The notch needs at least one panel",
 			"restOnTheTopEdgeForNotchedgedelayMsToReveal": "Rest on the top edge for {{notchEdgeDelay}}ms to reveal",
 			"panels": "Panels",
 			"mondayFirstCalendar": "Monday-first Calendar",
@@ -624,7 +630,9 @@
 		},
 		"previewDock": {
 			"dockIsOff": "Dock is off",
-			"previewName": "Preview {{name}}"
+			"previewName": "Preview {{name}}",
+			"folders": "Folders",
+			"customFolder": "Custom folder"
 		},
 		"previewMediaPlayer": {
 			"sampleTrack": "Sample track",

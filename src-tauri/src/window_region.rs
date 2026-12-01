@@ -14,6 +14,7 @@ use windows::Win32::Graphics::Gdi::{
     CombineRgn, CreateRectRgn, DeleteObject, SetWindowRgn, RGN_OR,
 };
 
+use crate::state::{store_webview_scale, webview_scale};
 use crate::types::IntRect;
 
 /// The rectangles in physical window pixels: scaled by the window's DPI scale,
@@ -36,11 +37,16 @@ fn physical_rects(rects: &[IntRect], scale: f64) -> Vec<RECT> {
 /// the window). An empty list leaves the window with an empty region: it draws
 /// nothing and takes no input until the next call.
 #[tauri::command]
-pub fn set_window_region(window: Window, rects: Vec<IntRect>) {
+pub fn set_window_region(window: Window, rects: Vec<IntRect>, scale: Option<f64>) {
     let Ok(hwnd) = window.hwnd() else {
         return;
     };
-    let scale = window.scale_factor().unwrap_or(1.0);
+    store_webview_scale(window.label(), scale);
+    let monitor_scale = window.scale_factor().unwrap_or(1.0);
+    let scale = scale
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .map(|s| s.clamp(0.5, 4.0))
+        .unwrap_or_else(|| webview_scale(window.label(), monitor_scale));
     // A region on a window that isn't layered turns its transparent pixels
     // opaque (see set_click_through). Make sure it's layered before the region
     // lands, keeping whatever click-through state it has.
@@ -97,5 +103,16 @@ mod tests {
     fn drops_empty_rectangles() {
         let scaled = physical_rects(&[rect(0, -100, 140, 0), rect(5, 5, 0, 10)], 2.0);
         assert!(scaled.is_empty());
+    }
+
+    #[test]
+    fn uses_the_webview_ratio_not_just_the_monitor_dpi() {
+        // 125% display + 114% Windows text size: WebView2 reports 1.425.
+        // A 1797 CSS px viewport is 2560 physical px at that ratio; the old
+        // monitor-only 1.25 scaled it to 2247, which is the clipping in #406.
+        let css = rect(0, 0, 1797, 500);
+        assert_eq!(physical_rects(&[css], 1.25)[0].right, 2247);
+        assert_eq!(physical_rects(&[css], 1.425)[0].right, 2561);
+        assert_eq!(physical_rects(&[css], 1.425)[0].bottom, 713);
     }
 }

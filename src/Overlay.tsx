@@ -295,7 +295,8 @@ function VolumeNotch({
 			x: rect.x,
 			y: rect.y,
 			width: rect.width,
-			height: rect.height
+			height: rect.height,
+			scale: window.devicePixelRatio
 		}).catch(() => {});
 	}, []);
 
@@ -991,7 +992,7 @@ function OverlayApp() {
 	const sendOverlayRegion = useMemo(
 		() =>
 			createRegionSender((rects) => {
-				invoke("set_window_region", { rects }).catch(() => {});
+				invoke("set_window_region", { rects, scale: window.devicePixelRatio }).catch(() => {});
 			}),
 		[]
 	);

@@ -16,7 +16,8 @@ use crate::utils::*;
 use std::collections::HashMap;
 
 #[tauri::command]
-pub async fn set_menu_open(open: bool, rect: Option<IntRect>) {
+pub async fn set_menu_open(open: bool, rect: Option<IntRect>, scale: Option<f64>) {
+    store_webview_scale("dock", scale);
     MENU_IS_OPEN.store(open, Ordering::Relaxed);
     if let Ok(mut r) = MENU_RECT.lock() {
         *r = rect;
@@ -148,7 +149,8 @@ pub fn shelf_drag_icon() -> Option<String> {
 }
 
 #[tauri::command]
-pub async fn update_dock_rect(rect: IntRect, overlap_rect: Option<IntRect>) {
+pub async fn update_dock_rect(rect: IntRect, overlap_rect: Option<IntRect>, scale: Option<f64>) {
+    store_webview_scale("dock", scale);
     if let Ok(mut r) = DOCK_RECT.lock() {
         *r = Some(rect);
     }
@@ -160,19 +162,28 @@ pub async fn update_dock_rect(rect: IntRect, overlap_rect: Option<IntRect>) {
 }
 
 #[tauri::command]
-pub async fn update_notch_rect(rect: IntRect) {
+pub async fn update_notch_rect(rect: IntRect, scale: Option<f64>) {
+    store_webview_scale("main", scale);
     if let Ok(mut r) = NOTCH_RECT.lock() {
         *r = Some(rect);
     }
 }
 
 #[tauri::command]
-pub fn set_window_height(window: Window, height: f64) {
-    if let Ok(scale_factor) = window.scale_factor() {
-        if let Ok(physical_size) = window.inner_size() {
-            let logical_width = physical_size.width as f64 / scale_factor;
-            let _ = window.set_size(tauri::LogicalSize::new(logical_width, height));
-        }
+pub fn set_window_height(window: Window, height: f64, scale: Option<f64>) {
+    let fallback = window.scale_factor().unwrap_or(1.0);
+    let scale = scale
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .map(|s| s.clamp(0.5, 4.0))
+        .unwrap_or(fallback);
+    if let Ok(physical_size) = window.inner_size() {
+        // `height` is the webview's CSS height. Convert it to physical pixels
+        // with the ratio the webview reported, not the monitor DPI alone.
+        let physical_height = (height * scale).round().max(0.0) as u32;
+        let _ = window.set_size(tauri::PhysicalSize::new(
+            physical_size.width,
+            physical_height,
+        ));
     }
 }
 
@@ -3212,7 +3223,8 @@ pub async fn set_app_mute(pid: u32, muted: bool) -> Result<(), String> {
 /// Reports the on-screen bounds of the expanded mixer panel (overlay CSS px)
 /// so the mouse hook keeps forwarding cursor events while it is open.
 #[tauri::command]
-pub fn set_volume_mixer_rect(x: f64, y: f64, width: f64, height: f64) {
+pub fn set_volume_mixer_rect(x: f64, y: f64, width: f64, height: f64, scale: Option<f64>) {
+    store_webview_scale("overlay", scale);
     if let Ok(mut rect) = VOLUME_MIXER_RECT.lock() {
         *rect = Some((x, y, width, height));
     }
@@ -3880,6 +3892,7 @@ pub fn get_system_accent_color() -> Result<String, String> {
 pub async fn export_settings_to_file(
     app: AppHandle,
     window: Window,
+    title: String,
 ) -> Result<Option<String>, String> {
     if window.label() != "settings" {
         return Err("Settings export is only available from the Settings window".into());
@@ -3901,7 +3914,7 @@ pub async fn export_settings_to_file(
         app.dialog()
             .file()
             .set_parent(&window)
-            .set_title("Export Bloom Settings")
+            .set_title(title)
             .set_file_name("bloom-settings.json")
             .add_filter("JSON", &["json"])
             .blocking_save_file()
@@ -3921,6 +3934,7 @@ pub async fn export_settings_to_file(
 pub async fn import_settings_from_file(
     app: AppHandle,
     window: Window,
+    title: String,
 ) -> Result<Option<String>, String> {
     if window.label() != "settings" {
         return Err("Settings import is only available from the Settings window".into());
@@ -3932,7 +3946,7 @@ pub async fn import_settings_from_file(
             app.dialog()
                 .file()
                 .set_parent(&window)
-                .set_title("Import Bloom Settings")
+                .set_title(title)
                 .add_filter("JSON", &["json"])
                 .blocking_pick_file()
         }

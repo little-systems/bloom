@@ -170,3 +170,17 @@ describe("catalog validation", () => {
 		).toEqual([]);
 	});
 });
+
+describe("English counted messages", () => {
+	const tr = createTranslator(en as Catalog, {});
+
+	test("the shelf label agrees with its item count", () => {
+		expect(tr.tCount("ui.app.openShelfCount", 1)).toBe("Open shelf: 1 item");
+		expect(tr.tCount("ui.app.openShelfCount", 3)).toBe("Open shelf: 3 items");
+	});
+
+	test("the connected Bluetooth devices label takes a count", () => {
+		expect(tr.tCount("ui.app.connectedCount", 1)).toBe("1 connected");
+		expect(tr.tCount("ui.app.connectedCount", 2)).toBe("2 connected");
+	});
+});

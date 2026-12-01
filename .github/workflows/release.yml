@@ -161,7 +161,9 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "Bloom ${{ github.ref_name }}"
           releaseBody: ${{ steps.notes.outputs.body }}
-          releaseDraft: false
+          # Kept as a draft so the release can be reviewed and signed before
+          # latest.json goes live. Publish manually from the Releases page.
+          releaseDraft: true
           prerelease: false
           includeUpdaterJson: true
           updaterJsonPreferNsis: true
