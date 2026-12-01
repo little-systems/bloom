@@ -379,7 +379,8 @@ const Dock = memo(function Dock() {
 					},
 					overlapRect: overlap
 						? { ...overlap, y: Math.round(rect.y), height: Math.round(rect.height) }
-						: null
+						: null,
+					scale: window.devicePixelRatio
 				};
 				const key = JSON.stringify(geometry);
 				if (key !== lastGeometry) {
@@ -831,7 +832,8 @@ const Dock = memo(function Dock() {
 						y: Math.round(bar.y),
 						width: Math.round(bar.width),
 						height: Math.round(bar.height)
-					}
+					},
+					scale: window.devicePixelRatio
 				});
 			}
 			await invoke("show_tray_context_menu", { trayId });
@@ -947,7 +949,7 @@ const Dock = memo(function Dock() {
 	const sendDockRegion = useMemo(
 		() =>
 			createRegionSender((rects) => {
-				invoke("set_window_region", { rects }).catch(() => {});
+				invoke("set_window_region", { rects, scale: window.devicePixelRatio }).catch(() => {});
 			}),
 		[]
 	);
@@ -1017,7 +1019,7 @@ const Dock = memo(function Dock() {
 			open = true;
 		}
 
-		invoke("set_menu_open", { open, rect }).catch(() => {});
+		invoke("set_menu_open", { open, rect, scale: window.devicePixelRatio }).catch(() => {});
 	}, [contextMenu, menuPos, showAddPopup, pinnedApps, activeApps, activeSubmenu, scale]);
 
 	const dockItems = useMemo(() => {

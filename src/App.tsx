@@ -881,7 +881,7 @@ function App() {
 	const sendNotchRegion = useMemo(
 		() =>
 			createRegionSender((rects) => {
-				invoke("set_window_region", { rects }).catch(() => {});
+				invoke("set_window_region", { rects, scale: window.devicePixelRatio }).catch(() => {});
 			}),
 		[]
 	);
@@ -965,7 +965,8 @@ function App() {
 						y: Math.round(top),
 						width: Math.round(right - left),
 						height: Math.round(bottom - top)
-					}
+					},
+					scale: window.devicePixelRatio
 				}).catch(() => {});
 				// Bubbles finishing their entrance land here too.
 				updateNotchRegion();
