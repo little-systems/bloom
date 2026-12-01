@@ -1,12 +1,13 @@
-# Issue #354 — dock hit-area investigation
+# Issues #354 / #386 — dock hit-area investigation
 
 Investigated November 13, 2026 against 3.10.2 plus the merged triage chore
-(`08d4a00`). [Report and follow-up settings](https://github.com/little-systems/bloom/issues/354).
+(`08d4a00`). [Report and follow-up settings](https://github.com/little-systems/bloom/issues/354),
+[open follow-up report](https://github.com/little-systems/bloom/issues/386).
 
 Maintainer follow-up: opening four or five unpinned apps, clicking their icons,
 and opening the Add App list did not reproduce the failure on the maintainer's
 desktop. Higher-resolution TV testing remains pending. Preserve this change as
-a candidate for further validation, not a confirmed resolution of #354.
+a candidate for further validation, not a confirmed resolution of #354 or #386.
 
 ## Confirmed defect
 
@@ -105,4 +106,5 @@ and move through its full submenu. Repeat once in Fixed dock mode to separate
 overlap hiding from stale hit geometry. Record whether the dock is still
 animating when clicks fail and whether an edge reveal restores it.
 
-Do not close #354 until those remaining reported behaviors are checked.
+Do not close #386 until those remaining reported behaviors are checked. #354 is
+already closed, but the reporter's later confirmation still applies there.
