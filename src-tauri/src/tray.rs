@@ -786,7 +786,8 @@ fn is_same_app_family(process_path: &str, app_path: &str) -> bool {
 fn dock_bar_top() -> Option<i32> {
     use tauri::Manager;
     let app = crate::state::DISPLAY_MONITOR_HANDLE.get()?;
-    let scale = app.get_webview_window("dock")?.scale_factor().ok()?;
+    let dock = app.get_webview_window("dock")?;
+    let scale = crate::state::webview_scale("dock", dock.scale_factor().ok()?);
     let (position, _) = (*crate::state::DOCK_WINDOW_RECT.lock().ok()?)?;
     let bar = (*crate::state::DOCK_RECT.lock().ok()?)?;
     Some(position.y + (bar.y as f64 * scale) as i32)

@@ -70,15 +70,23 @@ export function PreviewDock({ settings, revealed }: { settings: Settings; reveal
 	if (!settings.dockEnabled)
 		return <div className="settings-preview-empty">{t("ui.previewDock.dockIsOff")}</div>;
 
-	const extras: { name: string; icon: React.ReactNode }[] = [];
+	const extras: { id: string; name: string; icon: React.ReactNode }[] = [];
 	if (settings.dockExtrasDrives && !settings.dockExtrasHiddenDrives.split(",").includes("D"))
-		extras.push({ name: "Drives", icon: <HardDrive size={22} /> });
+		extras.push({ id: "drives", name: t("ui.dockTab.drives"), icon: <HardDrive size={22} /> });
 	if (parseEnabledFolders(settings.dockExtrasFolders).length > 0)
-		extras.push({ name: "Folders", icon: <Folder size={22} /> });
+		extras.push({ id: "folders", name: t("ui.previewDock.folders"), icon: <Folder size={22} /> });
 	if (parseCustomFolders(settings.dockExtrasCustomFolders).length > 0)
-		extras.push({ name: "Custom folder", icon: <Folder size={22} /> });
+		extras.push({
+			id: "custom-folder",
+			name: t("ui.previewDock.customFolder"),
+			icon: <Folder size={22} />
+		});
 	if (settings.dockExtrasRecycleBin)
-		extras.push({ name: "Recycle Bin", icon: <Trash2 size={22} /> });
+		extras.push({
+			id: "recycle-bin",
+			name: t("ui.dockTab.recycleBin"),
+			icon: <Trash2 size={22} />
+		});
 	const showExtras = settings.dockExtrasPosition !== "off" && extras.length > 0;
 	const item = (name: string, icon: React.ReactNode, running = false, key = name) => (
 		<div className="dock-icon-wrapper settings-preview-dock-item" key={key}>
@@ -100,7 +108,7 @@ export function PreviewDock({ settings, revealed }: { settings: Settings; reveal
 	);
 	const extraItems = extras
 		.slice(0, 3)
-		.map((extra) => item(extra.name, extra.icon, false, extra.name));
+		.map((extra) => item(extra.name, extra.icon, false, extra.id));
 	const renderApp = (app: AppInfo) =>
 		item(
 			app.name,
@@ -114,10 +122,14 @@ export function PreviewDock({ settings, revealed }: { settings: Settings; reveal
 		);
 	const pinnedApps = apps.filter((app) => app.is_pinned);
 	const runningApps = apps.filter((app) => !app.is_pinned);
+	const builtInNames: Record<string, string> = {
+		start: t("dock.tooltip.start"),
+		"task-view": t("ui.dock.taskView")
+	};
 	const selectedName =
 		apps.find((app) => app.path === selected)?.name ||
-		extras.find((extra) => extra.name === selected)?.name ||
-		selected;
+		extras.find((extra) => extra.id === selected)?.name ||
+		(selected && builtInNames[selected]);
 
 	return (
 		<div className="settings-preview-dock-anchor">
@@ -145,12 +157,13 @@ export function PreviewDock({ settings, revealed }: { settings: Settings; reveal
 				<EdgeSurface edge="bottom" flares />
 				<div className="dock-reorder-container">
 					{item(
-						"Start",
+						builtInNames.start,
 						<img src={startIconSource(settings.startIcon)} alt="" className="bloom-icon-img" />,
 						false,
 						"start"
 					)}
-					{settings.dockTaskView && item("Task View", <TaskViewIcon />, false, "task-view")}
+					{settings.dockTaskView &&
+						item(builtInNames["task-view"], <TaskViewIcon />, false, "task-view")}
 					{showExtras && settings.dockExtrasPosition === "left" && (
 						<>
 							{extraItems}
