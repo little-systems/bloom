@@ -1002,7 +1002,9 @@ export function useSettings() {
 	const handleExportSettings = async () => {
 		setExportStatus("exporting");
 		try {
-			const filePath = await invoke<string | null>("export_settings_to_file");
+			const filePath = await invoke<string | null>("export_settings_to_file", {
+				title: t("settings.dialogs.exportTitle")
+			});
 			if (filePath) {
 				setExportStatus("success");
 				setTimeout(() => setExportStatus("idle"), 2000);
@@ -1019,7 +1021,9 @@ export function useSettings() {
 	const handleImportSettings = async () => {
 		setImportStatus("importing");
 		try {
-			const filePath = await invoke<string | null>("import_settings_from_file");
+			const filePath = await invoke<string | null>("import_settings_from_file", {
+				title: t("settings.dialogs.importTitle")
+			});
 			if (filePath) {
 				await loadAllSettings();
 				setImportStatus("success");

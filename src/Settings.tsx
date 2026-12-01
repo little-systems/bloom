@@ -236,7 +236,7 @@ function SettingsApp() {
 							quitBloom={settings.quitBloom}
 							openOnboarding={async () => {
 								if (!(await flushPendingSaves()))
-									throw new Error("Save your settings successfully before opening setup.");
+									throw new Error(t("ui.generalTab.saveBeforeSetup"));
 								await invoke("open_onboarding");
 							}}
 						/>

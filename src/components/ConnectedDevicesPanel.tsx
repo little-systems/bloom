@@ -122,7 +122,7 @@ export function ConnectedDevicesPanel({
 		if (pc?.present && pc.percent !== null) {
 			entries.push({
 				id: "pc",
-				name: "This PC",
+				name: t("ui.connectedDevices.thisPc"),
 				kind: "pc",
 				wired: false,
 				art: null,

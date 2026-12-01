@@ -286,6 +286,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | Reference key | English text |
 | --- | --- |
 | `dock.toast.setIconFailed` | Failed to set icon |
+| `dock.toast.actionFailed` | Could not complete this action. |
 
 ## Notch → Status
 
@@ -401,7 +402,8 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.app.leftClickToToggleRightClickForNetworks` | Left-click to toggle, Right-click for networks |
 | `ui.app.wiFiNetworks` | Wi-Fi networks |
 | `ui.app.leftClickToToggleRightClickForDevices` | Left-click to toggle, Right-click for devices |
-| `ui.app.value1Connected` | {{value1}} connected |
+| `ui.app.connectedCount_one` | {{count}} connected |
+| `ui.app.connectedCount_other` | {{count}} connected |
 | `ui.app.bluetoothDevices` | Bluetooth devices |
 | `ui.app.doNotDisturbOpenWindowsNotificationSettings` | Do Not Disturb — Open Windows notification settings |
 | `ui.app.muteVolume` | Mute volume |
@@ -413,7 +415,8 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.app.dropFilesOrSelectedTextHere` | Drop files or selected text here |
 | `ui.app.textValue1Chars` | Text · {{value1}} chars |
 | `ui.app.removeFromShelf` | Remove from shelf |
-| `ui.app.openShelfValue1ItemValue2` | Open shelf: {{value1}} item{{value2}} |
+| `ui.app.openShelfCount_one` | Open shelf: {{count}} item |
+| `ui.app.openShelfCount_other` | Open shelf: {{count}} items |
 | `ui.app.openMusicValue1` | Open music: {{value1}} |
 | `ui.app.inserted` | Inserted |
 | `ui.app.removed` | Removed |
@@ -619,6 +622,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.dock.close` | Close |
 | `ui.dock.allWindows` | all windows |
 | `ui.dock.window` | window |
+| `ui.dock.installedApps` | Installed Apps |
 | `ui.dock.powerOptions` | Power Options |
 | `ui.dock.deviceManager` | Device Manager |
 | `ui.dock.networkConnections` | Network Connections |
@@ -727,11 +731,13 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.generalTab.welcomeToBloom` | Welcome to Bloom |
 | `ui.generalTab.replaySetupAndTheQuickGuide` | Replay setup and the quick guide |
 | `ui.generalTab.openSetup` | Open setup |
+| `ui.generalTab.saveBeforeSetup` | Save your settings successfully before opening setup. |
 
 ## Settings: Notch
 
 | Reference key | English text |
 | --- | --- |
+| `ui.notchTab.atLeastOnePanel` | The notch needs at least one panel |
 | `ui.notchTab.restOnTheTopEdgeForNotchedgedelayMsToReveal` | Rest on the top edge for {{notchEdgeDelay}}ms to reveal |
 | `ui.notchTab.panels` | Panels |
 | `ui.notchTab.mondayFirstCalendar` | Monday-first Calendar |
@@ -758,6 +764,8 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | --- | --- |
 | `ui.previewDock.dockIsOff` | Dock is off |
 | `ui.previewDock.previewName` | Preview {{name}} |
+| `ui.previewDock.folders` | Folders |
+| `ui.previewDock.customFolder` | Custom folder |
 
 ## Music preview
 

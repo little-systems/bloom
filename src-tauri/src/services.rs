@@ -1483,11 +1483,10 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                 }
                 // Overlap uses the expanded content width. Hit-testing still
                 // uses DOCK_RECT, which includes the live pill and previews.
-                let overlap_span = DOCK_OVERLAP_RECT
-                    .lock()
-                    .ok()
-                    .and_then(|r| *r)
-                    .map(|r| dock_span_px(r, cached_scale));
+                let overlap_span =
+                    DOCK_OVERLAP_RECT.lock().ok().and_then(|r| *r).map(|r| {
+                        dock_span_px(r, crate::state::webview_scale("dock", cached_scale))
+                    });
 
                 let mut should_overlap = false;
                 let mut should_notch_overlap = false;
@@ -1622,7 +1621,10 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
 
                                         if let Ok(notch_rect_lock) = NOTCH_RECT.lock() {
                                             if let Some(nr) = *notch_rect_lock {
-                                                let scale = cached_scale;
+                                                let scale = crate::state::webview_scale(
+                                                    "main",
+                                                    cached_scale,
+                                                );
                                                 let n_left = (nr.x as f64 * scale) as i32;
                                                 let n_right =
                                                     n_left + (nr.width as f64 * scale) as i32;
@@ -2167,7 +2169,7 @@ fn volume_mixer_physical_rect_for(app: &AppHandle) -> Option<(i32, i32, i32, i32
     let (x, y, width, height) = (*crate::state::VOLUME_MIXER_RECT.lock().ok()?)?;
     let ov_win = app.get_webview_window("overlay")?;
     let monitor = ov_win.primary_monitor().ok().flatten()?;
-    let scale = monitor.scale_factor();
+    let scale = crate::state::webview_scale("overlay", monitor.scale_factor());
     let pos = monitor.position();
     Some((
         pos.x + (x * scale) as i32,
@@ -2587,7 +2589,10 @@ fn update_main_interaction(
     }
 
     let in_notch_hover = NOTCH_IS_HOVERED.load(Ordering::Relaxed);
-    let scale = main_win.scale_factor().unwrap_or(1.0);
+    let monitor_scale = main_win.scale_factor().unwrap_or(1.0);
+    // CSS-pixel rects must use the webview ratio (which includes Windows text
+    // scaling); the physical edge bands below use the monitor DPI.
+    let scale = crate::state::webview_scale("main", monitor_scale);
     // The top-edge reveal exists only to bring a hidden notch on screen: it is
     // dwell-gated, and fixed mode (always visible) skips it entirely. This is
     // about showing the notch — the hit-testing continuity below is separate
@@ -2599,7 +2604,7 @@ fn update_main_interaction(
         MH_TOP_EDGE_ARMED.store(false, Ordering::Relaxed);
         false
     } else {
-        top_edge_armed_for(app_handle, cursor, now, scale)
+        top_edge_armed_for(app_handle, cursor, now, monitor_scale)
     };
 
     let mut is_notch_hovered = false;
@@ -2652,7 +2657,7 @@ fn update_main_interaction(
                 // the notch being on screen (or a live hover) so a hidden
                 // notch still can't swallow pass-by clicks.
                 let edge_pad = (60.0 * scale) as i32;
-                let in_top_span = in_top_edge_band(cursor, scale)
+                let in_top_span = in_top_edge_band(cursor, monitor_scale)
                     && cursor.x >= rx - edge_pad
                     && cursor.x <= rx + rw + edge_pad;
 
@@ -2855,7 +2860,8 @@ fn update_dock_interaction(
         if in_window {
             if let Ok(region) = DOCK_RECT.try_lock() {
                 if let Some(r) = *region {
-                    let scale = dock_win.scale_factor().unwrap_or(1.0);
+                    let scale =
+                        crate::state::webview_scale("dock", dock_win.scale_factor().unwrap_or(1.0));
                     let pad_x = (5.0 * scale) as i32;
                     let pad_y_top = (8.0 * scale) as i32;
                     let pad_y_bottom = (5.0 * scale) as i32;
@@ -2886,7 +2892,10 @@ fn update_dock_interaction(
             if !is_click_interactive && MENU_IS_OPEN.load(Ordering::Relaxed) {
                 if let Ok(rect) = MENU_RECT.try_lock() {
                     if let Some(r) = *rect {
-                        let scale = dock_win.scale_factor().unwrap_or(1.0);
+                        let scale = crate::state::webview_scale(
+                            "dock",
+                            dock_win.scale_factor().unwrap_or(1.0),
+                        );
                         let rx = win_pos.x + (r.x as f64 * scale) as i32 - (5.0 * scale) as i32;
                         let ry = win_pos.y + (r.y as f64 * scale) as i32 - (5.0 * scale) as i32;
                         let rw = (r.width as f64 * scale) as i32 + (10.0 * scale) as i32;
@@ -3144,7 +3153,8 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
                         let bloom_scale = crate::utils::get_bloom_scale(app_handle);
                         let ms = m.size();
                         let mp = m.position();
-                        let sc = m.scale_factor() * bloom_scale;
+                        let sc =
+                            crate::state::webview_scale("overlay", m.scale_factor()) * bloom_scale;
                         let nw = (42.0 * sc) as i32;
                         let nh = (196.0 * sc) as i32;
                         let nx = mp.x;
@@ -3224,7 +3234,8 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
                     || if let Ok(Some(m)) = ov_win.primary_monitor() {
                         let ms = m.size();
                         let mp = m.position();
-                        let sc = m.scale_factor() * bloom_scale;
+                        let sc =
+                            crate::state::webview_scale("overlay", m.scale_factor()) * bloom_scale;
                         let nw = (42.0 * sc) as i32;
                         let nh = (196.0 * sc) as i32;
                         let nx = mp.x;
@@ -3240,7 +3251,7 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
                 let over_right = if let Ok(Some(m)) = ov_win.primary_monitor() {
                     let ms = m.size();
                     let mp = m.position();
-                    let sc = m.scale_factor() * bloom_scale;
+                    let sc = crate::state::webview_scale("overlay", m.scale_factor()) * bloom_scale;
                     let nw = (42.0 * sc) as i32;
                     let nh = (196.0 * sc) as i32;
                     let nx = mp.x + ms.width as i32 - nw;

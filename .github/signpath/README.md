@@ -39,9 +39,10 @@ instead of adding duplicates; keep the policy slugs `test-signing` and
 1. Add the predefined **GitHub.com** trusted build system to the SignPath
    organization and link it to the project.
 2. Install the [SignPath GitHub App](https://github.com/apps/signpath) for the
-   `little-systems/bloom` repository. This is required when SignPath evaluates
-   GitHub audit logs (SCM policies with `enforced_from`); it is recommended even
-   when no SCM policy is configured.
+   `little-systems/bloom` repository. The GitHub connector uses the app token to
+   verify the workflow and artifact, so signing requests fail without it. It is
+   also required when SignPath evaluates GitHub audit logs (SCM policies with
+   `enforced_from`).
 3. Verify the project repository URL is `https://github.com/little-systems/bloom`.
    If the repository was transferred, this must be updated: GitHub redirects the
    old URL for browsers, but the connector reports the new one and origin
@@ -89,8 +90,9 @@ After SignPath has imported the production certificate:
 
 1. Create a `release-signing` policy (purpose: *release*) with the production
    certificate and the same trusted-build-system and origin-verification rules.
-2. Change `release.yml` to build into a **draft** release, sign the installers,
-   replace the assets, verify, and only then publish.
+2. `release.yml` already builds into a **draft** release. Add the signing steps
+   between the draft build and publishing: sign the installers, replace the
+   assets, verify, and only then publish.
 3. Regenerate the Tauri updater signatures, because Authenticode changes the
    installer bytes. From the directory containing the signed installers and the
    `latest.json` produced by the build:

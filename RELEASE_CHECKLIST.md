@@ -22,12 +22,16 @@ silently. Run this checklist for every release, every time.
       just a fast one. Update paths must tolerate slow GitHub routes (SYN retries
       alone can take ~21 s).
 
-## 2. Tag and publish
+## 2. Tag and build the draft
 
 - [ ] `bun run release x.y.z` (must be on `main`).
 - [ ] Watch the Release workflow to completion; do not walk away from a red run.
+- [ ] Open the draft release and confirm every asset is present. Until it is
+      published, `releases/latest` and the updater do not see it.
+- [ ] Publish the draft only after the assets are final. Once SignPath signing
+      is wired, that means signed installers and a regenerated `latest.json`.
 
-## 3. After the workflow
+## 3. After publishing
 
 - [ ] `bun scripts/verify-updater.mjs vX.Y.Z` passes.
 - [ ] **N‑1 install smoke test**: on a machine still running the previous
