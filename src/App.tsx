@@ -4090,9 +4090,7 @@ function App() {
 																: btConnectedNames.length === 1
 																	? btConnectedNames[0]
 																	: btConnectedNames.length > 1
-																		? t("ui.app.value1Connected", {
-																				value1: btConnectedNames.length
-																			})
+																		? tCount("ui.app.connectedCount", btConnectedNames.length)
 																		: t("notch.commandCenter.on")}
 														</span>
 													</div>
@@ -4684,10 +4682,7 @@ function App() {
 							ref={shelfBubbleRef}
 							type="button"
 							className={`activity-bubble shelf-bubble ${isHovered ? "expanded" : ""}`}
-							aria-label={t("ui.app.openShelfValue1ItemValue2", {
-								value1: shelfItems.length,
-								value2: shelfItems.length === 1 ? "" : "s"
-							})}
+							aria-label={tCount("ui.app.openShelfCount", shelfItems.length)}
 							// Anchored at the pill's centre, offset past its left edge.
 							style={{ right: "50%" }}
 							initial={{ opacity: 0, scale: 0.4, x: 28, marginRight: getDynamicWidth() / 2 + 8 }}

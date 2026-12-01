@@ -21,10 +21,10 @@ import type { WidgetConfig } from "./types";
 import type { NotchPanelChoice } from "./useSettings";
 
 /** The notch's panels, in the order the notch cycles through them. */
-const PANEL_CHOICES: readonly (readonly [NotchPanelChoice, string])[] = [
-	["calendar", "Calendar"],
-	["command-center", "Command Center"],
-	["devices", "Connected devices"]
+const PANEL_CHOICES: readonly { panel: NotchPanelChoice; labelKey: string }[] = [
+	{ panel: "calendar", labelKey: "preview.panels.calendar" },
+	{ panel: "command-center", labelKey: "ui.notchTab.commandCenter" },
+	{ panel: "devices", labelKey: "ui.connectedDevicesPanel.connectedDevices" }
 ];
 
 interface NotchTabProps {
@@ -131,11 +131,11 @@ export function NotchTab({
 		"command-center": controlsPanelEnabled,
 		devices: devicesPanelEnabled
 	};
-	const firstPanelOn = PANEL_CHOICES.find(([panel]) => panelOn[panel])?.[0] ?? "command-center";
+	const firstPanelOn = PANEL_CHOICES.find(({ panel }) => panelOn[panel])?.panel ?? "command-center";
 	// The notch needs at least one panel, so the last one on stays on.
 	const isLastPanel = (on: boolean) => on && enabledPanelCount <= 1;
 	const lastPanelTitle = (on: boolean) =>
-		isLastPanel(on) ? "The notch needs at least one panel" : undefined;
+		isLastPanel(on) ? t("ui.notchTab.atLeastOnePanel") : undefined;
 
 	return (
 		<>
@@ -297,9 +297,9 @@ export function NotchTab({
 							value={panelOn[notchDefaultPanel] ? notchDefaultPanel : firstPanelOn}
 							onChange={(e) => changeNotchDefaultPanel(e.target.value as NotchPanelChoice)}
 						>
-							{PANEL_CHOICES.map(([panel, label]) => (
+							{PANEL_CHOICES.map(({ panel, labelKey }) => (
 								<option key={panel} value={panel} disabled={!panelOn[panel]}>
-									{label}
+									{t(labelKey)}
 								</option>
 							))}
 						</select>

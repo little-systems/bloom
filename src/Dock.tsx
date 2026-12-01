@@ -813,7 +813,7 @@ const Dock = memo(function Dock() {
 
 	const showActionError = (error: unknown) => {
 		if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-		setToast(typeof error === "string" ? error : "Could not complete this action.");
+		setToast(typeof error === "string" ? error : t("dock.toast.actionFailed"));
 		toastTimerRef.current = setTimeout(() => setToast(null), 5000);
 	};
 
@@ -1916,7 +1916,7 @@ const Dock = memo(function Dock() {
 							>
 								{(contextMenu.app
 									? [
-											["installed-apps", "Installed Apps"],
+											["installed-apps", t("ui.dock.installedApps")],
 											["power-options", t("ui.dock.powerOptions")],
 											["device-manager", t("ui.dock.deviceManager")],
 											["network-connections", t("ui.dock.networkConnections")],

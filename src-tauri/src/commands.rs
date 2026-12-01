@@ -3892,6 +3892,7 @@ pub fn get_system_accent_color() -> Result<String, String> {
 pub async fn export_settings_to_file(
     app: AppHandle,
     window: Window,
+    title: String,
 ) -> Result<Option<String>, String> {
     if window.label() != "settings" {
         return Err("Settings export is only available from the Settings window".into());
@@ -3913,7 +3914,7 @@ pub async fn export_settings_to_file(
         app.dialog()
             .file()
             .set_parent(&window)
-            .set_title("Export Bloom Settings")
+            .set_title(title)
             .set_file_name("bloom-settings.json")
             .add_filter("JSON", &["json"])
             .blocking_save_file()
@@ -3933,6 +3934,7 @@ pub async fn export_settings_to_file(
 pub async fn import_settings_from_file(
     app: AppHandle,
     window: Window,
+    title: String,
 ) -> Result<Option<String>, String> {
     if window.label() != "settings" {
         return Err("Settings import is only available from the Settings window".into());
@@ -3944,7 +3946,7 @@ pub async fn import_settings_from_file(
             app.dialog()
                 .file()
                 .set_parent(&window)
-                .set_title("Import Bloom Settings")
+                .set_title(title)
                 .add_filter("JSON", &["json"])
                 .blocking_pick_file()
         }
