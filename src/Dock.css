@@ -536,7 +536,6 @@ body {
 
 .tray-popup-grid {
 	display: grid;
-	grid-template-columns: repeat(4, minmax(0, 1fr));
 	gap: 4px;
 	min-height: 0;
 	overflow-y: auto;

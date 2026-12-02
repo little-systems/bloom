@@ -1189,7 +1189,12 @@ const Dock = memo(function Dock() {
 		() => selectHiddenTrayApps(trayApps, dockItems),
 		[trayApps, dockItems]
 	);
-	const trayPopupWidth = Math.min(208, viewportWidth / scale - 32);
+	const trayIconCount = hiddenTrayApps.reduce((count, app) => count + app.tray_ids.length, 0);
+	const trayColumns = Math.min(4, Math.max(1, trayIconCount));
+	const trayPopupWidth = Math.min(
+		trayIconCount ? trayColumns * 48 + 16 : 208,
+		viewportWidth / scale - 32
+	);
 
 	useLayoutEffect(() => {
 		if (!showTrayPopup) return;
@@ -2372,7 +2377,10 @@ const Dock = memo(function Dock() {
 							}}
 							onClick={(event) => event.stopPropagation()}
 						>
-							<div className="tray-popup-grid">
+							<div
+								className="tray-popup-grid"
+								style={{ gridTemplateColumns: `repeat(${trayColumns}, minmax(0, 1fr))` }}
+							>
 								{hiddenTrayApps.flatMap((app) =>
 									app.tray_ids.map((trayId, index) => (
 										<button
