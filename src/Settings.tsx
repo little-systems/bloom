@@ -231,6 +231,10 @@ function SettingsApp() {
 							toggleUpdateIndicator={settings.toggleUpdateIndicator}
 							lowBatteryThreshold={settings.lowBatteryThreshold}
 							handleThresholdChange={settings.handleThresholdChange}
+							lowDiskThreshold={settings.lowDiskThreshold}
+							handleDiskThresholdChange={settings.handleDiskThresholdChange}
+							marketNewsAlerts={settings.marketNewsAlerts}
+							toggleMarketNewsAlerts={settings.toggleMarketNewsAlerts}
 							restartBloom={settings.restartBloom}
 							resetToDefaults={settings.resetToDefaults}
 							quitBloom={settings.quitBloom}
@@ -276,6 +280,12 @@ function SettingsApp() {
 							toggleControlsPanel={settings.toggleControlsPanel}
 							devicesPanelEnabled={settings.devicesPanelEnabled}
 							toggleDevicesPanel={settings.toggleDevicesPanel}
+							marketsPanelEnabled={settings.marketsPanelEnabled}
+							toggleMarketsPanel={settings.toggleMarketsPanel}
+							serversPanelEnabled={settings.serversPanelEnabled}
+							toggleServersPanel={settings.toggleServersPanel}
+							vpnPanelEnabled={settings.vpnPanelEnabled}
+							toggleVpnPanel={settings.toggleVpnPanel}
 							enabledPanelCount={settings.enabledPanelCount}
 							notchRememberPanel={settings.notchRememberPanel}
 							toggleNotchRememberPanel={settings.toggleNotchRememberPanel}
@@ -340,6 +350,8 @@ function SettingsApp() {
 							toggleDockExtrasRecycleBin={settings.toggleDockExtrasRecycleBin}
 							dockTaskView={settings.dockTaskView}
 							toggleDockTaskView={settings.toggleDockTaskView}
+							dockShowDesktop={settings.dockShowDesktop}
+							toggleDockShowDesktop={settings.toggleDockShowDesktop}
 							dockExtrasFolders={settings.dockExtrasFolders}
 							toggleDockExtraFolder={settings.toggleDockExtraFolder}
 							dockExtrasCustomFolders={settings.dockExtrasCustomFolders}

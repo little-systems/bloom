@@ -132,6 +132,8 @@ interface DockTabProps {
 	toggleDockExtrasRecycleBin: () => void;
 	dockTaskView: boolean;
 	toggleDockTaskView: () => void;
+	dockShowDesktop: boolean;
+	toggleDockShowDesktop: () => void;
 	dockExtrasFolders: string;
 	toggleDockExtraFolder: (id: string) => void;
 	dockExtrasCustomFolders: string;
@@ -170,6 +172,8 @@ export function DockTab({
 	toggleDockExtrasRecycleBin,
 	dockTaskView,
 	toggleDockTaskView,
+	dockShowDesktop,
+	toggleDockShowDesktop,
 	dockExtrasFolders,
 	toggleDockExtraFolder,
 	dockExtrasCustomFolders,
@@ -316,6 +320,18 @@ export function DockTab({
 						>
 							<label className="toggle-switch">
 								<input type="checkbox" checked={dockTaskView} onChange={toggleDockTaskView} />
+								<span className="slider"></span>
+							</label>
+						</SettingRow>
+
+						<SettingRow
+							previewId="show-desktop"
+							icon={Monitor}
+							label={t("ui.dock.showDesktop")}
+							desc={t("ui.dockTab.showDesktopDesc")}
+						>
+							<label className="toggle-switch">
+								<input type="checkbox" checked={dockShowDesktop} onChange={toggleDockShowDesktop} />
 								<span className="slider"></span>
 							</label>
 						</SettingRow>

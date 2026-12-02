@@ -8,7 +8,9 @@ import {
 	RefreshCw,
 	RotateCcw,
 	LogOut,
-	Compass
+	Compass,
+	HardDrive,
+	CalendarClock
 } from "lucide-react";
 import { SettingRow } from "./SettingRow";
 
@@ -23,6 +25,10 @@ interface GeneralTabProps {
 	toggleUpdateIndicator: () => void;
 	lowBatteryThreshold: number;
 	handleThresholdChange: (val: number) => void;
+	lowDiskThreshold: number;
+	handleDiskThresholdChange: (val: number) => void;
+	marketNewsAlerts: boolean;
+	toggleMarketNewsAlerts: () => void;
 	restartBloom: () => void;
 	resetToDefaults: () => void;
 	quitBloom: () => void;
@@ -40,6 +46,10 @@ export function GeneralTab({
 	toggleUpdateIndicator,
 	lowBatteryThreshold,
 	handleThresholdChange,
+	lowDiskThreshold,
+	handleDiskThresholdChange,
+	marketNewsAlerts,
+	toggleMarketNewsAlerts,
 	restartBloom,
 	resetToDefaults,
 	quitBloom,
@@ -112,7 +122,6 @@ export function GeneralTab({
 					icon={BatteryWarning}
 					label={t("settings.general.lowBattery")}
 					desc={t("settings.general.lowBatteryDesc", { percent: lowBatteryThreshold })}
-					divider={false}
 				>
 					<input
 						type="range"
@@ -123,6 +132,38 @@ export function GeneralTab({
 						onChange={(e) => handleThresholdChange(parseInt(e.target.value))}
 						className="settings-slider"
 					/>
+				</SettingRow>
+
+				<SettingRow
+					icon={HardDrive}
+					label={t("settings.general.lowDisk")}
+					desc={
+						lowDiskThreshold > 0
+							? t("settings.general.lowDiskDesc", { gb: lowDiskThreshold })
+							: t("settings.general.lowDiskOff")
+					}
+				>
+					<input
+						type="range"
+						min="0"
+						max="50"
+						step="5"
+						value={lowDiskThreshold}
+						onChange={(e) => handleDiskThresholdChange(parseInt(e.target.value))}
+						className="settings-slider"
+					/>
+				</SettingRow>
+
+				<SettingRow
+					icon={CalendarClock}
+					label={t("settings.general.marketNewsAlerts")}
+					desc={t("settings.general.marketNewsAlertsDesc")}
+					divider={false}
+				>
+					<label className="toggle-switch">
+						<input type="checkbox" checked={marketNewsAlerts} onChange={toggleMarketNewsAlerts} />
+						<span className="slider"></span>
+					</label>
 				</SettingRow>
 			</div>
 

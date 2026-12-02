@@ -21,6 +21,21 @@ function startIconSource(icon: string) {
 	return icon.startsWith("custom:") ? icon.slice(7) : (icons[icon] ?? "/bloom.png");
 }
 
+function ShowDesktopIcon() {
+	return (
+		<svg
+			viewBox="0 0 24 24"
+			fill="none"
+			strokeWidth="1.8"
+			strokeLinecap="round"
+			strokeLinejoin="round"
+		>
+			<rect x="3" y="4" width="18" height="12.5" rx="2.5" />
+			<path d="M9 20.5h6M12 16.5v4" />
+		</svg>
+	);
+}
+
 function TaskViewIcon() {
 	return (
 		<svg viewBox="0 0 24 24" fill="none" strokeWidth="1.8" strokeLinecap="round">
@@ -164,6 +179,8 @@ export function PreviewDock({ settings, revealed }: { settings: Settings; reveal
 					)}
 					{settings.dockTaskView &&
 						item(builtInNames["task-view"], <TaskViewIcon />, false, "task-view")}
+					{settings.dockShowDesktop &&
+						item(t("ui.dock.showDesktop"), <ShowDesktopIcon />, false, "show-desktop")}
 					{showExtras && settings.dockExtrasPosition === "left" && (
 						<>
 							{extraItems}

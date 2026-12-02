@@ -107,6 +107,16 @@ img {
 	color: white;
 }
 
+/* News titles can be long: keep the notice on one line inside the pill. */
+.power-pulse-content .island-notice-label {
+	min-width: 0;
+	max-width: 260px;
+	font-size: 12px;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
 .bottom-row {
 	display: flex;
 	align-items: center;
@@ -2615,4 +2625,10 @@ img {
 .cmp-output-check {
 	font-size: 11px;
 	opacity: 0.6;
+}
+
+/* Matches the volume row's sound-output chevron, so both slider tracks line up */
+.cc-slider-trailing {
+	width: 18px;
+	flex: none;
 }

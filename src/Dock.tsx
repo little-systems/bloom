@@ -1,6 +1,6 @@
 import { t, tCount, useTranslation, resolveLanguage, setLocale } from "./i18n";
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, memo } from "react";
-import { motion, AnimatePresence, Reorder } from "framer-motion";
+import { motion, AnimatePresence, Reorder, useReducedMotion } from "framer-motion";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import "./Dock.css";
@@ -133,6 +133,22 @@ function TaskViewIcon() {
 	);
 }
 
+// Show desktop's glyph: a monitor, its screen cleared of windows.
+function ShowDesktopIcon() {
+	return (
+		<svg
+			viewBox="0 0 24 24"
+			fill="none"
+			strokeWidth="1.8"
+			strokeLinecap="round"
+			strokeLinejoin="round"
+		>
+			<rect x="3" y="4" width="18" height="12.5" rx="2.5" />
+			<path d="M9 20.5h6M12 16.5v4" />
+		</svg>
+	);
+}
+
 function resolveStartIcon(startIcon: string): string {
 	if (startIcon === "bloom-colorful") return "/bloom-colorful.png";
 	if (startIcon === "bloom-golden") return "/bloom-golden.png";
@@ -209,6 +225,9 @@ const Dock = memo(function Dock() {
 	const [dockTaskView, setDockTaskView] = useState(
 		() => localStorage.getItem("bloom-dock-task-view") === "true"
 	);
+	const [dockShowDesktop, setDockShowDesktop] = useState(
+		() => localStorage.getItem("bloom-dock-show-desktop") === "true"
+	);
 	const [startIcon, setStartIcon] = useState(
 		() => localStorage.getItem("bloom-start-icon") || "default"
 	);
@@ -236,6 +255,7 @@ const Dock = memo(function Dock() {
 		app: AppInfo | null;
 		extra?: DockExtra | null;
 		taskView?: boolean;
+		showDesktop?: boolean;
 	} | null>(null);
 	const [activeSubmenu, setActiveSubmenu] = useState<string | null>(null);
 	const [activeOrder, setActiveOrder] = useState<string[]>([]);
@@ -307,6 +327,18 @@ const Dock = memo(function Dock() {
 	// longer looks like a cut-out around the centered pill.
 	const isAdaptive =
 		dockAdaptive && dockMode === "fixed" && isMaximized && isExpanded && !isHidden && isVisible;
+
+	// Hiding (smart/peek) only slides the dock off the bottom edge; it keeps its
+	// size, so revealing it is a pure transform instead of a pill re-growing into
+	// the dock. The offset is the dock's on-screen height, so large icons hide too.
+	const reduceMotion = useReducedMotion();
+	const dockShown = isExpanded && isVisible;
+	const hiddenOffset = Math.max(100, Math.ceil((dockRef.current?.offsetHeight ?? 0) * scale) + 12);
+	const revealTransition = reduceMotion
+		? // Fade instead of sliding: the slide waits until the fade-out is done.
+			{ duration: 0, delay: isHidden ? 0.15 : 0 }
+		: // No bounce; a spring so a reveal reversed mid-way keeps its velocity.
+			{ type: "spring" as const, visualDuration: isHidden ? 0.24 : 0.3, bounce: 0 };
 	// Nearly full width — 24px margin per side at the visual (scaled) size.
 	// Pre-transform: visual = width * scale, so width = (viewport - 48*scale) / scale.
 	const adaptiveWidth = (viewportWidth - 48 * scale) / scale;
@@ -441,6 +473,7 @@ const Dock = memo(function Dock() {
 			const adaptive = getVal("bloom-dock-adaptive", "false");
 			setDockAdaptive(adaptive === "true");
 			setDockTaskView(getVal("bloom-dock-task-view", "false") === "true");
+			setDockShowDesktop(getVal("bloom-dock-show-desktop", "false") === "true");
 
 			const startIconVal = getVal("bloom-start-icon", "default") || "default";
 			setStartIcon(startIconVal);
@@ -525,6 +558,7 @@ const Dock = memo(function Dock() {
 		"bloom-dock-separator-enabled": setDockSeparatorEnabled,
 		"bloom-dock-adaptive": setDockAdaptive,
 		"bloom-dock-task-view": setDockTaskView,
+		"bloom-dock-show-desktop": setDockShowDesktop,
 		"bloom-start-icon": setStartIcon,
 		"bloom-scale": setScale,
 		"bloom-language": {
@@ -899,6 +933,20 @@ const Dock = memo(function Dock() {
 		setDockTaskView(false);
 		localStorage.setItem("bloom-dock-task-view", "false");
 		invoke("save_setting", { key: "bloom-dock-task-view", value: "false" }).catch(showActionError);
+		closeMenu();
+	};
+
+	// Toggles like the taskbar's corner button: a second click restores the windows.
+	const showDesktop = () => {
+		invoke("open_system_action", { action: "show-desktop" }).catch(showActionError);
+	};
+
+	const hideShowDesktop = () => {
+		setDockShowDesktop(false);
+		localStorage.setItem("bloom-dock-show-desktop", "false");
+		invoke("save_setting", { key: "bloom-dock-show-desktop", value: "false" }).catch(
+			showActionError
+		);
 		closeMenu();
 	};
 
@@ -1383,19 +1431,24 @@ const Dock = memo(function Dock() {
 						borderBottomRightRadius: 17
 					}}
 					animate={{
-						y: !isReady ? -800 : isVisible ? (isHidden ? 100 : 0) : 150,
-						width:
-							isExpanded && !isHidden && isVisible ? (isAdaptive ? adaptiveWidth : "auto") : 34,
-						height: isExpanded && !isHidden && isVisible ? "auto" : 34,
-						borderTopLeftRadius: (isImpacted || isExpanded) && !isHidden && isVisible ? 18 : 17,
-						borderTopRightRadius: (isImpacted || isExpanded) && !isHidden && isVisible ? 18 : 17,
-						borderBottomLeftRadius: (isImpacted || isExpanded) && !isHidden && isVisible ? 0 : 17,
-						borderBottomRightRadius: (isImpacted || isExpanded) && !isHidden && isVisible ? 0 : 17,
-						opacity: isVisible ? 1 : 0,
+						y: !isReady
+							? -800
+							: isVisible
+								? isHidden
+									? hiddenOffset
+									: 0
+								: hiddenOffset + 50,
+						width: dockShown ? (isAdaptive ? adaptiveWidth : "auto") : 34,
+						height: dockShown ? "auto" : 34,
+						borderTopLeftRadius: (isImpacted || isExpanded) && isVisible ? 18 : 17,
+						borderTopRightRadius: (isImpacted || isExpanded) && isVisible ? 18 : 17,
+						borderBottomLeftRadius: (isImpacted || isExpanded) && isVisible ? 0 : 17,
+						borderBottomRightRadius: (isImpacted || isExpanded) && isVisible ? 0 : 17,
+						opacity: isVisible && !(reduceMotion && isHidden) ? 1 : 0,
 						scale: scale
 					}}
 					transition={{
-						y: { type: "spring", stiffness: 400, damping: 35, mass: 0.8 },
+						y: revealTransition,
 						width: { type: "spring", stiffness: 250, damping: 22, mass: 0.8 },
 						height: { type: "spring", stiffness: 250, damping: 22, mass: 0.8 },
 						layout: isDragging ? { duration: 0 } : { type: "spring", stiffness: 300, damping: 25 },
@@ -1516,6 +1569,50 @@ const Dock = memo(function Dock() {
 											}}
 										>
 											<TaskViewIcon />
+										</motion.div>
+									</motion.div>
+								)}
+
+								{dockShowDesktop && (
+									<motion.div
+										key="show-desktop"
+										initial={{ opacity: 0, scale: 0 }}
+										animate={{ opacity: 1, scale: 1 }}
+										exit={{ opacity: 0, scale: 0, transition: { duration: 0.12 } }}
+										className="dock-icon-wrapper"
+										onContextMenu={(e) => {
+											e.stopPropagation();
+											e.preventDefault();
+											setContextMenu({ x: e.clientX, y: e.clientY, app: null, showDesktop: true });
+										}}
+										onMouseEnter={() => setHoveredApp("show-desktop")}
+										onMouseLeave={() => {
+											setHoveredApp(null);
+											setPressedApp(null);
+										}}
+									>
+										{(!dockPreviewEnabled || hoveredApp === "show-desktop") && (
+											<div className="tooltip">{t("ui.dock.showDesktop")}</div>
+										)}
+										<motion.div
+											className="dock-icon"
+											variants={iconVariants}
+											animate={
+												pressedApp === "show-desktop"
+													? "tap"
+													: hoveredApp === "show-desktop"
+														? "hover"
+														: "idle"
+											}
+											onPointerDown={() => setPressedApp("show-desktop")}
+											onPointerUp={() => setPressedApp(null)}
+											onPointerCancel={() => setPressedApp(null)}
+											onClick={(e) => {
+												e.stopPropagation();
+												showDesktop();
+											}}
+										>
+											<ShowDesktopIcon />
 										</motion.div>
 									</motion.div>
 								)}
@@ -1907,6 +2004,7 @@ const Dock = memo(function Dock() {
 				>
 					{!contextMenu.extra &&
 						!contextMenu.taskView &&
+						!contextMenu.showDesktop &&
 						(!contextMenu.app || contextMenu.app.path === "start") && (
 							<div
 								style={{
@@ -1998,6 +2096,22 @@ const Dock = memo(function Dock() {
 							<div className="menu-divider" />
 							<div className="menu-item" onClick={hideTaskView}>
 								{t("ui.dock.hideTaskView")}
+							</div>
+						</>
+					) : contextMenu.showDesktop ? (
+						<>
+							<div
+								className="menu-item"
+								onClick={() => {
+									closeMenu();
+									showDesktop();
+								}}
+							>
+								{t("ui.dock.showDesktop")}
+							</div>
+							<div className="menu-divider" />
+							<div className="menu-item" onClick={hideShowDesktop}>
+								{t("ui.dock.hideShowDesktop")}
 							</div>
 						</>
 					) : contextMenu.app ? (

@@ -61,7 +61,12 @@
 			"restartDesc": "Reinitialize all components",
 			"quit": "Quit Bloom",
 			"quitDesc": "Exit application completely",
-			"languageFallbackDesc": "Untranslated text uses English. Community translations may be incomplete."
+			"languageFallbackDesc": "Untranslated text uses English. Community translations may be incomplete.",
+			"lowDisk": "Low disk alert",
+			"lowDiskDesc": "Warn in the island when drive C: has less than {{gb}} GB free",
+			"lowDiskOff": "Off",
+			"marketNewsAlerts": "High-impact news alerts",
+			"marketNewsAlertsDesc": "Heads-up in the island 15 minutes before high-impact economic news"
 		},
 		"appearance": {
 			"themeMode": "Theme Mode",
@@ -139,7 +144,9 @@
 			"cpu": "CPU",
 			"ram": "RAM",
 			"disk": "Disk",
-			"net": "Net"
+			"net": "Net",
+			"markets": "Markets",
+			"vpn": "VPN"
 		},
 		"overlays": {
 			"volume": "Volume HUD",
@@ -230,7 +237,14 @@
 			"updateAvailable": "Update Available",
 			"lowBattery": "Low Battery",
 			"charging": "Charging",
-			"onBattery": "On Battery"
+			"onBattery": "On Battery",
+			"lowDisk": "Low disk space · {{gb}} GB free",
+			"newsSoon": "{{currency}} {{title}} in {{minutes}} min",
+			"vpnConnected": "{{name}} connected",
+			"vpnConnectedIn": "{{name}} connected · {{country}}",
+			"vpnDisconnected": "{{name}} disconnected",
+			"vpnOn": "On",
+			"vpnOff": "Off"
 		},
 		"music": {
 			"artAlt": "Art",
@@ -342,7 +356,9 @@
 			"shelfIsFullAddedRoomOfValue2Items": "Shelf is full — added {{room}} of {{value2}} items",
 			"copiedToClipboard": "Copied to clipboard",
 			"fileNoLongerExistsRemovedFromShelf": "File no longer exists — removed from shelf",
-			"couldnTOpenTheFile": "Couldn't open the file"
+			"couldnTOpenTheFile": "Couldn't open the file",
+			"audioOutputs": "Sound outputs",
+			"trayButtonHint": "Background apps (right-click for the Windows tray)"
 		},
 		"bluetoothPanel": {
 			"type": "Type ",
@@ -520,7 +536,9 @@
 			"diskManagement": "Disk Management",
 			"computerManagement": "Computer Management",
 			"taskManager": "Task Manager",
-			"taskbarSettings": "Taskbar Settings"
+			"taskbarSettings": "Taskbar Settings",
+			"showDesktop": "Show desktop",
+			"hideShowDesktop": "Hide Show desktop button"
 		},
 		"dockExtras": {
 			"desktop": "Desktop",
@@ -561,7 +579,8 @@
 			"customFolders": "Custom Folders",
 			"addAnyFolderToTheExtrasSection": "Add any folder to the extras section",
 			"removeFolder": "Remove folder",
-			"addFolder": "Add Folder..."
+			"addFolder": "Add Folder...",
+			"showDesktopDesc": "Show a button beside Start that minimizes every window to reveal the desktop; click it again to bring them back"
 		},
 		"featurePreview": {
 			"clock": "Clock",
@@ -626,7 +645,13 @@
 			"keepItems": "Keep Items",
 			"keepShelfItemsAfterBloomCloses": "Keep shelf items after Bloom closes",
 			"chooseStatusWidgets": "Choose status widgets ",
-			"arrangeWhatAppearsBesideTheClock": "Arrange what appears beside the clock"
+			"arrangeWhatAppearsBesideTheClock": "Arrange what appears beside the clock",
+			"marketsPanel": "Markets",
+			"marketsPanelDesc": "Gold, Nasdaq 100 and Bitcoin, trading sessions and high-impact news",
+			"serversPanel": "Local servers",
+			"serversPanelDesc": "Servers and databases listening on this PC, with open and stop",
+			"vpnPanel": "VPN",
+			"vpnPanelDesc": "VPN connection, public IP and exit country"
 		},
 		"previewDock": {
 			"dockIsOff": "Dock is off",
@@ -681,6 +706,62 @@
 			"powerModeValue1": "Power mode: {{value1}}",
 			"energySaverIsOn": "Energy saver is on",
 			"batteryHealthValue1OfOriginalCapacity": "Battery health: {{value1}}% of original capacity"
+		},
+		"audioOutputPanel": {
+			"title": "Sound output",
+			"backToControls": "Back to controls",
+			"inUse": "In use",
+			"clickToSwitch": "Click to switch",
+			"switching": "Switching…",
+			"noOutputs": "No sound outputs found",
+			"notFound": "This output is no longer available",
+			"failed": "Couldn't switch to this output",
+			"moreSoundSettings": "More sound settings"
+		},
+		"trayPanel": {
+			"title": "Background apps",
+			"backToControls": "Back to controls",
+			"noApps": "No apps in the tray",
+			"tileHint": "{{name}}: click to open, right-click for its menu",
+			"couldNotOpen": "Couldn't open {{name}}",
+			"openWindowsTray": "Open the Windows tray"
+		},
+		"marketsPanel": {
+			"title": "Markets",
+			"quotesUnavailable": "Quotes are unavailable right now",
+			"london": "London",
+			"newYork": "New York",
+			"closesIn": "Open · closes in {{time}}",
+			"opensIn": "Closed · opens in {{time}}",
+			"highImpactNews": "High-impact news",
+			"noNews": "No more high-impact news this week",
+			"inTime": "in {{time}}",
+			"durationMinutes": "{{minutes}} min",
+			"durationHoursMinutes": "{{hours}} h {{minutes}} min",
+			"durationDaysHours": "{{days}} d {{hours}} h"
+		},
+		"serversPanel": {
+			"title": "Local servers",
+			"noServers": "No local servers running",
+			"localOnly": "Only this PC",
+			"onNetwork": "Reachable from your network",
+			"openInBrowser": "Open in browser",
+			"stopHint": "Stop {{process}} (click twice)",
+			"confirmStop": "Stop?",
+			"stopFailed": "Couldn't stop {{process}}"
+		},
+		"vpnPanel": {
+			"title": "VPN",
+			"noVpn": "No VPN",
+			"noVpnDesc": "No VPN tunnel found on this PC",
+			"connected": "Connected",
+			"disconnected": "Disconnected",
+			"publicIp": "Public IP",
+			"location": "Location",
+			"provider": "Provider",
+			"lookupFailed": "Couldn't look up your public IP",
+			"openApp": "Open {{name}}",
+			"vpnSettings": "VPN settings"
 		}
 	},
 	"preview": {

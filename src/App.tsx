@@ -37,6 +37,14 @@ import { EdgeSurface } from "./components/EdgeSurface";
 import { ShelfTypeIcon } from "./components/ShelfTypeIcon";
 import { WifiPanel } from "./components/WifiPanel";
 import { BluetoothPanel } from "./components/BluetoothPanel";
+import { AudioOutputPanel } from "./components/AudioOutputPanel";
+import { TrayAppsPanel } from "./components/TrayAppsPanel";
+import { MarketsPanel } from "./components/MarketsPanel";
+import { ServersPanel } from "./components/ServersPanel";
+import { VpnPanel } from "./components/VpnPanel";
+import { useMarketData } from "./hooks/useMarketData";
+import { useVpnStatus } from "./hooks/useVpnStatus";
+import { formatChange, formatCompactPrice, imminentEvent, type EconEvent } from "./markets";
 import { DeviceArt, DeviceArtDefs } from "./devices/DeviceArt";
 import { deviceArtFor } from "./devices/deviceArtFor";
 import { deviceLookFor } from "./devices/deviceLooks";
@@ -69,7 +77,12 @@ import {
 	Volume2,
 	SunDim,
 	SunMedium,
-	Sun
+	Sun,
+	TrendingUp,
+	TrendingDown,
+	Shield,
+	ShieldOff,
+	CalendarClock
 } from "lucide-react";
 
 /**
@@ -82,8 +95,15 @@ import {
  *   Dragging files onto the notch also opens the shelf. Wheel/swipe switches
  *   between tool panels, including when a live activity occupies the pill.
  */
-type NotchPanel = "calendar" | "command-center" | "devices";
-const NOTCH_PANELS: readonly NotchPanel[] = ["calendar", "command-center", "devices"];
+type NotchPanel = "calendar" | "command-center" | "devices" | "markets" | "servers" | "vpn";
+const NOTCH_PANELS: readonly NotchPanel[] = [
+	"calendar",
+	"command-center",
+	"devices",
+	"markets",
+	"servers",
+	"vpn"
+];
 const asNotchPanel = (value: unknown): NotchPanel | null =>
 	NOTCH_PANELS.includes(value as NotchPanel) ? (value as NotchPanel) : null;
 
@@ -452,8 +472,18 @@ type BloomMode =
 	| "shelf"
 	| "wifi"
 	| "bluetooth"
+	| "audio-output"
+	| "tray"
+	| "markets"
+	| "servers"
+	| "vpn"
 	| "devices"
 	| "device";
+
+// Panels opened from the command center: they share its size and fall back to
+// the resting mode when the notch closes.
+const QUICK_PANEL_MODES: readonly BloomMode[] = ["wifi", "bluetooth", "audio-output", "tray"];
+const isQuickPanelMode = (mode: BloomMode) => QUICK_PANEL_MODES.includes(mode);
 
 // A device that just connected or disconnected, shown briefly in the pill.
 interface DeviceAlert {
@@ -750,6 +780,83 @@ function App() {
 		left: ["weather"],
 		right: ["battery"]
 	});
+	// The disk widget reads 0 until the first poll returns; don't alert on that.
+	const diskLoadedRef = useRef(false);
+	const usesStatusWidget = (id: string) =>
+		statusWidgets.left.includes(id) || statusWidgets.right.includes(id);
+
+	// Markets and VPN data are only polled while a widget or alert needs them.
+	const [marketNewsAlerts, setMarketNewsAlerts] = useState(
+		() => localStorage.getItem("bloom-market-news-alerts") === "true"
+	);
+	const [lowDiskThreshold, setLowDiskThreshold] = useState(() =>
+		parseInt(localStorage.getItem("bloom-low-disk-threshold") || "10")
+	);
+	const { quotes: marketQuotes, events: marketEvents } = useMarketData({
+		quotes: usesStatusWidget("markets"),
+		calendar: marketNewsAlerts
+	});
+	const { vpn: vpnStatus, publicIp } = useVpnStatus(usesStatusWidget("vpn"));
+
+	// The markets widget shows one quote at a time, cycling through them.
+	const [marketTick, setMarketTick] = useState(0);
+	const marketWidgetOn = usesStatusWidget("markets");
+	useEffect(() => {
+		if (!marketWidgetOn) return;
+		const timer = setInterval(() => setMarketTick((n) => n + 1), 5_000);
+		return () => clearInterval(timer);
+	}, [marketWidgetOn]);
+
+	// One-line notices that take over the resting pill for a few seconds: low
+	// disk space and high-impact news about to be released.
+	const [islandNotice, setIslandNotice] = useState<{
+		kind: "disk" | "news";
+		text: string;
+	} | null>(null);
+	const islandNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const showIslandNotice = useCallback(
+		(kind: "disk" | "news", text: string) => {
+			setIslandNotice({ kind, text });
+			if (notchMode === "peek") triggerEventPeek(6000);
+			if (islandNoticeTimerRef.current) clearTimeout(islandNoticeTimerRef.current);
+			islandNoticeTimerRef.current = setTimeout(() => setIslandNotice(null), 6000);
+		},
+		[notchMode, triggerEventPeek]
+	);
+
+	// Low disk: once per drop below the threshold; re-armed 1 GB above it.
+	const lowDiskShownRef = useRef(false);
+	useEffect(() => {
+		if (!diskLoadedRef.current || lowDiskThreshold <= 0) return;
+		if (diskSpace < lowDiskThreshold && !lowDiskShownRef.current) {
+			lowDiskShownRef.current = true;
+			showIslandNotice("disk", t("notch.status.lowDisk", { gb: diskSpace }));
+		} else if (diskSpace >= lowDiskThreshold + 1) {
+			lowDiskShownRef.current = false;
+		}
+	}, [diskSpace, lowDiskThreshold, showIslandNotice]);
+
+	// High-impact news: one heads-up per event, 15 minutes before it.
+	const alertedEventsRef = useRef(new Set<string>());
+	useEffect(() => {
+		if (!marketNewsAlerts || !marketEvents) return;
+		const check = (events: EconEvent[]) => {
+			const now = new Date();
+			const event = imminentEvent(events, now, 15);
+			if (!event) return;
+			const key = `${event.date}-${event.title}`;
+			if (alertedEventsRef.current.has(key)) return;
+			alertedEventsRef.current.add(key);
+			const minutes = Math.max(1, Math.round((Date.parse(event.date) - now.getTime()) / 60_000));
+			showIslandNotice(
+				"news",
+				t("notch.status.newsSoon", { currency: event.country, title: event.title, minutes })
+			);
+		};
+		check(marketEvents);
+		const timer = setInterval(() => check(marketEvents), 30_000);
+		return () => clearInterval(timer);
+	}, [marketNewsAlerts, marketEvents, showIslandNotice]);
 
 	const [windowLabel, setWindowLabel] = useState<string>("");
 	useEffect(() => {
@@ -914,11 +1021,14 @@ function App() {
 
 	const isAnyInteraction = isHovered || isNotchHovered || isEdgeHovered;
 	const onboardingReveal = useOnboardingReveal("island");
+	// An agent that's only working doesn't hold the notch on screen in smart or
+	// peek mode; alerts that need the user (attention, done) still do, and so
+	// does an alert fading out.
+	const agentHoldsNotch = agentAlert ? agentAlert.kind !== "working" : agentAlertOnScreen;
 	const isHidden =
 		!onboardingReveal &&
 		!startupAnimating &&
-		!agentAlert &&
-		!agentAlertOnScreen &&
+		!agentHoldsNotch &&
 		!deviceAlertOnScreen &&
 		((notchMode === "smart" && isOverlapped && interactionState === "none") ||
 			(notchMode === "peek" && interactionState === "none" && !eventPeek));
@@ -1100,6 +1210,15 @@ function App() {
 	const [settingsDevicesPanelEnabled, setSettingsDevicesPanelEnabled] = useState(
 		() => localStorage.getItem("bloom-notch-devices-enabled") === "true"
 	);
+	const [settingsMarketsPanelEnabled, setSettingsMarketsPanelEnabled] = useState(
+		() => localStorage.getItem("bloom-notch-markets-enabled") === "true"
+	);
+	const [settingsServersPanelEnabled, setSettingsServersPanelEnabled] = useState(
+		() => localStorage.getItem("bloom-notch-servers-enabled") === "true"
+	);
+	const [settingsVpnPanelEnabled, setSettingsVpnPanelEnabled] = useState(
+		() => localStorage.getItem("bloom-notch-vpn-enabled") === "true"
+	);
 	const connectedDevices = useConnectedDevices(
 		windowLabel === "main" && settingsDevicesPanelEnabled
 	);
@@ -1186,6 +1305,9 @@ function App() {
 					getVal("bloom-notch-command-center-enabled", "true") !== "false"
 				);
 				setSettingsDevicesPanelEnabled(getVal("bloom-notch-devices-enabled", "false") === "true");
+				setSettingsMarketsPanelEnabled(getVal("bloom-notch-markets-enabled", "false") === "true");
+				setSettingsServersPanelEnabled(getVal("bloom-notch-servers-enabled", "false") === "true");
+				setSettingsVpnPanelEnabled(getVal("bloom-notch-vpn-enabled", "false") === "true");
 				setSettingsTimerSoundEnabled(getVal("bloom-timer-sound-enabled", "true") !== "false");
 				setSettingsMusicModeEnabled(getVal("bloom-music-mode-enabled", "true") !== "false");
 				setRememberPanelEnabled(
@@ -1210,6 +1332,9 @@ function App() {
 
 				const thresholdStr = getVal("bloom-low-battery-threshold", "20");
 				if (thresholdStr) setLowBatteryThreshold(parseInt(thresholdStr as string));
+				const diskThresholdStr = getVal("bloom-low-disk-threshold", "10");
+				if (diskThresholdStr) setLowDiskThreshold(parseInt(diskThresholdStr as string));
+				setMarketNewsAlerts(getVal("bloom-market-news-alerts") === "true");
 
 				const nMode = getVal("bloom-notch-mode", "fixed");
 				if (nMode) {
@@ -1304,6 +1429,9 @@ function App() {
 			"bloom-calendar-monday-first": setCalendarMondayFirst,
 			"bloom-notch-command-center-enabled": setSettingsControlsPanelEnabled,
 			"bloom-notch-devices-enabled": setSettingsDevicesPanelEnabled,
+			"bloom-notch-markets-enabled": setSettingsMarketsPanelEnabled,
+			"bloom-notch-servers-enabled": setSettingsServersPanelEnabled,
+			"bloom-notch-vpn-enabled": setSettingsVpnPanelEnabled,
 			"bloom-timer-sound-enabled": setSettingsTimerSoundEnabled,
 			"bloom-music-mode-enabled": setSettingsMusicModeEnabled,
 			"bloom-notch-remember-panel": setRememberPanelEnabled,
@@ -1321,6 +1449,8 @@ function App() {
 			"bloom-edge-shine-enabled": setEdgeShineEnabled,
 			"bloom-scale": setScale,
 			"bloom-low-battery-threshold": setLowBatteryThreshold,
+			"bloom-low-disk-threshold": setLowDiskThreshold,
+			"bloom-market-news-alerts": setMarketNewsAlerts,
 			"bloom-dock-enabled": setDockEnabled,
 			"bloom-dock-mode": setDockMode,
 			"bloom-notch-mode": setNotchMode,
@@ -1697,9 +1827,11 @@ function App() {
 			prev === "calendar" ||
 			prev === "status" ||
 			prev === "shelf" ||
-			prev === "wifi" ||
-			prev === "bluetooth" ||
-			prev === "devices"
+			isQuickPanelMode(prev) ||
+			prev === "devices" ||
+			prev === "markets" ||
+			prev === "servers" ||
+			prev === "vpn"
 				? restingModeRef.current
 				: prev
 		);
@@ -1960,6 +2092,9 @@ function App() {
 	function panelEnabled(panel: NotchPanel) {
 		if (panel === "calendar") return settingsCalendarEnabled;
 		if (panel === "command-center") return settingsControlsPanelEnabled;
+		if (panel === "markets") return settingsMarketsPanelEnabled;
+		if (panel === "servers") return settingsServersPanelEnabled;
+		if (panel === "vpn") return settingsVpnPanelEnabled;
 		return settingsDevicesPanelEnabled;
 	}
 
@@ -2263,6 +2398,9 @@ function App() {
 		settingsCalendarEnabled,
 		settingsControlsPanelEnabled,
 		settingsDevicesPanelEnabled,
+		settingsMarketsPanelEnabled,
+		settingsServersPanelEnabled,
+		settingsVpnPanelEnabled,
 		bloomMode,
 		isOpen
 	]);
@@ -2630,7 +2768,10 @@ function App() {
 				.then(setRamUsage)
 				.catch((e) => console.warn("RAM:", e));
 			invoke<number>("get_disk_space")
-				.then(setDiskSpace)
+				.then((gb) => {
+					diskLoadedRef.current = true;
+					setDiskSpace(gb);
+				})
 				.catch((e) => console.warn("Disk:", e));
 			invoke<[number, number]>("get_network_speed")
 				.then(([up, down]) => {
@@ -2861,11 +3002,16 @@ function App() {
 	// counted. The width only grows during a hover, so a live label getting
 	// shorter doesn't make the notch jitter. Layout widths are unaffected by
 	// the notch scale.
+	// Open panels show the same strip above their content, so they are sized
+	// to fit it too; there the width is kept while the panel stays open, so
+	// it doesn't jump as the cursor leaves and the widgets fade.
 	useLayoutEffect(() => {
-		if (!isHovered || bloomMode !== "status") {
+		const panelOpen = isOpen && (asNotchPanel(bloomMode) !== null || isQuickPanelMode(bloomMode));
+		if (!(isHovered && bloomMode === "status") && !panelOpen) {
 			if (statusFitWidth !== 0) setStatusFitWidth(0);
 			return;
 		}
+		if (!isHovered) return;
 		// offsetWidth, not scrollWidth: an open tooltip card overflows its
 		// widget and must not widen the notch.
 		const side = Math.max(
@@ -3116,6 +3262,56 @@ function App() {
 						</span>
 					</>
 				);
+			case "markets": {
+				if (!marketQuotes || marketQuotes.length === 0) return null;
+				const locale = getLocale();
+				const quote = marketQuotes[marketTick % marketQuotes.length];
+				const Trend = quote.change_pct < 0 ? TrendingDown : TrendingUp;
+				return statusWidget(
+					"markets",
+					marketQuotes
+						.map(
+							(q) =>
+								`${q.label} ${formatCompactPrice(q.price, locale)} ${formatChange(q.change_pct, locale)}`
+						)
+						.join("  ·  "),
+					<>
+						<Trend
+							size={12}
+							strokeWidth={2.2}
+							style={{ color: quote.change_pct < 0 ? "#FF453A" : "#32D74B" }}
+						/>
+						<span className="label">
+							{quote.label} {formatCompactPrice(quote.price, locale)}
+						</span>
+					</>
+				);
+			}
+			case "vpn": {
+				if (!vpnStatus) return null;
+				const country = publicIp?.country_code;
+				return statusWidget(
+					"vpn",
+					vpnStatus.connected
+						? publicIp
+							? t("notch.status.vpnConnectedIn", {
+									name: vpnStatus.name,
+									country: publicIp.country
+								})
+							: t("notch.status.vpnConnected", { name: vpnStatus.name })
+						: t("notch.status.vpnDisconnected", { name: vpnStatus.name }),
+					<>
+						{vpnStatus.connected ? (
+							<Shield size={12} strokeWidth={2.2} style={{ color: "#32D74B" }} />
+						) : (
+							<ShieldOff size={12} strokeWidth={2} />
+						)}
+						<span className="label">
+							{vpnStatus.connected ? country || t("notch.status.vpnOn") : t("notch.status.vpnOff")}
+						</span>
+					</>
+				);
+			}
 			default:
 				return null;
 		}
@@ -3148,11 +3344,16 @@ function App() {
 		if (agentAlert || (agentAlertOnScreen && !isOpen && !deviceAlertOnScreen)) return agentActivityFitWidth + 24;
 		if (bloomMode === "announcement" && announcement && !announcementDismissed) return 380;
 		if (bloomMode === "device" && deviceAlert) return 330;
-		if (isCalendarMode) return 480;
+		// Panels widen past their usual size only when the status strip above
+		// them (widgets either side of the clock) needs the room.
+		if (isCalendarMode) return Math.max(480, statusFitWidth);
 		if (bloomMode === "shelf") return 380;
-		if (bloomMode === "command-center" && isOpen) return COMMAND_CENTER_WIDTH;
-		if (bloomMode === "wifi" || bloomMode === "bluetooth") return COMMAND_CENTER_WIDTH;
-		if (bloomMode === "devices") return 350;
+		if (bloomMode === "command-center" && isOpen)
+			return Math.max(COMMAND_CENTER_WIDTH, statusFitWidth);
+		if (isQuickPanelMode(bloomMode)) return Math.max(COMMAND_CENTER_WIDTH, statusFitWidth);
+		if (bloomMode === "devices") return Math.max(350, statusFitWidth);
+		if (bloomMode === "markets" || bloomMode === "servers" || bloomMode === "vpn")
+			return Math.max(COMMAND_CENTER_WIDTH, statusFitWidth);
 		if (showMusicOnStatusHover) {
 			return 170 + (settingsVisualizerEnabled ? 30 : 0);
 		}
@@ -3162,6 +3363,7 @@ function App() {
 		}
 		if (isMusicMode && isOpen) return mediaLayout === "compact" ? 300 : 340;
 		if ((showPowerPulse || showLowBatteryPulse || showUpdatePulse) && !isHovered) return 200;
+		if (islandNotice && !isHovered) return 320;
 
 		let w = 140 - clock24hTrim;
 		if (isMusicMode) {
@@ -3194,10 +3396,11 @@ function App() {
 			return shelfOverflowing ? 190 : 176;
 		}
 		if (bloomMode === "command-center") return isOpen ? 230 : 36;
+		if (bloomMode === "markets" || bloomMode === "servers" || bloomMode === "vpn") return 300;
 		if (bloomMode === "devices") {
 			return devicesPanelHeight;
 		}
-		if (bloomMode === "wifi" || bloomMode === "bluetooth") return 300;
+		if (isQuickPanelMode(bloomMode)) return 300;
 		if (bloomMode === "status") return 36;
 		if (isMusicMode && isOpen) {
 			const hasProgressBar = (mediaInfo.duration_ms ?? 0) > 0;
@@ -3672,9 +3875,47 @@ function App() {
 												}
 											>
 												<AnimatePresence mode="wait">
-													{!agentAlert && !agentAlertOnScreen && (showPowerPulse || showLowBatteryPulse || showUpdatePulse) &&
+													{!agentAlert &&
+													!agentAlertOnScreen &&
+													(showPowerPulse ||
+														showLowBatteryPulse ||
+														showUpdatePulse ||
+														islandNotice) &&
 													!isHovered ? (
-														showUpdatePulse ? (
+														islandNotice &&
+														!showUpdatePulse &&
+														!showPowerPulse &&
+														!showLowBatteryPulse ? (
+															<motion.div
+																key={`notice-${islandNotice.kind}`}
+																initial={{ opacity: 0, scale: 0.95, filter: "blur(4px)" }}
+																animate={{ opacity: 1, scale: 1, filter: "blur(0px)" }}
+																exit={{ opacity: 0, scale: 1.05, filter: "blur(4px)" }}
+																className="power-pulse-content"
+															>
+																{islandNotice.kind === "disk" ? (
+																	<HardDrive
+																		size={13}
+																		strokeWidth={2.2}
+																		style={{ color: "#FF453A" }}
+																	/>
+																) : (
+																	<CalendarClock
+																		size={13}
+																		strokeWidth={2.2}
+																		style={{ color: "#FF9F0A" }}
+																	/>
+																)}
+																<span
+																	className="label island-notice-label"
+																	style={{
+																		color: islandNotice.kind === "disk" ? "#FF453A" : "#FF9F0A"
+																	}}
+																>
+																	{islandNotice.text}
+																</span>
+															</motion.div>
+														) : showUpdatePulse ? (
 															<motion.div
 																key="update-pulse-view"
 																initial={{ opacity: 0, scale: 0.95, filter: "blur(4px)" }}
@@ -3970,6 +4211,57 @@ function App() {
 									)}
 								</AnimatePresence>
 
+								{/* Sound outputs, opened from the controls panel's volume row */}
+								<AnimatePresence>
+									{bloomMode === "audio-output" && (
+										<motion.div
+											key="audio-output-view"
+											initial={{ opacity: 0 }}
+											animate={{ opacity: 1 }}
+											exit={{ opacity: 0, filter: "blur(4px)", transition: { duration: 0.1 } }}
+											transition={{ type: "spring", stiffness: 400, damping: 30 }}
+										>
+											<AudioOutputPanel onBack={() => setBloomMode("command-center")} />
+										</motion.div>
+									)}
+								</AnimatePresence>
+
+								{/* Tray apps, opened from the controls panel's tray button */}
+								<AnimatePresence>
+									{bloomMode === "tray" && (
+										<motion.div
+											key="tray-view"
+											initial={{ opacity: 0 }}
+											animate={{ opacity: 1 }}
+											exit={{ opacity: 0, filter: "blur(4px)", transition: { duration: 0.1 } }}
+											transition={{ type: "spring", stiffness: 400, damping: 30 }}
+										>
+											<TrayAppsPanel onBack={() => setBloomMode("command-center")} />
+										</motion.div>
+									)}
+								</AnimatePresence>
+
+								{/* Markets, local servers and VPN panels */}
+								<AnimatePresence>
+									{(bloomMode === "markets" || bloomMode === "servers" || bloomMode === "vpn") && (
+										<motion.div
+											key={`${bloomMode}-view`}
+											initial={{ opacity: 0 }}
+											animate={{ opacity: 1 }}
+											exit={{ opacity: 0, filter: "blur(4px)", transition: { duration: 0.1 } }}
+											transition={{ type: "spring", stiffness: 400, damping: 30 }}
+										>
+											{bloomMode === "markets" ? (
+												<MarketsPanel />
+											) : bloomMode === "servers" ? (
+												<ServersPanel />
+											) : (
+												<VpnPanel />
+											)}
+										</motion.div>
+									)}
+								</AnimatePresence>
+
 								{/* Connected devices: everything connected, with its battery, by priority */}
 								<AnimatePresence>
 									{bloomMode === "devices" && (
@@ -4167,9 +4459,13 @@ function App() {
 													className="cc-circular-btn"
 													onClick={(e) => {
 														e.stopPropagation();
+														setBloomMode("tray");
+													}}
+													onContextMenu={(e) => {
+														e.preventDefault();
 														openSystemTray(e);
 													}}
-													title={t("notch.commandCenter.systemTray")}
+													title={t("ui.app.trayButtonHint")}
 												>
 													<TrayIcon />
 												</button>
@@ -4207,8 +4503,15 @@ function App() {
 
 											{/* Classic Sliders Area */}
 											<div className="cc-classic-sliders-area">
-												{/* Volume Slider */}
-												<div className="cc-classic-slider-row">
+												{/* Volume Slider; its chevron (or a right-click) opens the sound outputs */}
+												<div
+													className="cc-classic-slider-row"
+													onContextMenu={(e) => {
+														e.preventDefault();
+														e.stopPropagation();
+														setBloomMode("audio-output");
+													}}
+												>
 													<div className="cc-classic-slider-label">
 														<button
 															type="button"
@@ -4251,6 +4554,18 @@ function App() {
 													<span className="cc-classic-percentage">
 														{Math.round(displayVolume * 100)}%
 													</span>
+													<button
+														type="button"
+														className="cc-pill-more"
+														aria-label={t("ui.app.audioOutputs")}
+														title={t("ui.app.audioOutputs")}
+														onClick={(e) => {
+															e.stopPropagation();
+															setBloomMode("audio-output");
+														}}
+													>
+														<ChevronRight />
+													</button>
 												</div>
 
 												{/* Brightness Slider */}
@@ -4295,18 +4610,23 @@ function App() {
 														/>
 													</div>
 													<span className="cc-classic-percentage">{currentBrightness}%</span>
+													{/* Keeps the track as wide as the volume row's, which has a chevron */}
+													<span className="cc-slider-trailing" aria-hidden="true" />
 												</div>
 											</div>
 										</motion.div>
 									)}
 								</AnimatePresence>
 
-								<AnimatePresence onExitComplete={() => setAgentAlertOnScreen(agentAlertRef.current !== null)}>
+								<AnimatePresence
+									onExitComplete={() => setAgentAlertOnScreen(agentAlertRef.current !== null)}
+								>
 									{agentAlert && (
 										<AgentAlert
 											key={`${agentAlert.agent}:${agentAlert.session}`}
 											alert={agentAlert}
 											onWidthChange={setAgentActivityFitWidth}
+											clock={time}
 										/>
 									)}
 								</AnimatePresence>
@@ -4663,16 +4983,33 @@ function App() {
 					</AnimatePresence>
 				</motion.div>
 				<AnimatePresence onExitComplete={() => reportNotchRect.current()}>
-					{agentAlerts.attention.length > 0 && agentAlert?.kind !== "attention" && !isOpen && isVisible && !isHidden && (
-						<motion.button ref={agentBubbleRef} type="button" className="activity-bubble agent-bubble"
-							style={{ right: "50%", marginRight: getDynamicWidth() / 2 + (showShelfBubble ? 62 : 8) }}
-							initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-							onAnimationComplete={() => reportNotchRect.current()}
-							aria-label={tCount("agentActivity.attentionBadge", agentAlerts.attention.length)}
-							onClick={(event) => { event.stopPropagation(); agentAlerts.replay(); }}>
-							<AgentLogo agent={agentAlerts.attention[0].agent} /><span>{agentAlerts.attention.length}</span>
-						</motion.button>
-					)}
+					{agentAlerts.attention.length > 0 &&
+						agentAlert?.kind !== "attention" &&
+						!isOpen &&
+						isVisible &&
+						!isHidden && (
+							<motion.button
+								ref={agentBubbleRef}
+								type="button"
+								className="activity-bubble agent-bubble"
+								style={{
+									right: "50%",
+									marginRight: getDynamicWidth() / 2 + (showShelfBubble ? 62 : 8)
+								}}
+								initial={{ opacity: 0 }}
+								animate={{ opacity: 1 }}
+								exit={{ opacity: 0 }}
+								onAnimationComplete={() => reportNotchRect.current()}
+								aria-label={tCount("agentActivity.attentionBadge", agentAlerts.attention.length)}
+								onClick={(event) => {
+									event.stopPropagation();
+									agentAlerts.replay();
+								}}
+							>
+								<AgentLogo agent={agentAlerts.attention[0].agent} />
+								<span>{agentAlerts.attention.length}</span>
+							</motion.button>
+						)}
 				</AnimatePresence>
 				{/* The shelf's items, as a bubble on the left of the collapsed pill */}
 				<AnimatePresence onExitComplete={() => reportNotchRect.current()}>
