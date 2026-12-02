@@ -386,7 +386,6 @@ const Dock = memo(function Dock() {
 		};
 	}, []);
 
-	const updateDockRectRef = useRef<() => void>(() => {});
 	useEffect(() => {
 		let lastGeometry = "";
 		const updateRect = () => {
@@ -427,9 +426,6 @@ const Dock = memo(function Dock() {
 
 		updateDockRectRef.current = updateRect;
 		updateRect();
-		// The reveal/hide slide is a transform: it changes the measured box
-		// without resizing it, so the dock re-reports when the slide settles.
-		updateDockRectRef.current = updateRect;
 		window.addEventListener("resize", updateRect);
 		const observer = new ResizeObserver(updateRect);
 		if (dockRef.current) observer.observe(dockRef.current);
@@ -1464,7 +1460,6 @@ const Dock = memo(function Dock() {
 						scale: { duration: 0 }
 					}}
 					style={{ originX: 0.5, originY: 1, minWidth: 34 }}
-					onAnimationComplete={() => updateDockRectRef.current()}
 					onContextMenu={(e) => handleContextMenu(e, null)}
 				>
 					<EdgeSurface
