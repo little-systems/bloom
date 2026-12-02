@@ -321,6 +321,8 @@ function SettingsApp() {
 							dockPreviewEnabled={settings.dockPreviewEnabled}
 							toggleDockPreview={settings.toggleDockPreview}
 							dockShowBackgroundApps={settings.dockShowBackgroundApps}
+							dockShowHiddenIcons={settings.dockShowHiddenIcons}
+							toggleDockShowHiddenIcons={settings.toggleDockShowHiddenIcons}
 							toggleDockShowBackgroundApps={settings.toggleDockShowBackgroundApps}
 							dockIconOnly={settings.dockIconOnly}
 							toggleDockIconOnly={settings.toggleDockIconOnly}

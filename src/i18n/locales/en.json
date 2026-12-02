@@ -92,6 +92,8 @@
 			"behaviorDesc": "Choose how the dock appears",
 			"previews": "Show App Previews",
 			"previewsDesc": "Show window thumbnails on hover",
+			"showHiddenIcons": "Show Hidden Tray Icons",
+			"showHiddenIconsDesc": "Add a dock button for tray icons",
 			"iconOnly": "Icon Only",
 			"iconOnlyDesc": "Remove icon background and padding",
 			"winNumber": "Win+Number Shortcuts",
@@ -185,6 +187,11 @@
 		}
 	},
 	"dock": {
+		"tray": {
+			"title": "Show hidden icons",
+			"empty": "No hidden tray icons",
+			"iconLabel": "{{name}}, tray icon {{index}}"
+		},
 		"menu": {
 			"openNewInstance": "Open New Instance",
 			"pin": "Pin to Dock",

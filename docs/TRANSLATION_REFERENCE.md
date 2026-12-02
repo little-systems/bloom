@@ -130,6 +130,8 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.dock.behaviorDesc` | Choose how the dock appears |
 | `settings.dock.previews` | Show App Previews |
 | `settings.dock.previewsDesc` | Show window thumbnails on hover |
+| `settings.dock.showHiddenIcons` | Show Hidden Tray Icons |
+| `settings.dock.showHiddenIconsDesc` | Add a dock button for tray icons |
 | `settings.dock.iconOnly` | Icon Only |
 | `settings.dock.iconOnlyDesc` | Remove icon background and padding |
 | `settings.dock.winNumber` | Win+Number Shortcuts |
@@ -235,6 +237,14 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.dialogs.resetConfirm` | Reset and Restart |
 | `settings.dialogs.exportTitle` | Export Bloom Settings |
 | `settings.dialogs.importTitle` | Import Bloom Settings |
+
+## Dock → Tray
+
+| Reference key | English text |
+| --- | --- |
+| `dock.tray.title` | Show hidden icons |
+| `dock.tray.empty` | No hidden tray icons |
+| `dock.tray.iconLabel` | {{name}}, tray icon {{index}} |
 
 ## Dock → Menu
 

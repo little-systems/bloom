@@ -108,6 +108,20 @@ export function isSameWebApp(a: AppInfo, b: AppInfo): boolean {
 
 const trayPath = (app: TrayApp) => app.path.toLowerCase().replace(/\\/g, "/");
 
+export function selectHiddenTrayApps(tray: TrayApp[], dock: AppInfo[]): TrayApp[] {
+	const represented = new Set(dock.flatMap((app) => app.tray_ids ?? []));
+	const hidden: TrayApp[] = [];
+	for (const app of tray) {
+		const tray_ids = app.tray_ids.filter((id) => {
+			if (!id || represented.has(id)) return false;
+			represented.add(id);
+			return true;
+		});
+		if (tray_ids.length) hidden.push({ ...app, tray_ids });
+	}
+	return hidden;
+}
+
 const isBrowserHostPath = (p: string) => /(msedge|chrome|brave|vivaldi|firefox)\.exe$/i.test(p);
 
 const ownsVisibleWindow = (window: AppInfo, tray: TrayApp) =>
