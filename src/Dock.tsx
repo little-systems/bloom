@@ -133,6 +133,22 @@ function TaskViewIcon() {
 	);
 }
 
+// Show desktop's glyph: a monitor, its screen cleared of windows.
+function ShowDesktopIcon() {
+	return (
+		<svg
+			viewBox="0 0 24 24"
+			fill="none"
+			strokeWidth="1.8"
+			strokeLinecap="round"
+			strokeLinejoin="round"
+		>
+			<rect x="3" y="4" width="18" height="12.5" rx="2.5" />
+			<path d="M9 20.5h6M12 16.5v4" />
+		</svg>
+	);
+}
+
 function resolveStartIcon(startIcon: string): string {
 	if (startIcon === "bloom-colorful") return "/bloom-colorful.png";
 	if (startIcon === "bloom-golden") return "/bloom-golden.png";
@@ -209,6 +225,9 @@ const Dock = memo(function Dock() {
 	const [dockTaskView, setDockTaskView] = useState(
 		() => localStorage.getItem("bloom-dock-task-view") === "true"
 	);
+	const [dockShowDesktop, setDockShowDesktop] = useState(
+		() => localStorage.getItem("bloom-dock-show-desktop") === "true"
+	);
 	const [startIcon, setStartIcon] = useState(
 		() => localStorage.getItem("bloom-start-icon") || "default"
 	);
@@ -236,6 +255,7 @@ const Dock = memo(function Dock() {
 		app: AppInfo | null;
 		extra?: DockExtra | null;
 		taskView?: boolean;
+		showDesktop?: boolean;
 	} | null>(null);
 	const [activeSubmenu, setActiveSubmenu] = useState<string | null>(null);
 	const [activeOrder, setActiveOrder] = useState<string[]>([]);
@@ -457,6 +477,7 @@ const Dock = memo(function Dock() {
 			const adaptive = getVal("bloom-dock-adaptive", "false");
 			setDockAdaptive(adaptive === "true");
 			setDockTaskView(getVal("bloom-dock-task-view", "false") === "true");
+			setDockShowDesktop(getVal("bloom-dock-show-desktop", "false") === "true");
 
 			const startIconVal = getVal("bloom-start-icon", "default") || "default";
 			setStartIcon(startIconVal);
@@ -541,6 +562,7 @@ const Dock = memo(function Dock() {
 		"bloom-dock-separator-enabled": setDockSeparatorEnabled,
 		"bloom-dock-adaptive": setDockAdaptive,
 		"bloom-dock-task-view": setDockTaskView,
+		"bloom-dock-show-desktop": setDockShowDesktop,
 		"bloom-start-icon": setStartIcon,
 		"bloom-scale": setScale,
 		"bloom-language": {
@@ -915,6 +937,20 @@ const Dock = memo(function Dock() {
 		setDockTaskView(false);
 		localStorage.setItem("bloom-dock-task-view", "false");
 		invoke("save_setting", { key: "bloom-dock-task-view", value: "false" }).catch(showActionError);
+		closeMenu();
+	};
+
+	// Toggles like the taskbar's corner button: a second click restores the windows.
+	const showDesktop = () => {
+		invoke("open_system_action", { action: "show-desktop" }).catch(showActionError);
+	};
+
+	const hideShowDesktop = () => {
+		setDockShowDesktop(false);
+		localStorage.setItem("bloom-dock-show-desktop", "false");
+		invoke("save_setting", { key: "bloom-dock-show-desktop", value: "false" }).catch(
+			showActionError
+		);
 		closeMenu();
 	};
 
@@ -1542,6 +1578,50 @@ const Dock = memo(function Dock() {
 									</motion.div>
 								)}
 
+								{dockShowDesktop && (
+									<motion.div
+										key="show-desktop"
+										initial={{ opacity: 0, scale: 0 }}
+										animate={{ opacity: 1, scale: 1 }}
+										exit={{ opacity: 0, scale: 0, transition: { duration: 0.12 } }}
+										className="dock-icon-wrapper"
+										onContextMenu={(e) => {
+											e.stopPropagation();
+											e.preventDefault();
+											setContextMenu({ x: e.clientX, y: e.clientY, app: null, showDesktop: true });
+										}}
+										onMouseEnter={() => setHoveredApp("show-desktop")}
+										onMouseLeave={() => {
+											setHoveredApp(null);
+											setPressedApp(null);
+										}}
+									>
+										{(!dockPreviewEnabled || hoveredApp === "show-desktop") && (
+											<div className="tooltip">{t("ui.dock.showDesktop")}</div>
+										)}
+										<motion.div
+											className="dock-icon"
+											variants={iconVariants}
+											animate={
+												pressedApp === "show-desktop"
+													? "tap"
+													: hoveredApp === "show-desktop"
+														? "hover"
+														: "idle"
+											}
+											onPointerDown={() => setPressedApp("show-desktop")}
+											onPointerUp={() => setPressedApp(null)}
+											onPointerCancel={() => setPressedApp(null)}
+											onClick={(e) => {
+												e.stopPropagation();
+												showDesktop();
+											}}
+										>
+											<ShowDesktopIcon />
+										</motion.div>
+									</motion.div>
+								)}
+
 								{dockExtrasPosition === "left" && dockExtras.length > 0 && (
 									<>
 										{dockExtras.map((extra) => renderExtra(extra))}
@@ -1929,6 +2009,7 @@ const Dock = memo(function Dock() {
 				>
 					{!contextMenu.extra &&
 						!contextMenu.taskView &&
+						!contextMenu.showDesktop &&
 						(!contextMenu.app || contextMenu.app.path === "start") && (
 							<div
 								style={{
@@ -2020,6 +2101,22 @@ const Dock = memo(function Dock() {
 							<div className="menu-divider" />
 							<div className="menu-item" onClick={hideTaskView}>
 								{t("ui.dock.hideTaskView")}
+							</div>
+						</>
+					) : contextMenu.showDesktop ? (
+						<>
+							<div
+								className="menu-item"
+								onClick={() => {
+									closeMenu();
+									showDesktop();
+								}}
+							>
+								{t("ui.dock.showDesktop")}
+							</div>
+							<div className="menu-divider" />
+							<div className="menu-item" onClick={hideShowDesktop}>
+								{t("ui.dock.hideShowDesktop")}
 							</div>
 						</>
 					) : contextMenu.app ? (

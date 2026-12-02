@@ -4599,6 +4599,7 @@ pub enum SystemAction {
     PowerOptions,
     NetworkConnections,
     TaskView,
+    ShowDesktop,
 }
 
 #[tauri::command]
@@ -4638,6 +4639,12 @@ pub async fn open_system_action(action: SystemAction) -> Result<(), String> {
             SystemAction::TaskView => (
                 "explorer.exe".into(),
                 "shell:::{3080F90E-D7AD-11D9-BD98-0000947B0257}".into(),
+            ),
+            // The "Show desktop" shell folder toggles the desktop like the
+            // taskbar's corner button: a second click restores the windows.
+            SystemAction::ShowDesktop => (
+                "explorer.exe".into(),
+                "shell:::{3080F90D-D7AD-11D9-BD98-0000947B0257}".into(),
             ),
         };
         let file: Vec<u16> = file.encode_utf16().chain(Some(0)).collect();

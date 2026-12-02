@@ -78,10 +78,13 @@ windows = { version = "0.62", features = [
 	"Win32_NetworkManagement_IpHelper",
 	"Win32_NetworkManagement_Ndis",
 	"Win32_NetworkManagement_WiFi",
-	"Win32_NetworkManagement_WNet"
+	"Win32_NetworkManagement_WNet",
+	"Win32_Networking_WinSock",
+	"Foundation",
+	"Web_Http",
+	"Web_Http_Headers"
 ] }
 base64 = "0.22"
-tauri-plugin-autostart = "2.5.1"
 tauri-plugin-clipboard-manager = "2"
 # Releases use signed raw NSIS/MSI installers, so ZIP extraction is unnecessary.
 tauri-plugin-updater = { version = "2", default-features = false, features = ["rustls-tls", "system-proxy"] }

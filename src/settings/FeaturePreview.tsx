@@ -13,7 +13,9 @@ import {
 	Music2,
 	RotateCcw,
 	Sun,
-	Volume2
+	Volume2,
+	TrendingUp,
+	Shield
 } from "lucide-react";
 import { EdgeSurface } from "../components/EdgeSurface";
 import { DeviceArt, DeviceArtDefs } from "../devices/DeviceArt";
@@ -196,6 +198,21 @@ function NotchPreview({
 				<span className="passive-feature settings-preview-widget" key={id}>
 					<ArrowUpDown size={12} />
 					{t("ui.featurePreview.1mb")}
+				</span>
+			);
+		// Sample values: tickers and country codes are identifiers, not text.
+		if (id === "markets")
+			return (
+				<span className="passive-feature settings-preview-widget" key={id}>
+					<TrendingUp size={12} style={{ color: "#32D74B" }} />
+					{"BTC 59.6k"}
+				</span>
+			);
+		if (id === "vpn")
+			return (
+				<span className="passive-feature settings-preview-widget" key={id}>
+					<Shield size={12} style={{ color: "#32D74B" }} />
+					{"US"}
 				</span>
 			);
 		return null;
@@ -627,6 +644,7 @@ export function FeaturePreview({ tab, settings, focus }: FeaturePreviewProps) {
 				"show-background-apps": "dock",
 				"icon-only": "dock",
 				"task-view": "dock",
+				"show-desktop": "dock",
 				"app-separator": "dock",
 				"win-number-shortcuts": "dock",
 				"adaptive-mode": "dock",

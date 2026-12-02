@@ -10,7 +10,7 @@ import {
 import { useState, useEffect, useCallback, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, emit } from "@tauri-apps/api/event";
-import { enable, disable, isEnabled } from "@tauri-apps/plugin-autostart";
+import { enable, disable, isEnabled } from "../autostart";
 import { getVersion } from "@tauri-apps/api/app";
 import type { UpdateCheckResult } from "../updater";
 import { useSettingsSync } from "../hooks/useSettingsSync";
@@ -154,6 +154,9 @@ export function useSettings() {
 	const [dockTaskView, setDockTaskView] = useState(
 		() => localStorage.getItem("bloom-dock-task-view") === "true"
 	);
+	const [dockShowDesktop, setDockShowDesktop] = useState(
+		() => localStorage.getItem("bloom-dock-show-desktop") === "true"
+	);
 	const [dockExtrasFolders, setDockExtrasFolders] = useState(
 		() => localStorage.getItem("bloom-dock-extras-folders") ?? DEFAULT_ENABLED_FOLDERS
 	);
@@ -176,6 +179,8 @@ export function useSettings() {
 		return val !== null ? parseInt(val) : 200;
 	});
 	const [lowBatteryThreshold, setLowBatteryThreshold] = useState(20);
+	const [lowDiskThreshold, setLowDiskThreshold] = useState(10);
+	const [marketNewsAlerts, setMarketNewsAlerts] = useState(false);
 	const [updateStatus, setUpdateStatus] = useState<
 		"idle" | "checking" | "available" | "uptodate" | "error" | "downloading" | "installing"
 	>("idle");
@@ -273,6 +278,7 @@ export function useSettings() {
 			apply(getVal("bloom-dock-extras-drives"), setDockExtrasDrives, readBool);
 			apply(getVal("bloom-dock-extras-recycle-bin"), setDockExtrasRecycleBin, readBool);
 			apply(getVal("bloom-dock-task-view"), setDockTaskView, readBool);
+			apply(getVal("bloom-dock-show-desktop"), setDockShowDesktop, readBool);
 			apply(getVal("bloom-dock-extras-hidden-drives"), setDockExtrasHiddenDrives, (v) => v);
 			apply(getVal("bloom-dock-extras-folders"), setDockExtrasFolders, (v) => v);
 			apply(getVal("bloom-dock-extras-custom-folders"), setDockExtrasCustomFolders, (v) => v);
@@ -280,6 +286,8 @@ export function useSettings() {
 			apply(getVal("bloom-temp-unit"), setTempUnitFahrenheit, (v) => v === "fahrenheit");
 			apply(getVal("bloom-scale"), setScale, parseFloat);
 			apply(getVal("bloom-low-battery-threshold"), setLowBatteryThreshold, parseInt);
+			apply(getVal("bloom-low-disk-threshold"), setLowDiskThreshold, parseInt);
+			apply(getVal("bloom-market-news-alerts"), setMarketNewsAlerts, (v) => v === "true");
 
 			apply(getVal("bloom-notch-mode"), setNotchMode, (v) => (v === "auto-hide" ? "smart" : v));
 			apply(getVal("bloom-notch-edge-delay"), setNotchEdgeDelay, parseInt);
@@ -426,6 +434,7 @@ export function useSettings() {
 		"bloom-dock-extras-drives": setDockExtrasDrives,
 		"bloom-dock-extras-recycle-bin": setDockExtrasRecycleBin,
 		"bloom-dock-task-view": setDockTaskView,
+		"bloom-dock-show-desktop": setDockShowDesktop,
 		"bloom-dock-extras-hidden-drives": setDockExtrasHiddenDrives,
 		"bloom-dock-extras-folders": setDockExtrasFolders,
 		"bloom-dock-extras-custom-folders": setDockExtrasCustomFolders,
@@ -447,6 +456,8 @@ export function useSettings() {
 		"bloom-show-update-indicator": setShowUpdateIndicator,
 		"bloom-time-format-24h": setTimeFormat24h,
 		"bloom-low-battery-threshold": setLowBatteryThreshold,
+		"bloom-low-disk-threshold": setLowDiskThreshold,
+		"bloom-market-news-alerts": setMarketNewsAlerts,
 		"bloom-scale": setScale,
 		"bloom-temp-unit": (v) => setTempUnitFahrenheit(v === "fahrenheit"),
 		"bloom-auto-update": setAutoUpdate,
@@ -810,6 +821,12 @@ export function useSettings() {
 		saveSetting("bloom-dock-task-view", String(next));
 	};
 
+	const toggleDockShowDesktop = () => {
+		const next = !dockShowDesktop;
+		setDockShowDesktop(next);
+		saveSetting("bloom-dock-show-desktop", String(next));
+	};
+
 	const toggleDockExtraFolder = (id: string) => {
 		const next = toggleEnabledFolder(dockExtrasFolders, id);
 		setDockExtrasFolders(next);
@@ -877,6 +894,17 @@ export function useSettings() {
 	const handleThresholdChange = (val: number) => {
 		setLowBatteryThreshold(val);
 		saveSetting("bloom-low-battery-threshold", val.toString());
+	};
+
+	const handleDiskThresholdChange = (val: number) => {
+		setLowDiskThreshold(val);
+		saveSetting("bloom-low-disk-threshold", val.toString());
+	};
+
+	const toggleMarketNewsAlerts = () => {
+		const next = !marketNewsAlerts;
+		setMarketNewsAlerts(next);
+		saveSetting("bloom-market-news-alerts", String(next));
 	};
 
 	const handleScaleChange = (val: number) => {
@@ -1055,6 +1083,10 @@ export function useSettings() {
 		toggleAutoUpdate,
 		lowBatteryThreshold,
 		handleThresholdChange,
+		lowDiskThreshold,
+		handleDiskThresholdChange,
+		marketNewsAlerts,
+		toggleMarketNewsAlerts,
 		timeFormat24h,
 		toggleTimeFormat24h,
 		showUpdateIndicator,
@@ -1158,6 +1190,8 @@ export function useSettings() {
 		dockExtrasRecycleBin,
 		toggleDockExtrasRecycleBin,
 		dockTaskView,
+		dockShowDesktop,
+		toggleDockShowDesktop,
 		toggleDockTaskView,
 		dockExtrasFolders,
 		toggleDockExtraFolder,

@@ -231,6 +231,10 @@ function SettingsApp() {
 							toggleUpdateIndicator={settings.toggleUpdateIndicator}
 							lowBatteryThreshold={settings.lowBatteryThreshold}
 							handleThresholdChange={settings.handleThresholdChange}
+							lowDiskThreshold={settings.lowDiskThreshold}
+							handleDiskThresholdChange={settings.handleDiskThresholdChange}
+							marketNewsAlerts={settings.marketNewsAlerts}
+							toggleMarketNewsAlerts={settings.toggleMarketNewsAlerts}
 							restartBloom={settings.restartBloom}
 							resetToDefaults={settings.resetToDefaults}
 							quitBloom={settings.quitBloom}
@@ -340,6 +344,8 @@ function SettingsApp() {
 							toggleDockExtrasRecycleBin={settings.toggleDockExtrasRecycleBin}
 							dockTaskView={settings.dockTaskView}
 							toggleDockTaskView={settings.toggleDockTaskView}
+							dockShowDesktop={settings.dockShowDesktop}
+							toggleDockShowDesktop={settings.toggleDockShowDesktop}
 							dockExtrasFolders={settings.dockExtrasFolders}
 							toggleDockExtraFolder={settings.toggleDockExtraFolder}
 							dockExtrasCustomFolders={settings.dockExtrasCustomFolders}

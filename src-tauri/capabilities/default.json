@@ -12,7 +12,6 @@
 		"core:window:allow-set-focus",
 		"core:window:allow-start-dragging",
 		"core:event:default",
-		"autostart:default",
 		"core:app:default",
 		"dialog:default",
 		"drag:default",
