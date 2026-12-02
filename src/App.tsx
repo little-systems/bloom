@@ -3002,11 +3002,16 @@ function App() {
 	// counted. The width only grows during a hover, so a live label getting
 	// shorter doesn't make the notch jitter. Layout widths are unaffected by
 	// the notch scale.
+	// Open panels show the same strip above their content, so they are sized
+	// to fit it too; there the width is kept while the panel stays open, so
+	// it doesn't jump as the cursor leaves and the widgets fade.
 	useLayoutEffect(() => {
-		if (!isHovered || bloomMode !== "status") {
+		const panelOpen = isOpen && (asNotchPanel(bloomMode) !== null || isQuickPanelMode(bloomMode));
+		if (!(isHovered && bloomMode === "status") && !panelOpen) {
 			if (statusFitWidth !== 0) setStatusFitWidth(0);
 			return;
 		}
+		if (!isHovered) return;
 		// offsetWidth, not scrollWidth: an open tooltip card overflows its
 		// widget and must not widen the notch.
 		const side = Math.max(
@@ -3339,13 +3344,16 @@ function App() {
 		if (agentAlert || (agentAlertOnScreen && !isOpen && !deviceAlertOnScreen)) return agentActivityFitWidth + 24;
 		if (bloomMode === "announcement" && announcement && !announcementDismissed) return 380;
 		if (bloomMode === "device" && deviceAlert) return 330;
-		if (isCalendarMode) return 480;
+		// Panels widen past their usual size only when the status strip above
+		// them (widgets either side of the clock) needs the room.
+		if (isCalendarMode) return Math.max(480, statusFitWidth);
 		if (bloomMode === "shelf") return 380;
-		if (bloomMode === "command-center" && isOpen) return COMMAND_CENTER_WIDTH;
-		if (isQuickPanelMode(bloomMode)) return COMMAND_CENTER_WIDTH;
-		if (bloomMode === "devices") return 350;
+		if (bloomMode === "command-center" && isOpen)
+			return Math.max(COMMAND_CENTER_WIDTH, statusFitWidth);
+		if (isQuickPanelMode(bloomMode)) return Math.max(COMMAND_CENTER_WIDTH, statusFitWidth);
+		if (bloomMode === "devices") return Math.max(350, statusFitWidth);
 		if (bloomMode === "markets" || bloomMode === "servers" || bloomMode === "vpn")
-			return COMMAND_CENTER_WIDTH;
+			return Math.max(COMMAND_CENTER_WIDTH, statusFitWidth);
 		if (showMusicOnStatusHover) {
 			return 170 + (settingsVisualizerEnabled ? 30 : 0);
 		}
