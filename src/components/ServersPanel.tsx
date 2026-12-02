@@ -2,7 +2,7 @@ import { t, useTranslation } from "../i18n";
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ChevronLeft, ExternalLink, LoaderCircle, Server, Square } from "lucide-react";
+import { ExternalLink, LoaderCircle, Server, Square } from "lucide-react";
 import "./QuickPanel.css";
 
 interface ListeningPort {
@@ -10,10 +10,6 @@ interface ListeningPort {
 	pid: number;
 	process: string;
 	local_only: boolean;
-}
-
-interface ServersPanelProps {
-	onBack: () => void;
 }
 
 const REFRESH_MS = 3_000;
@@ -24,7 +20,7 @@ const keyOf = (p: ListeningPort) => `${p.port}:${p.pid}`;
  * process behind each port: open it in the browser, or stop it. Stopping
  * takes a second click on the same row.
  */
-export function ServersPanel({ onBack }: ServersPanelProps) {
+export function ServersPanel() {
 	useTranslation();
 	const [ports, setPorts] = useState<ListeningPort[] | null>(null);
 	const [confirming, setConfirming] = useState<string | null>(null);
@@ -138,13 +134,9 @@ export function ServersPanel({ onBack }: ServersPanelProps) {
 	return (
 		<div className="qp" onClick={(e) => e.stopPropagation()}>
 			<div className="qp-header">
-				<button
-					className="qp-icon-btn"
-					onClick={onBack}
-					aria-label={t("ui.serversPanel.backToControls")}
-				>
-					<ChevronLeft />
-				</button>
+				<span className="qp-row-icon bh-title-icon">
+					<Server />
+				</span>
 				<span className="qp-title">{t("ui.serversPanel.title")}</span>
 			</div>
 			<div className="qp-body">{renderPorts()}</div>

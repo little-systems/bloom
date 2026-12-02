@@ -285,10 +285,7 @@
 			"bloomSettings": "Bloom Settings",
 			"restartBloom": "Restart Bloom",
 			"volume": "Volume",
-			"brightness": "Brightness",
-			"markets": "Markets",
-			"localServers": "Local servers",
-			"vpn": "VPN"
+			"brightness": "Brightness"
 		}
 	},
 	"weather": {
@@ -648,7 +645,13 @@
 			"keepItems": "Keep Items",
 			"keepShelfItemsAfterBloomCloses": "Keep shelf items after Bloom closes",
 			"chooseStatusWidgets": "Choose status widgets ",
-			"arrangeWhatAppearsBesideTheClock": "Arrange what appears beside the clock"
+			"arrangeWhatAppearsBesideTheClock": "Arrange what appears beside the clock",
+			"marketsPanel": "Markets",
+			"marketsPanelDesc": "Gold, Nasdaq 100 and Bitcoin, trading sessions and high-impact news",
+			"serversPanel": "Local servers",
+			"serversPanelDesc": "Servers and databases listening on this PC, with open and stop",
+			"vpnPanel": "VPN",
+			"vpnPanelDesc": "VPN connection, public IP and exit country"
 		},
 		"previewDock": {
 			"dockIsOff": "Dock is off",
@@ -725,7 +728,6 @@
 		},
 		"marketsPanel": {
 			"title": "Markets",
-			"backToControls": "Back to controls",
 			"quotesUnavailable": "Quotes are unavailable right now",
 			"london": "London",
 			"newYork": "New York",
@@ -740,7 +742,6 @@
 		},
 		"serversPanel": {
 			"title": "Local servers",
-			"backToControls": "Back to controls",
 			"noServers": "No local servers running",
 			"localOnly": "Only this PC",
 			"onNetwork": "Reachable from your network",
@@ -751,7 +752,6 @@
 		},
 		"vpnPanel": {
 			"title": "VPN",
-			"backToControls": "Back to controls",
 			"noVpn": "No VPN",
 			"noVpnDesc": "No VPN tunnel found on this PC",
 			"connected": "Connected",

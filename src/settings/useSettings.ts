@@ -31,10 +31,27 @@ function readBool(val: string | null): boolean {
 }
 
 /** The notch panels a click can open. */
-export type NotchPanelChoice = "calendar" | "command-center" | "devices";
+export type NotchPanelChoice =
+	| "calendar"
+	| "command-center"
+	| "devices"
+	| "markets"
+	| "servers"
+	| "vpn";
+
+const PANEL_CHOICE_IDS: readonly NotchPanelChoice[] = [
+	"calendar",
+	"command-center",
+	"devices",
+	"markets",
+	"servers",
+	"vpn"
+];
 
 function asPanelChoice(val: unknown): NotchPanelChoice {
-	return val === "command-center" || val === "devices" ? val : "calendar";
+	return PANEL_CHOICE_IDS.includes(val as NotchPanelChoice)
+		? (val as NotchPanelChoice)
+		: "calendar";
 }
 
 export function useSettings() {
@@ -65,6 +82,9 @@ export function useSettings() {
 	const [calendarEnabled, setCalendarEnabled] = useState(true);
 	const [controlsPanelEnabled, setControlsPanelEnabled] = useState(true);
 	const [devicesPanelEnabled, setDevicesPanelEnabled] = useState(false);
+	const [marketsPanelEnabled, setMarketsPanelEnabled] = useState(false);
+	const [serversPanelEnabled, setServersPanelEnabled] = useState(false);
+	const [vpnPanelEnabled, setVpnPanelEnabled] = useState(false);
 	const [timerSoundEnabled, setTimerSoundEnabled] = useState(
 		() => localStorage.getItem("bloom-timer-sound-enabled") !== "false"
 	);
@@ -245,6 +265,9 @@ export function useSettings() {
 			apply(getVal("bloom-calendar-monday-first"), setCalendarMondayFirst, readBool);
 			apply(getVal("bloom-notch-command-center-enabled"), setControlsPanelEnabled, readBool);
 			apply(getVal("bloom-notch-devices-enabled"), setDevicesPanelEnabled, readBool);
+			apply(getVal("bloom-notch-markets-enabled"), setMarketsPanelEnabled, readBool);
+			apply(getVal("bloom-notch-servers-enabled"), setServersPanelEnabled, readBool);
+			apply(getVal("bloom-notch-vpn-enabled"), setVpnPanelEnabled, readBool);
 			apply(getVal("bloom-timer-sound-enabled"), setTimerSoundEnabled, readBool);
 			apply(getVal("bloom-music-mode-enabled"), setMusicModeEnabled, readBool);
 			apply(
@@ -443,6 +466,9 @@ export function useSettings() {
 		"bloom-calendar-monday-first": setCalendarMondayFirst,
 		"bloom-notch-command-center-enabled": setControlsPanelEnabled,
 		"bloom-notch-devices-enabled": setDevicesPanelEnabled,
+		"bloom-notch-markets-enabled": setMarketsPanelEnabled,
+		"bloom-notch-servers-enabled": setServersPanelEnabled,
+		"bloom-notch-vpn-enabled": setVpnPanelEnabled,
 		"bloom-timer-sound-enabled": setTimerSoundEnabled,
 		"bloom-music-mode-enabled": setMusicModeEnabled,
 		"bloom-notch-remember-panel": setNotchRememberPanel,
@@ -611,7 +637,12 @@ export function useSettings() {
 
 	// The notch needs at least one panel, so the last one on can't be turned off.
 	const enabledPanelCount =
-		Number(calendarEnabled) + Number(controlsPanelEnabled) + Number(devicesPanelEnabled);
+		Number(calendarEnabled) +
+		Number(controlsPanelEnabled) +
+		Number(devicesPanelEnabled) +
+		Number(marketsPanelEnabled) +
+		Number(serversPanelEnabled) +
+		Number(vpnPanelEnabled);
 
 	const toggleCalendarMondayFirst = () => {
 		const next = !calendarMondayFirst;
@@ -638,6 +669,27 @@ export function useSettings() {
 		if (!next && enabledPanelCount <= 1) return;
 		setDevicesPanelEnabled(next);
 		saveSetting("bloom-notch-devices-enabled", String(next));
+	};
+
+	const toggleMarketsPanel = () => {
+		const next = !marketsPanelEnabled;
+		if (!next && enabledPanelCount <= 1) return;
+		setMarketsPanelEnabled(next);
+		saveSetting("bloom-notch-markets-enabled", String(next));
+	};
+
+	const toggleServersPanel = () => {
+		const next = !serversPanelEnabled;
+		if (!next && enabledPanelCount <= 1) return;
+		setServersPanelEnabled(next);
+		saveSetting("bloom-notch-servers-enabled", String(next));
+	};
+
+	const toggleVpnPanel = () => {
+		const next = !vpnPanelEnabled;
+		if (!next && enabledPanelCount <= 1) return;
+		setVpnPanelEnabled(next);
+		saveSetting("bloom-notch-vpn-enabled", String(next));
 	};
 
 	const toggleTimerSound = () => {
@@ -1122,6 +1174,12 @@ export function useSettings() {
 		controlsPanelEnabled,
 		toggleControlsPanel,
 		devicesPanelEnabled,
+		marketsPanelEnabled,
+		toggleMarketsPanel,
+		serversPanelEnabled,
+		toggleServersPanel,
+		vpnPanelEnabled,
+		toggleVpnPanel,
 		toggleDevicesPanel,
 		enabledPanelCount,
 		timerSoundEnabled,

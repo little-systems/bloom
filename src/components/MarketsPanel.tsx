@@ -1,6 +1,6 @@
 import { getLocale, t, useTranslation } from "../i18n";
 import { useEffect, useMemo, useState } from "react";
-import { ChevronLeft, LoaderCircle } from "lucide-react";
+import { LoaderCircle, TrendingUp } from "lucide-react";
 import { useMarketData } from "../hooks/useMarketData";
 import {
 	SESSIONS,
@@ -11,10 +11,6 @@ import {
 	upcomingEvents
 } from "../markets";
 import "./QuickPanel.css";
-
-interface MarketsPanelProps {
-	onBack: () => void;
-}
 
 const SPARK_W = 64;
 const SPARK_H = 18;
@@ -36,7 +32,7 @@ export function formatDuration(minutes: number): string {
  * Gold, Nasdaq 100 and Bitcoin with today's intraday line, the London and New
  * York sessions, and this week's upcoming high-impact news.
  */
-export function MarketsPanel({ onBack }: MarketsPanelProps) {
+export function MarketsPanel() {
 	useTranslation();
 	const locale = getLocale();
 	const { quotes, quotesError, events } = useMarketData({ quotes: true, calendar: true });
@@ -92,13 +88,9 @@ export function MarketsPanel({ onBack }: MarketsPanelProps) {
 	return (
 		<div className="qp" onClick={(e) => e.stopPropagation()}>
 			<div className="qp-header">
-				<button
-					className="qp-icon-btn"
-					onClick={onBack}
-					aria-label={t("ui.marketsPanel.backToControls")}
-				>
-					<ChevronLeft />
-				</button>
+				<span className="qp-row-icon bh-title-icon">
+					<TrendingUp />
+				</span>
 				<span className="qp-title">{t("ui.marketsPanel.title")}</span>
 			</div>
 			<div className="qp-body mk-body">

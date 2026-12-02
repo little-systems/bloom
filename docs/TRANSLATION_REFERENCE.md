@@ -365,9 +365,6 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `notch.commandCenter.restartBloom` | Restart Bloom |
 | `notch.commandCenter.volume` | Volume |
 | `notch.commandCenter.brightness` | Brightness |
-| `notch.commandCenter.markets` | Markets |
-| `notch.commandCenter.localServers` | Local servers |
-| `notch.commandCenter.vpn` | VPN |
 
 ## Weather → Conditions
 
@@ -779,6 +776,12 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.notchTab.keepShelfItemsAfterBloomCloses` | Keep shelf items after Bloom closes |
 | `ui.notchTab.chooseStatusWidgets` | Choose status widgets  |
 | `ui.notchTab.arrangeWhatAppearsBesideTheClock` | Arrange what appears beside the clock |
+| `ui.notchTab.marketsPanel` | Markets |
+| `ui.notchTab.marketsPanelDesc` | Gold, Nasdaq 100 and Bitcoin, trading sessions and high-impact news |
+| `ui.notchTab.serversPanel` | Local servers |
+| `ui.notchTab.serversPanelDesc` | Servers and databases listening on this PC, with open and stop |
+| `ui.notchTab.vpnPanel` | VPN |
+| `ui.notchTab.vpnPanelDesc` | VPN connection, public IP and exit country |
 
 ## Dock preview
 
@@ -879,7 +882,6 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | Reference key | English text |
 | --- | --- |
 | `ui.marketsPanel.title` | Markets |
-| `ui.marketsPanel.backToControls` | Back to controls |
 | `ui.marketsPanel.quotesUnavailable` | Quotes are unavailable right now |
 | `ui.marketsPanel.london` | London |
 | `ui.marketsPanel.newYork` | New York |
@@ -897,7 +899,6 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | Reference key | English text |
 | --- | --- |
 | `ui.serversPanel.title` | Local servers |
-| `ui.serversPanel.backToControls` | Back to controls |
 | `ui.serversPanel.noServers` | No local servers running |
 | `ui.serversPanel.localOnly` | Only this PC |
 | `ui.serversPanel.onNetwork` | Reachable from your network |
@@ -911,7 +912,6 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | Reference key | English text |
 | --- | --- |
 | `ui.vpnPanel.title` | VPN |
-| `ui.vpnPanel.backToControls` | Back to controls |
 | `ui.vpnPanel.noVpn` | No VPN |
 | `ui.vpnPanel.noVpnDesc` | No VPN tunnel found on this PC |
 | `ui.vpnPanel.connected` | Connected |

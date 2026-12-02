@@ -80,7 +80,6 @@ import {
 	Sun,
 	TrendingUp,
 	TrendingDown,
-	Server,
 	Shield,
 	ShieldOff,
 	CalendarClock
@@ -96,8 +95,15 @@ import {
  *   Dragging files onto the notch also opens the shelf. Wheel/swipe switches
  *   between tool panels, including when a live activity occupies the pill.
  */
-type NotchPanel = "calendar" | "command-center" | "devices";
-const NOTCH_PANELS: readonly NotchPanel[] = ["calendar", "command-center", "devices"];
+type NotchPanel = "calendar" | "command-center" | "devices" | "markets" | "servers" | "vpn";
+const NOTCH_PANELS: readonly NotchPanel[] = [
+	"calendar",
+	"command-center",
+	"devices",
+	"markets",
+	"servers",
+	"vpn"
+];
 const asNotchPanel = (value: unknown): NotchPanel | null =>
 	NOTCH_PANELS.includes(value as NotchPanel) ? (value as NotchPanel) : null;
 
@@ -476,15 +482,7 @@ type BloomMode =
 
 // Panels opened from the command center: they share its size and fall back to
 // the resting mode when the notch closes.
-const QUICK_PANEL_MODES: readonly BloomMode[] = [
-	"wifi",
-	"bluetooth",
-	"audio-output",
-	"tray",
-	"markets",
-	"servers",
-	"vpn"
-];
+const QUICK_PANEL_MODES: readonly BloomMode[] = ["wifi", "bluetooth", "audio-output", "tray"];
 const isQuickPanelMode = (mode: BloomMode) => QUICK_PANEL_MODES.includes(mode);
 
 // A device that just connected or disconnected, shown briefly in the pill.
@@ -1212,6 +1210,15 @@ function App() {
 	const [settingsDevicesPanelEnabled, setSettingsDevicesPanelEnabled] = useState(
 		() => localStorage.getItem("bloom-notch-devices-enabled") === "true"
 	);
+	const [settingsMarketsPanelEnabled, setSettingsMarketsPanelEnabled] = useState(
+		() => localStorage.getItem("bloom-notch-markets-enabled") === "true"
+	);
+	const [settingsServersPanelEnabled, setSettingsServersPanelEnabled] = useState(
+		() => localStorage.getItem("bloom-notch-servers-enabled") === "true"
+	);
+	const [settingsVpnPanelEnabled, setSettingsVpnPanelEnabled] = useState(
+		() => localStorage.getItem("bloom-notch-vpn-enabled") === "true"
+	);
 	const connectedDevices = useConnectedDevices(
 		windowLabel === "main" && settingsDevicesPanelEnabled
 	);
@@ -1298,6 +1305,9 @@ function App() {
 					getVal("bloom-notch-command-center-enabled", "true") !== "false"
 				);
 				setSettingsDevicesPanelEnabled(getVal("bloom-notch-devices-enabled", "false") === "true");
+				setSettingsMarketsPanelEnabled(getVal("bloom-notch-markets-enabled", "false") === "true");
+				setSettingsServersPanelEnabled(getVal("bloom-notch-servers-enabled", "false") === "true");
+				setSettingsVpnPanelEnabled(getVal("bloom-notch-vpn-enabled", "false") === "true");
 				setSettingsTimerSoundEnabled(getVal("bloom-timer-sound-enabled", "true") !== "false");
 				setSettingsMusicModeEnabled(getVal("bloom-music-mode-enabled", "true") !== "false");
 				setRememberPanelEnabled(
@@ -1419,6 +1429,9 @@ function App() {
 			"bloom-calendar-monday-first": setCalendarMondayFirst,
 			"bloom-notch-command-center-enabled": setSettingsControlsPanelEnabled,
 			"bloom-notch-devices-enabled": setSettingsDevicesPanelEnabled,
+			"bloom-notch-markets-enabled": setSettingsMarketsPanelEnabled,
+			"bloom-notch-servers-enabled": setSettingsServersPanelEnabled,
+			"bloom-notch-vpn-enabled": setSettingsVpnPanelEnabled,
 			"bloom-timer-sound-enabled": setSettingsTimerSoundEnabled,
 			"bloom-music-mode-enabled": setSettingsMusicModeEnabled,
 			"bloom-notch-remember-panel": setRememberPanelEnabled,
@@ -1815,7 +1828,10 @@ function App() {
 			prev === "status" ||
 			prev === "shelf" ||
 			isQuickPanelMode(prev) ||
-			prev === "devices"
+			prev === "devices" ||
+			prev === "markets" ||
+			prev === "servers" ||
+			prev === "vpn"
 				? restingModeRef.current
 				: prev
 		);
@@ -2076,6 +2092,9 @@ function App() {
 	function panelEnabled(panel: NotchPanel) {
 		if (panel === "calendar") return settingsCalendarEnabled;
 		if (panel === "command-center") return settingsControlsPanelEnabled;
+		if (panel === "markets") return settingsMarketsPanelEnabled;
+		if (panel === "servers") return settingsServersPanelEnabled;
+		if (panel === "vpn") return settingsVpnPanelEnabled;
 		return settingsDevicesPanelEnabled;
 	}
 
@@ -2379,6 +2398,9 @@ function App() {
 		settingsCalendarEnabled,
 		settingsControlsPanelEnabled,
 		settingsDevicesPanelEnabled,
+		settingsMarketsPanelEnabled,
+		settingsServersPanelEnabled,
+		settingsVpnPanelEnabled,
 		bloomMode,
 		isOpen
 	]);
@@ -3322,6 +3344,8 @@ function App() {
 		if (bloomMode === "command-center" && isOpen) return COMMAND_CENTER_WIDTH;
 		if (isQuickPanelMode(bloomMode)) return COMMAND_CENTER_WIDTH;
 		if (bloomMode === "devices") return 350;
+		if (bloomMode === "markets" || bloomMode === "servers" || bloomMode === "vpn")
+			return COMMAND_CENTER_WIDTH;
 		if (showMusicOnStatusHover) {
 			return 170 + (settingsVisualizerEnabled ? 30 : 0);
 		}
@@ -3364,6 +3388,7 @@ function App() {
 			return shelfOverflowing ? 190 : 176;
 		}
 		if (bloomMode === "command-center") return isOpen ? 230 : 36;
+		if (bloomMode === "markets" || bloomMode === "servers" || bloomMode === "vpn") return 300;
 		if (bloomMode === "devices") {
 			return devicesPanelHeight;
 		}
@@ -4208,7 +4233,7 @@ function App() {
 									)}
 								</AnimatePresence>
 
-								{/* Markets, local servers and VPN, opened from the controls panel */}
+								{/* Markets, local servers and VPN panels */}
 								<AnimatePresence>
 									{(bloomMode === "markets" || bloomMode === "servers" || bloomMode === "vpn") && (
 										<motion.div
@@ -4219,11 +4244,11 @@ function App() {
 											transition={{ type: "spring", stiffness: 400, damping: 30 }}
 										>
 											{bloomMode === "markets" ? (
-												<MarketsPanel onBack={() => setBloomMode("command-center")} />
+												<MarketsPanel />
 											) : bloomMode === "servers" ? (
-												<ServersPanel onBack={() => setBloomMode("command-center")} />
+												<ServersPanel />
 											) : (
-												<VpnPanel onBack={() => setBloomMode("command-center")} />
+												<VpnPanel />
 											)}
 										</motion.div>
 									)}
@@ -4435,39 +4460,6 @@ function App() {
 													title={t("ui.app.trayButtonHint")}
 												>
 													<TrayIcon />
-												</button>
-												<button
-													className="cc-circular-btn"
-													onClick={(e) => {
-														e.stopPropagation();
-														setBloomMode("markets");
-													}}
-													title={t("notch.commandCenter.markets")}
-													aria-label={t("notch.commandCenter.markets")}
-												>
-													<TrendingUp size={15} strokeWidth={2} />
-												</button>
-												<button
-													className="cc-circular-btn"
-													onClick={(e) => {
-														e.stopPropagation();
-														setBloomMode("servers");
-													}}
-													title={t("notch.commandCenter.localServers")}
-													aria-label={t("notch.commandCenter.localServers")}
-												>
-													<Server size={15} strokeWidth={2} />
-												</button>
-												<button
-													className="cc-circular-btn"
-													onClick={(e) => {
-														e.stopPropagation();
-														setBloomMode("vpn");
-													}}
-													title={t("notch.commandCenter.vpn")}
-													aria-label={t("notch.commandCenter.vpn")}
-												>
-													<Shield size={15} strokeWidth={2} />
 												</button>
 												<button
 													className="cc-circular-btn"

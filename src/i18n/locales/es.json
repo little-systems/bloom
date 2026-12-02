@@ -264,30 +264,6 @@
 			"clickToSetDuration": "Haz clic para fijar una duración",
 			"timerDurationAria": "Fijar duración del temporizador",
 			"presetMinutes": "{{count}} min"
-		},
-		"commandCenter": {
-			"toggleHint": "Clic izquierdo para activar o desactivar, clic derecho para Configuración",
-			"wifi": "Wi-Fi",
-			"on": "Activado",
-			"off": "Desactivado",
-			"connected": "Conectado",
-			"notConnected": "Sin conexión",
-			"dockMode": "Modo del dock",
-			"cycleDockMode": "Cambiar modo del dock: {{fixed}} / {{smart}} / {{peek}}",
-			"bluetooth": "Bluetooth",
-			"notchMode": "Modo del notch",
-			"cycleNotchMode": "Cambiar modo del notch: {{fixed}} / {{smart}} / {{peek}}",
-			"focusDnd": "Concentración / No molestar: {{state}}",
-			"energySaver": "Ahorro de energía: {{state}} — Haz clic para abrir Configuración",
-			"systemTray": "Bandeja del sistema",
-			"notificationCenter": "Centro de notificaciones",
-			"bloomSettings": "Configuración de Bloom",
-			"restartBloom": "Reiniciar Bloom",
-			"volume": "Volumen",
-			"brightness": "Brillo",
-			"markets": "Mercados",
-			"localServers": "Servidores locales",
-			"vpn": "VPN"
 		}
 	},
 	"weather": {
@@ -642,7 +618,13 @@
 			"keepItems": "Conservar elementos",
 			"keepShelfItemsAfterBloomCloses": "Conservar los elementos del estante al cerrar Bloom",
 			"chooseStatusWidgets": "Elegir widgets de estado ",
-			"arrangeWhatAppearsBesideTheClock": "Ordena lo que aparece junto al reloj"
+			"arrangeWhatAppearsBesideTheClock": "Ordena lo que aparece junto al reloj",
+			"marketsPanel": "Mercados",
+			"marketsPanelDesc": "Oro, Nasdaq 100 y Bitcoin, sesiones de trading y noticias de alto impacto",
+			"serversPanel": "Servidores locales",
+			"serversPanelDesc": "Servidores y bases de datos escuchando en este equipo, para abrirlos o detenerlos",
+			"vpnPanel": "VPN",
+			"vpnPanelDesc": "Conexión VPN, IP pública y país de salida"
 		},
 		"previewDock": {
 			"dockIsOff": "El dock está desactivado",
@@ -698,7 +680,6 @@
 		},
 		"marketsPanel": {
 			"title": "Mercados",
-			"backToControls": "Volver a los controles",
 			"quotesUnavailable": "Las cotizaciones no están disponibles ahora",
 			"london": "Londres",
 			"newYork": "Nueva York",
@@ -713,7 +694,6 @@
 		},
 		"serversPanel": {
 			"title": "Servidores locales",
-			"backToControls": "Volver a los controles",
 			"noServers": "No hay servidores locales en marcha",
 			"localOnly": "Solo este equipo",
 			"onNetwork": "Accesible desde tu red",
@@ -724,7 +704,6 @@
 		},
 		"vpnPanel": {
 			"title": "VPN",
-			"backToControls": "Volver a los controles",
 			"noVpn": "Sin VPN",
 			"noVpnDesc": "No se encontró ningún túnel VPN en este equipo",
 			"connected": "Conectada",

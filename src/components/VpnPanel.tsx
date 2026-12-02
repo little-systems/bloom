@@ -1,18 +1,14 @@
 import { t, useTranslation } from "../i18n";
 import { invoke } from "@tauri-apps/api/core";
-import { ChevronLeft, LoaderCircle, Shield, ShieldOff } from "lucide-react";
+import { LoaderCircle, Shield, ShieldOff } from "lucide-react";
 import { useVpnStatus } from "../hooks/useVpnStatus";
 import "./QuickPanel.css";
-
-interface VpnPanelProps {
-	onBack: () => void;
-}
 
 // Proton VPN's default per-machine install; its launcher opens the client.
 const PROTON_LAUNCHER = "C:\\Program Files\\Proton\\VPN\\ProtonVPN.Launcher.exe";
 
 /** The VPN tunnel's state and the public IP, country and provider behind it. */
-export function VpnPanel({ onBack }: VpnPanelProps) {
+export function VpnPanel() {
 	useTranslation();
 	const { vpn, publicIp, ipError } = useVpnStatus(true);
 
@@ -74,13 +70,9 @@ export function VpnPanel({ onBack }: VpnPanelProps) {
 	return (
 		<div className="qp" onClick={(e) => e.stopPropagation()}>
 			<div className="qp-header">
-				<button
-					className="qp-icon-btn"
-					onClick={onBack}
-					aria-label={t("ui.vpnPanel.backToControls")}
-				>
-					<ChevronLeft />
-				</button>
+				<span className="qp-row-icon bh-title-icon">
+					<Shield />
+				</span>
 				<span className="qp-title">{t("ui.vpnPanel.title")}</span>
 			</div>
 			<div className="qp-body">{renderStatus()}</div>

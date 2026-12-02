@@ -13,6 +13,9 @@ import {
 	Archive,
 	Headphones,
 	SlidersHorizontal,
+	TrendingUp,
+	Server,
+	Shield,
 	X
 } from "lucide-react";
 import { SettingRow } from "./SettingRow";
@@ -27,6 +30,13 @@ const PANEL_CHOICES: readonly { panel: NotchPanelChoice; labelKey: string }[] = 
 	{ panel: "devices", labelKey: "ui.connectedDevicesPanel.connectedDevices" }
 ];
 
+/** Panels added later carry translated labels for the default-panel list. */
+const PANEL_LABEL_KEYS: Partial<Record<NotchPanelChoice, string>> = {
+	markets: "ui.notchTab.marketsPanel",
+	servers: "ui.notchTab.serversPanel",
+	vpn: "ui.notchTab.vpnPanel"
+};
+
 interface NotchTabProps {
 	notchMode: string;
 	setNotchModeValue: (mode: string) => void;
@@ -40,6 +50,12 @@ interface NotchTabProps {
 	toggleControlsPanel: () => void;
 	devicesPanelEnabled: boolean;
 	toggleDevicesPanel: () => void;
+	marketsPanelEnabled: boolean;
+	toggleMarketsPanel: () => void;
+	serversPanelEnabled: boolean;
+	toggleServersPanel: () => void;
+	vpnPanelEnabled: boolean;
+	toggleVpnPanel: () => void;
 	enabledPanelCount: number;
 	notchRememberPanel: boolean;
 	toggleNotchRememberPanel: () => void;
@@ -92,6 +108,12 @@ export function NotchTab({
 	toggleControlsPanel,
 	devicesPanelEnabled,
 	toggleDevicesPanel,
+	marketsPanelEnabled,
+	toggleMarketsPanel,
+	serversPanelEnabled,
+	toggleServersPanel,
+	vpnPanelEnabled,
+	toggleVpnPanel,
 	enabledPanelCount,
 	notchRememberPanel,
 	toggleNotchRememberPanel,
@@ -129,8 +151,16 @@ export function NotchTab({
 	const panelOn: Record<NotchPanelChoice, boolean> = {
 		calendar: calendarEnabled,
 		"command-center": controlsPanelEnabled,
-		devices: devicesPanelEnabled
+		devices: devicesPanelEnabled,
+		markets: marketsPanelEnabled,
+		servers: serversPanelEnabled,
+		vpn: vpnPanelEnabled
 	};
+	// Panels added later (markets, servers, VPN) join the default-panel list.
+	const panelChoices: readonly { panel: NotchPanelChoice; labelKey: string }[] = [
+		...PANEL_CHOICES,
+		...(["markets", "servers", "vpn"] as const).map((panel) => ({ panel, labelKey: PANEL_LABEL_KEYS[panel]! }))
+	];
 	const firstPanelOn = PANEL_CHOICES.find(({ panel }) => panelOn[panel])?.panel ?? "command-center";
 	// The notch needs at least one panel, so the last one on stays on.
 	const isLastPanel = (on: boolean) => on && enabledPanelCount <= 1;
@@ -269,6 +299,26 @@ export function NotchTab({
 					</label>
 				</SettingRow>
 
+				{(
+					[
+						[TrendingUp, "marketsPanel", marketsPanelEnabled, toggleMarketsPanel],
+						[Server, "serversPanel", serversPanelEnabled, toggleServersPanel],
+						[Shield, "vpnPanel", vpnPanelEnabled, toggleVpnPanel]
+					] as const
+				).map(([icon, key, on, toggle]) => (
+					<SettingRow
+						key={key}
+						icon={icon}
+						label={t(`ui.notchTab.${key}`)}
+						desc={t(`ui.notchTab.${key}Desc`)}
+					>
+						<label className="toggle-switch" title={lastPanelTitle(on)}>
+							<input type="checkbox" checked={on} disabled={isLastPanel(on)} onChange={toggle} />
+							<span className="slider"></span>
+						</label>
+					</SettingRow>
+				))}
+
 				<SettingRow
 					previewId="remember-last-panel"
 					icon={PanelTop}
@@ -297,7 +347,7 @@ export function NotchTab({
 							value={panelOn[notchDefaultPanel] ? notchDefaultPanel : firstPanelOn}
 							onChange={(e) => changeNotchDefaultPanel(e.target.value as NotchPanelChoice)}
 						>
-							{PANEL_CHOICES.map(({ panel, labelKey }) => (
+							{panelChoices.map(({ panel, labelKey }) => (
 								<option key={panel} value={panel} disabled={!panelOn[panel]}>
 									{t(labelKey)}
 								</option>

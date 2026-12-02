@@ -280,6 +280,12 @@ function SettingsApp() {
 							toggleControlsPanel={settings.toggleControlsPanel}
 							devicesPanelEnabled={settings.devicesPanelEnabled}
 							toggleDevicesPanel={settings.toggleDevicesPanel}
+							marketsPanelEnabled={settings.marketsPanelEnabled}
+							toggleMarketsPanel={settings.toggleMarketsPanel}
+							serversPanelEnabled={settings.serversPanelEnabled}
+							toggleServersPanel={settings.toggleServersPanel}
+							vpnPanelEnabled={settings.vpnPanelEnabled}
+							toggleVpnPanel={settings.toggleVpnPanel}
 							enabledPanelCount={settings.enabledPanelCount}
 							notchRememberPanel={settings.notchRememberPanel}
 							toggleNotchRememberPanel={settings.toggleNotchRememberPanel}
