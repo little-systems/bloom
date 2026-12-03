@@ -103,17 +103,32 @@ pub fn run_taskbar_watchdog(parent_pid: u32, marker: PathBuf) {
         CloseHandle, GetLastError, ERROR_INVALID_PARAMETER, WAIT_OBJECT_0,
     };
     use windows::Win32::System::Threading::{
-        OpenProcess, WaitForSingleObject, INFINITE, PROCESS_SYNCHRONIZE,
+        GetExitCodeProcess, OpenProcess, WaitForSingleObject, INFINITE,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
     };
     // Only treat a missing PID as an already-exited parent. Access denied or
     // another wait failure must not restore the taskbar over a live Bloom.
     unsafe {
-        match OpenProcess(PROCESS_SYNCHRONIZE, false, parent_pid) {
+        match OpenProcess(
+            PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+            false,
+            parent_pid,
+        ) {
             Ok(parent) => {
                 let result = WaitForSingleObject(parent, INFINITE);
+                let mut code = 0u32;
+                let have_code = GetExitCodeProcess(parent, &mut code).is_ok();
                 let _ = CloseHandle(parent);
                 if result != WAIT_OBJECT_0 {
                     return;
+                }
+                // Clean exits log their own reason; this catches the silent
+                // ones (crashes, TerminateProcess) with the code that ended them.
+                if have_code && crate::diagnostics::open_log() {
+                    crate::diagnostics::record(
+                        "parent_exit",
+                        &format!("pid={parent_pid} code=0x{code:08X} ({code})"),
+                    );
                 }
             }
             Err(_) if GetLastError() == ERROR_INVALID_PARAMETER => {}

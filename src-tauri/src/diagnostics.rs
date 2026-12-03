@@ -7,15 +7,24 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const MAX_LOG_BYTES: u64 = 1024 * 1024;
 static LOG_PATH: OnceLock<Mutex<PathBuf>> = OnceLock::new();
 
-pub fn initialize() {
+/// Points `record` at the log file without the panic hook or startup line;
+/// the taskbar watchdog process uses this to log how Bloom exited.
+pub fn open_log() -> bool {
     let Some(local_data) = std::env::var_os("LOCALAPPDATA") else {
-        return;
+        return false;
     };
     let directory = PathBuf::from(local_data).join("com.sehaz.bloom");
     if fs::create_dir_all(&directory).is_err() {
-        return;
+        return false;
     }
     let _ = LOG_PATH.set(Mutex::new(directory.join("diagnostics.log")));
+    true
+}
+
+pub fn initialize() {
+    if !open_log() {
+        return;
+    }
 
     let previous_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
