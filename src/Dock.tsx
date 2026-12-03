@@ -1043,6 +1043,36 @@ const Dock = memo(function Dock() {
 		scale
 	]);
 
+	// The dock is WS_EX_NOACTIVATE so it never steals focus from the user's
+	// app. A text field needs real keyboard focus, so temporarily make the dock
+	// activatable while Add App is open, then restore no-activate and the
+	// window that had focus. The refocus after activation matters: the input
+	// already has DOM focus, but Windows only delivers keys once the window is
+	// foreground.
+	const popupFocusRequest = useRef(0);
+	useEffect(() => {
+		if (!showAddPopup) return;
+		const request = ++popupFocusRequest.current;
+		invoke("set_dock_keyboard_focus", { active: true })
+			.then(() => {
+				if (popupFocusRequest.current === request) {
+					popupRef.current
+						?.querySelector<HTMLInputElement>(".popup-search-input")
+						?.focus();
+				}
+			})
+			.catch(() => {});
+		return () => {
+			// StrictMode mounts effects twice; defer deactivation so a second
+			// mount cancels it before it hands focus back.
+			setTimeout(() => {
+				if (popupFocusRequest.current === request) {
+					invoke("set_dock_keyboard_focus", { active: false }).catch(() => {});
+				}
+			}, 0);
+		};
+	}, [showAddPopup]);
+
 	const dockItems = useMemo(() => {
 		const runningMap = new Map();
 		activeApps.forEach((a) => {

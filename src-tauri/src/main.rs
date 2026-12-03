@@ -156,6 +156,7 @@ fn main() {
             window_region::set_window_region,
             set_dock_hovered,
             set_dock_popup_active,
+            set_dock_keyboard_focus,
             set_notch_hovered,
             set_notch_visible,
             setup_shelf_drop,
