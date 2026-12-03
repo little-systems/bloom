@@ -39,6 +39,12 @@ pub static DOCK_START_PRESS_MS: AtomicI64 = AtomicI64::new(0);
 // The dock window's handle, for the mouse hook to tell whether a press lands
 // on the dock (which closes its own menus) or outside it.
 pub static DOCK_HWND: AtomicIsize = AtomicIsize::new(0);
+/// Foreground window before the Add App popup activated the dock, restored
+/// when the popup closes without another app taking focus.
+pub static DOCK_PREVIOUS_FOREGROUND: AtomicIsize = AtomicIsize::new(0);
+/// True while the Add App popup needs the dock to stay activatable so its
+/// text field receives keyboard input.
+pub static DOCK_KEYBOARD_FOCUS: AtomicBool = AtomicBool::new(false);
 pub static MENU_RECT: Mutex<Option<IntRect>> = Mutex::new(None);
 pub static ICON_CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
 

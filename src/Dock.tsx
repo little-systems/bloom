@@ -1,5 +1,5 @@
 import { t, tCount, useTranslation, resolveLanguage, setLocale } from "./i18n";
-import { useState, useEffect, useLayoutEffect, useMemo, useRef, memo } from "react";
+import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, memo } from "react";
 import { motion, AnimatePresence, Reorder } from "framer-motion";
 import { invoke } from "@tauri-apps/api/core";
 import { ChevronUp } from "lucide-react";
@@ -10,7 +10,7 @@ import { initTheme } from "./theme";
 import { useSettingsSync } from "./hooks/useSettingsSync";
 import { useOnboardingReveal } from "./hooks/useOnboardingReveal";
 import { reloadIfMirrorWasStale } from "./hooks/settingsMirror";
-import { dockOverlapSpan } from "./dockGeometry";
+import { dockOverlapSpan, popupInputRect } from "./dockGeometry";
 
 import {
 	canMatchByProgram,
@@ -270,10 +270,14 @@ const Dock = memo(function Dock() {
 		parseFloat(localStorage.getItem("bloom-scale") || "1.0")
 	);
 	const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
+	const [viewportHeight, setViewportHeight] = useState(() => window.innerHeight);
 	const updateDockRectRef = useRef<() => void>(() => {});
 
 	useEffect(() => {
-		const onResize = () => setViewportWidth(window.innerWidth);
+		const onResize = () => {
+			setViewportWidth(window.innerWidth);
+			setViewportHeight(window.innerHeight);
+		};
 		window.addEventListener("resize", onResize);
 		return () => window.removeEventListener("resize", onResize);
 	}, []);
@@ -282,11 +286,12 @@ const Dock = memo(function Dock() {
 	// behind the pill (which paints above it), so the seam stays fused even
 	// if the measurement is off by a few px at some scale.
 	useEffect(() => {
-		if (popupOpen) {
-			const h = dockRef.current?.getBoundingClientRect().height ?? 0;
-			if (h > 0) setPopupBottom(h / (scale || 1) - 14);
-		}
-	}, [popupOpen, scale]);
+		if (!popupOpen) return;
+		const h = dockRef.current?.getBoundingClientRect().height ?? 0;
+		if (h <= 0) return;
+		const next = h / (scale || 1) - 14;
+		setPopupBottom((prev) => (Math.abs(prev - next) < 0.5 ? prev : next));
+	}, [popupOpen, scale, viewportWidth, viewportHeight]);
 
 	const isCurrentlyHovered = isDockHovered || isEdgeHovered;
 	const [interactionState, setInteractionState] = useState<"active" | "grace" | "none">("none");
@@ -1016,7 +1021,12 @@ const Dock = memo(function Dock() {
 		sendDockRegion(wanted);
 	});
 
-	useEffect(() => {
+	// Reports the native menu/popup hit rectangle. The Add App popup grows from
+	// scaleY 0, so its own transformed box is too short; use the untransformed
+	// anchor for the vertical bounds. Everything stays in CSS pixels and Rust
+	// applies the webview DPR (#418), covering text scaling and fractional
+	// displays.
+	const reportMenuRect = useCallback(() => {
 		let open = false;
 		let rect = null;
 
@@ -1030,33 +1040,61 @@ const Dock = memo(function Dock() {
 			};
 			open = true;
 		} else if (popupOpen) {
-			const r = (
-				showTrayPopup ? trayPopupRef.current?.parentElement : popupRef.current
-			)?.getBoundingClientRect();
-			if (!r) return;
-			rect = {
-				x: Math.round(r.x),
-				y: Math.round(r.y),
-				width: Math.round(r.width),
-				height: Math.round(r.height)
-			};
-			open = true;
+			const popup = showTrayPopup ? trayPopupRef.current : popupRef.current;
+			const anchor = popup?.parentElement;
+			if (popup && anchor) {
+				rect = popupInputRect(popup.getBoundingClientRect(), anchor.getBoundingClientRect());
+				open = true;
+			}
 		}
 
 		invoke("set_menu_open", { open, rect, scale: window.devicePixelRatio }).catch(() => {});
+	}, [contextMenu, popupOpen, showTrayPopup, activeSubmenu]);
+
+	useEffect(() => {
+		reportMenuRect();
 	}, [
-		contextMenu,
-		menuPos,
-		popupOpen,
-		showTrayPopup,
+		reportMenuRect,
 		pinnedApps,
 		activeApps,
 		trayApps,
-		activeSubmenu,
-		scale,
 		trayPopupLeft,
-		popupBottom
+		popupBottom,
+		viewportWidth,
+		viewportHeight,
+		menuPos,
+		scale
 	]);
+
+	// The dock is WS_EX_NOACTIVATE so it never steals focus from the user's
+	// app. A text field needs real keyboard focus, so temporarily make the dock
+	// activatable while Add App is open, then restore no-activate and the
+	// window that had focus. The refocus after activation matters: the input
+	// already has DOM focus, but Windows only delivers keys once the window is
+	// foreground.
+	const popupFocusRequest = useRef(0);
+	useEffect(() => {
+		if (!showAddPopup) return;
+		const request = ++popupFocusRequest.current;
+		invoke("set_dock_keyboard_focus", { active: true })
+			.then(() => {
+				if (popupFocusRequest.current === request) {
+					popupRef.current
+						?.querySelector<HTMLInputElement>(".popup-search-input")
+						?.focus();
+				}
+			})
+			.catch(() => {});
+		return () => {
+			// StrictMode mounts effects twice; defer deactivation so a second
+			// mount cancels it before it hands focus back.
+			setTimeout(() => {
+				if (popupFocusRequest.current === request) {
+					invoke("set_dock_keyboard_focus", { active: false }).catch(() => {});
+				}
+			}, 0);
+		};
+	}, [showAddPopup]);
 
 	const dockItems = useMemo(() => {
 		const runningMap = new Map();
@@ -2440,6 +2478,7 @@ const Dock = memo(function Dock() {
 							togglePin(app);
 							closePopup();
 						}}
+						onSettled={reportMenuRect}
 						scale={scale}
 						runningApps={activeApps}
 						pinned={pinnedApps}
@@ -2469,6 +2508,7 @@ const Dock = memo(function Dock() {
 function AddAppPopup({
 	onClose,
 	onAdd,
+	onSettled,
 	containerRef,
 	scale,
 	runningApps,
@@ -2477,6 +2517,7 @@ function AddAppPopup({
 }: {
 	onClose: () => void;
 	onAdd: (app: AppInfo) => void;
+	onSettled: () => void;
 	containerRef: React.RefObject<HTMLDivElement | null>;
 	scale: number;
 	runningApps: AppInfo[];
@@ -2676,6 +2717,7 @@ function AddAppPopup({
 					opacity: { duration: 0.15 },
 					scaleY: { type: "spring", stiffness: 300, damping: 28, mass: 0.9 }
 				}}
+				onAnimationComplete={onSettled}
 				onClick={(e) => e.stopPropagation()}
 			>
 				<div className="popup-search-row">

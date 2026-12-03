@@ -1365,9 +1365,17 @@ pub fn re_assert_topmost(hwnd: HWND) {
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING,
         );
         // Re-stamp NOACTIVATE + TOOLWINDOW — HWND_TOPMOST can cause these to be reset
-        // by the shell on some Windows builds
+        // by the shell on some Windows builds. Keep the dock activatable while the
+        // Add App popup owns keyboard focus.
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as usize;
-        let new_ex = ex | WS_EX_NOACTIVATE.0 as usize | WS_EX_TOOLWINDOW.0 as usize;
+        let mut new_ex = ex | WS_EX_TOOLWINDOW.0 as usize;
+        let dock_focused = crate::state::DOCK_KEYBOARD_FOCUS
+            .load(std::sync::atomic::Ordering::Relaxed)
+            && crate::state::DOCK_HWND.load(std::sync::atomic::Ordering::Relaxed)
+                == hwnd.0 as isize;
+        if !dock_focused {
+            new_ex |= WS_EX_NOACTIVATE.0 as usize;
+        }
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex as isize);
     }
 }

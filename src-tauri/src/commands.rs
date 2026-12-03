@@ -30,6 +30,50 @@ pub async fn set_dock_hovered(hovered: bool) {
 }
 
 #[tauri::command]
+pub fn set_dock_keyboard_focus(window: Window, active: bool) -> Result<(), String> {
+    if window.label() != "dock" {
+        return Err("Only the dock can change popup keyboard focus".into());
+    }
+    let hwnd = window.hwnd().map_err(|e| e.to_string())?;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowLongPtrW, IsWindow, SetForegroundWindow, SetWindowLongPtrW,
+        GWL_EXSTYLE, WS_EX_NOACTIVATE,
+    };
+    if active {
+        DOCK_KEYBOARD_FOCUS.store(true, Ordering::Relaxed);
+        unsafe {
+            let foreground = GetForegroundWindow();
+            if foreground != hwnd {
+                DOCK_PREVIOUS_FOREGROUND.store(foreground.0 as isize, Ordering::Relaxed);
+            }
+            let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style & !(WS_EX_NOACTIVATE.0 as isize));
+        }
+        crate::utils::set_click_through(hwnd, false);
+        window.set_focus().map_err(|e| e.to_string())?;
+        unsafe {
+            let _ = SetForegroundWindow(hwnd);
+        }
+    } else {
+        DOCK_KEYBOARD_FOCUS.store(false, Ordering::Relaxed);
+        let dock_is_foreground = unsafe { GetForegroundWindow() == hwnd };
+        let previous = DOCK_PREVIOUS_FOREGROUND.swap(0, Ordering::Relaxed);
+        crate::utils::re_assert_topmost(hwnd);
+        // Only return focus if the dock still owns it. If the user clicked
+        // another app, that app already has focus and must keep it.
+        if dock_is_foreground && previous != 0 {
+            unsafe {
+                let previous = HWND(previous as *mut _);
+                if IsWindow(Some(previous)).as_bool() {
+                    let _ = SetForegroundWindow(previous);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub fn set_dock_popup_active(app: AppHandle, window: Window, active: bool) {
     if window.label() != "dock" {
         return;
