@@ -1,5 +1,5 @@
 import { t, tCount, useTranslation, resolveLanguage, setLocale } from "./i18n";
-import { useState, useEffect, useLayoutEffect, useMemo, useRef, memo } from "react";
+import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, memo } from "react";
 import { motion, AnimatePresence, Reorder } from "framer-motion";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -9,7 +9,7 @@ import { initTheme } from "./theme";
 import { useSettingsSync } from "./hooks/useSettingsSync";
 import { useOnboardingReveal } from "./hooks/useOnboardingReveal";
 import { reloadIfMirrorWasStale } from "./hooks/settingsMirror";
-import { dockOverlapSpan } from "./dockGeometry";
+import { dockOverlapSpan, popupInputRect } from "./dockGeometry";
 
 import {
 	canMatchByProgram,
@@ -259,10 +259,14 @@ const Dock = memo(function Dock() {
 		parseFloat(localStorage.getItem("bloom-scale") || "1.0")
 	);
 	const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
+	const [viewportHeight, setViewportHeight] = useState(() => window.innerHeight);
 	const updateDockRectRef = useRef<() => void>(() => {});
 
 	useEffect(() => {
-		const onResize = () => setViewportWidth(window.innerWidth);
+		const onResize = () => {
+			setViewportWidth(window.innerWidth);
+			setViewportHeight(window.innerHeight);
+		};
 		window.addEventListener("resize", onResize);
 		return () => window.removeEventListener("resize", onResize);
 	}, []);
@@ -271,11 +275,12 @@ const Dock = memo(function Dock() {
 	// behind the pill (which paints above it), so the seam stays fused even
 	// if the measurement is off by a few px at some scale.
 	useEffect(() => {
-		if (showAddPopup) {
-			const h = dockRef.current?.getBoundingClientRect().height ?? 0;
-			if (h > 0) setPopupBottom(h / (scale || 1) - 14);
-		}
-	}, [showAddPopup, scale]);
+		if (!showAddPopup) return;
+		const h = dockRef.current?.getBoundingClientRect().height ?? 0;
+		if (h <= 0) return;
+		const next = h / (scale || 1) - 14;
+		setPopupBottom((prev) => (Math.abs(prev - next) < 0.5 ? prev : next));
+	}, [showAddPopup, scale, viewportWidth, viewportHeight]);
 
 	const isCurrentlyHovered = isDockHovered || isEdgeHovered;
 	const [interactionState, setInteractionState] = useState<"active" | "grace" | "none">("none");
@@ -995,7 +1000,12 @@ const Dock = memo(function Dock() {
 		sendDockRegion(wanted);
 	});
 
-	useEffect(() => {
+	// Reports the native menu/popup hit rectangle. The Add App popup grows from
+	// scaleY 0, so its own transformed box is too short; use the untransformed
+	// anchor for the vertical bounds. Everything stays in CSS pixels and Rust
+	// applies the webview DPR (#418), covering text scaling and fractional
+	// displays.
+	const reportMenuRect = useCallback(() => {
 		let open = false;
 		let rect = null;
 
@@ -1009,18 +1019,29 @@ const Dock = memo(function Dock() {
 			};
 			open = true;
 		} else if (showAddPopup && popupRef.current) {
-			const r = popupRef.current.getBoundingClientRect();
-			rect = {
-				x: Math.round(r.x),
-				y: Math.round(r.y),
-				width: Math.round(r.width),
-				height: Math.round(r.height)
-			};
-			open = true;
+			const popup = popupRef.current;
+			const anchor = popup.parentElement;
+			if (anchor) {
+				rect = popupInputRect(popup.getBoundingClientRect(), anchor.getBoundingClientRect());
+				open = true;
+			}
 		}
 
 		invoke("set_menu_open", { open, rect, scale: window.devicePixelRatio }).catch(() => {});
-	}, [contextMenu, menuPos, showAddPopup, pinnedApps, activeApps, activeSubmenu, scale]);
+	}, [contextMenu, showAddPopup, activeSubmenu]);
+
+	useEffect(() => {
+		reportMenuRect();
+	}, [
+		reportMenuRect,
+		pinnedApps,
+		activeApps,
+		popupBottom,
+		viewportWidth,
+		viewportHeight,
+		menuPos,
+		scale
+	]);
 
 	const dockItems = useMemo(() => {
 		const runningMap = new Map();
@@ -2211,6 +2232,7 @@ const Dock = memo(function Dock() {
 							togglePin(app);
 							closePopup();
 						}}
+						onSettled={reportMenuRect}
 						scale={scale}
 						runningApps={activeApps}
 						pinned={pinnedApps}
@@ -2240,6 +2262,7 @@ const Dock = memo(function Dock() {
 function AddAppPopup({
 	onClose,
 	onAdd,
+	onSettled,
 	containerRef,
 	scale,
 	runningApps,
@@ -2248,6 +2271,7 @@ function AddAppPopup({
 }: {
 	onClose: () => void;
 	onAdd: (app: AppInfo) => void;
+	onSettled: () => void;
 	containerRef: React.RefObject<HTMLDivElement | null>;
 	scale: number;
 	runningApps: AppInfo[];
@@ -2447,6 +2471,7 @@ function AddAppPopup({
 					opacity: { duration: 0.15 },
 					scaleY: { type: "spring", stiffness: 300, damping: 28, mass: 0.9 }
 				}}
+				onAnimationComplete={onSettled}
 				onClick={(e) => e.stopPropagation()}
 			>
 				<div className="popup-search-row">
