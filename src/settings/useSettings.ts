@@ -1,4 +1,10 @@
 import {
+	COMMAND_BUTTONS_KEY,
+	parseCommandButtons,
+	serializeCommandButtons,
+	type CommandButtonId
+} from "../commandCenterButtons";
+import {
 	getLocale,
 	normalizeLanguageSetting,
 	resolveLanguage,
@@ -64,6 +70,9 @@ export function useSettings() {
 	const [calendarMondayFirst, setCalendarMondayFirst] = useState(false);
 	const [calendarEnabled, setCalendarEnabled] = useState(true);
 	const [controlsPanelEnabled, setControlsPanelEnabled] = useState(true);
+	const [commandButtons, setCommandButtons] = useState(() =>
+		parseCommandButtons(localStorage.getItem(COMMAND_BUTTONS_KEY))
+	);
 	const [devicesPanelEnabled, setDevicesPanelEnabled] = useState(false);
 	const [timerSoundEnabled, setTimerSoundEnabled] = useState(
 		() => localStorage.getItem("bloom-timer-sound-enabled") !== "false"
@@ -239,6 +248,7 @@ export function useSettings() {
 			apply(getVal("bloom-calendar-enabled"), setCalendarEnabled, readBool);
 			apply(getVal("bloom-calendar-monday-first"), setCalendarMondayFirst, readBool);
 			apply(getVal("bloom-notch-command-center-enabled"), setControlsPanelEnabled, readBool);
+			apply(getVal(COMMAND_BUTTONS_KEY), setCommandButtons, parseCommandButtons);
 			apply(getVal("bloom-notch-devices-enabled"), setDevicesPanelEnabled, readBool);
 			apply(getVal("bloom-timer-sound-enabled"), setTimerSoundEnabled, readBool);
 			apply(getVal("bloom-music-mode-enabled"), setMusicModeEnabled, readBool);
@@ -433,6 +443,10 @@ export function useSettings() {
 		"bloom-calendar-enabled": setCalendarEnabled,
 		"bloom-calendar-monday-first": setCalendarMondayFirst,
 		"bloom-notch-command-center-enabled": setControlsPanelEnabled,
+		[COMMAND_BUTTONS_KEY]: {
+			set: (v) => setCommandButtons(parseCommandButtons(v)),
+			defaultValue: ""
+		},
 		"bloom-notch-devices-enabled": setDevicesPanelEnabled,
 		"bloom-timer-sound-enabled": setTimerSoundEnabled,
 		"bloom-music-mode-enabled": setMusicModeEnabled,
@@ -620,6 +634,11 @@ export function useSettings() {
 		if (!next && enabledPanelCount <= 1) return;
 		setControlsPanelEnabled(next);
 		saveSetting("bloom-notch-command-center-enabled", String(next));
+	};
+
+	const changeCommandButtons = (next: CommandButtonId[]) => {
+		setCommandButtons(next);
+		saveSetting(COMMAND_BUTTONS_KEY, serializeCommandButtons(next));
 	};
 
 	const toggleDevicesPanel = () => {
@@ -1083,6 +1102,8 @@ export function useSettings() {
 		setNotchModeValue,
 		notchEdgeDelay,
 		handleNotchEdgeDelayChange,
+		commandButtons,
+		changeCommandButtons,
 		calendarMondayFirst,
 		toggleCalendarMondayFirst,
 		calendarEnabled,

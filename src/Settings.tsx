@@ -268,6 +268,8 @@ function SettingsApp() {
 							setNotchModeValue={settings.setNotchModeValue}
 							notchEdgeDelay={settings.notchEdgeDelay}
 							handleNotchEdgeDelayChange={settings.handleNotchEdgeDelayChange}
+							commandButtons={settings.commandButtons}
+							changeCommandButtons={settings.changeCommandButtons}
 							calendarMondayFirst={settings.calendarMondayFirst}
 							toggleCalendarMondayFirst={settings.toggleCalendarMondayFirst}
 							calendarEnabled={settings.calendarEnabled}

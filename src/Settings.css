@@ -1386,6 +1386,20 @@ input:checked + .slider:before {
 	gap: 6px;
 }
 
+.command-buttons-config {
+	margin-bottom: 12px;
+}
+
+button.widget-pill--available {
+	font-family: inherit;
+	cursor: pointer;
+}
+
+button.widget-pill--available:disabled {
+	opacity: 0.4;
+	cursor: not-allowed;
+}
+
 /* Pills */
 .widget-pill {
 	display: inline-flex;

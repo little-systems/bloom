@@ -17,6 +17,8 @@ import {
 } from "lucide-react";
 import { SettingRow } from "./SettingRow";
 import { StatusWidgetConfig } from "../components/StatusWidgetConfig";
+import { CommandButtonsConfig } from "../components/CommandButtonsConfig";
+import type { CommandButtonId } from "../commandCenterButtons";
 import type { WidgetConfig } from "./types";
 import type { NotchPanelChoice } from "./useSettings";
 
@@ -32,6 +34,8 @@ interface NotchTabProps {
 	setNotchModeValue: (mode: string) => void;
 	notchEdgeDelay: number;
 	handleNotchEdgeDelayChange: (val: number) => void;
+	commandButtons: CommandButtonId[];
+	changeCommandButtons: (buttons: CommandButtonId[]) => void;
 	calendarMondayFirst: boolean;
 	toggleCalendarMondayFirst: () => void;
 	calendarEnabled: boolean;
@@ -84,6 +88,8 @@ export function NotchTab({
 	setNotchModeValue,
 	notchEdgeDelay,
 	handleNotchEdgeDelayChange,
+	commandButtons,
+	changeCommandButtons,
 	calendarMondayFirst,
 	toggleCalendarMondayFirst,
 	calendarEnabled,
@@ -251,6 +257,16 @@ export function NotchTab({
 						<span className="slider"></span>
 					</label>
 				</SettingRow>
+
+				{controlsPanelEnabled && (
+					<details className="settings-disclosure">
+						<summary>
+							{t("settings.commandButtons.title")}
+							<span>{t("settings.commandButtons.desc")}</span>
+						</summary>
+						<CommandButtonsConfig value={commandButtons} onChange={changeCommandButtons} />
+					</details>
+				)}
 
 				<SettingRow
 					previewId="connected-devices"
