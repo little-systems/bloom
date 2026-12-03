@@ -173,6 +173,23 @@ pub async fn get_vpn_status() -> Option<VpnStatus> {
         .flatten()
 }
 
+/// The Proton VPN client's launcher, when it is installed. Proton only creates
+/// its tunnel adapter while connected, so this is how the panel finds the app
+/// even when the VPN is off.
+#[tauri::command]
+pub fn get_proton_vpn_launcher() -> Option<String> {
+    ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"]
+        .into_iter()
+        .filter_map(|var| std::env::var(var).ok())
+        .map(|root| {
+            format!(
+                "{}\\Proton\\VPN\\ProtonVPN.Launcher.exe",
+                root.trim_end_matches('\\')
+            )
+        })
+        .find(|path| std::path::Path::new(path).is_file())
+}
+
 #[tauri::command]
 pub async fn get_public_ip() -> Result<PublicIp, String> {
     tauri::async_runtime::spawn_blocking(|| {

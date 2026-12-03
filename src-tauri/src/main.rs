@@ -131,6 +131,7 @@ fn main() {
             dev_ports::stop_listening_process,
             network_status::get_vpn_status,
             network_status::get_public_ip,
+            network_status::get_proton_vpn_launcher,
             agent_alerts::agent_alert_status,
             agent_alerts::configure_agent_alert,
             agent_alerts::test_agent_alert,

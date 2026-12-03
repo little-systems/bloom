@@ -869,3 +869,36 @@
 	text-overflow: ellipsis;
 	font-variant-numeric: tabular-nums;
 }
+
+.vpn-launch {
+	margin-top: 8px;
+	width: 100%;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	padding: 7px 10px;
+	border: none;
+	border-radius: 10px;
+	background: rgba(109, 74, 255, 0.22);
+	color: var(--bloom-text, white);
+	font: inherit;
+	font-weight: 600;
+	cursor: pointer;
+	transition:
+		background 0.15s ease,
+		transform 0.1s ease;
+}
+
+.vpn-launch:hover {
+	background: rgba(109, 74, 255, 0.34);
+}
+
+.vpn-launch:active {
+	transform: scale(0.98);
+}
+
+.vpn-launch svg {
+	width: 13px;
+	height: 13px;
+}
