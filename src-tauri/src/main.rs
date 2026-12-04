@@ -7,6 +7,7 @@ mod battery;
 mod bluetooth;
 mod buds;
 mod commands;
+mod crash;
 mod dev_ports;
 mod diagnostics;
 mod dock_extras;
@@ -112,6 +113,7 @@ fn main() {
     }
 
     diagnostics::initialize();
+    crash::install();
     if std::env::args_os().any(|arg| arg == autostart::AUTOSTART_ARG) {
         autostart::wait_for_shell();
     }

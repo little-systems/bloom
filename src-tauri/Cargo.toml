@@ -82,7 +82,9 @@ windows = { version = "0.62", features = [
 	"Win32_Networking_WinSock",
 	"Foundation",
 	"Web_Http",
-	"Web_Http_Headers"
+	"Web_Http_Headers",
+	"Win32_System_Diagnostics_Debug",
+	"Win32_System_Kernel"
 ] }
 base64 = "0.22"
 tauri-plugin-clipboard-manager = "2"
