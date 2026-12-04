@@ -2165,9 +2165,9 @@ static MH_DOCK_EDGE_ARMED: AtomicBool = AtomicBool::new(false);
 /// mixer (notch + panel), if it is open. The frontend reports the card in
 /// overlay CSS pixels; scale and monitor offset convert it to virtual-desktop
 /// coordinates.
-fn volume_mixer_physical_rect_for(app: &AppHandle) -> Option<(i32, i32, i32, i32)> {
+fn volume_mixer_physical_rect_for() -> Option<(i32, i32, i32, i32)> {
     let (x, y, width, height) = (*crate::state::VOLUME_MIXER_RECT.lock().ok()?)?;
-    let ov_win = app.get_webview_window("overlay")?;
+    let ov_win = crate::native_window::get("overlay")?;
     let monitor = ov_win.primary_monitor().ok().flatten()?;
     let scale = crate::state::webview_scale("overlay", monitor.scale_factor());
     let pos = monitor.position();
@@ -2188,7 +2188,7 @@ fn setup_volume_mixer_watchdog(app_handle: AppHandle) {
         if SHUTTING_DOWN.load(Ordering::Relaxed) {
             continue;
         }
-        let Some((rx, ry, rw, rh)) = volume_mixer_physical_rect_for(&app_handle) else {
+        let Some((rx, ry, rw, rh)) = volume_mixer_physical_rect_for() else {
             continue;
         };
         let mut pt = windows::Win32::Foundation::POINT::default();
@@ -2199,15 +2199,11 @@ fn setup_volume_mixer_watchdog(app_handle: AppHandle) {
         if inside {
             continue;
         }
-        let at_left_edge = app_handle
-            .primary_monitor()
-            .ok()
-            .flatten()
-            .is_some_and(|m| {
-                let pos = m.position();
-                let size = m.size();
-                pt.x <= pos.x + 8 && pt.y >= pos.y && pt.y <= pos.y + size.height as i32
-            });
+        let at_left_edge = crate::native_window::primary_monitor().is_some_and(|m| {
+            let pos = m.position();
+            let size = m.size();
+            pt.x <= pos.x + 8 && pt.y >= pos.y && pt.y <= pos.y + size.height as i32
+        });
         if !at_left_edge && MH_LAST_LEFT_EDGE_HOVER.swap(0, Ordering::Relaxed) != 0 {
             MH_LEFT_EXPIRY_MS.store(0, Ordering::Relaxed);
             let _ = app_handle.emit("volume-edge-hover", false);
@@ -2561,7 +2557,7 @@ fn update_main_interaction(
         // any pending top-edge dwell is dropped.
         MH_TOP_EDGE_ENTER_MS.store(0, Ordering::Relaxed);
         MH_TOP_EDGE_ARMED.store(false, Ordering::Relaxed);
-        if let Some(main_win) = app_handle.get_webview_window("main") {
+        if let Some(main_win) = crate::native_window::get("main") {
             if let Ok(hwnd) = main_win.hwnd() {
                 if MH_LAST_MAIN_IGNORE.load(Ordering::Relaxed) != 1 {
                     re_assert_topmost(hwnd);
@@ -2581,7 +2577,7 @@ fn update_main_interaction(
         return;
     }
 
-    let Some(main_win) = app_handle.get_webview_window("main") else {
+    let Some(main_win) = crate::native_window::get("main") else {
         return;
     };
     if !main_win.is_visible().unwrap_or(false) {
@@ -2813,10 +2809,7 @@ fn update_dock_interaction(
         // bottom edge), so keep it click-through.
         MH_DOCK_EDGE_ENTER_MS.store(0, Ordering::Relaxed);
         MH_DOCK_EDGE_ARMED.store(false, Ordering::Relaxed);
-        if let Some(hwnd) = app_handle
-            .get_webview_window("dock")
-            .and_then(|w| w.hwnd().ok())
-        {
+        if let Some(hwnd) = crate::native_window::get("dock").and_then(|w| w.hwnd().ok()) {
             set_click_through(hwnd, true);
         }
         MH_LAST_DOCK_IGNORE.store(1, Ordering::Relaxed);
@@ -2826,7 +2819,7 @@ fn update_dock_interaction(
         return;
     }
 
-    let Some(dock_win) = app_handle.get_webview_window("dock") else {
+    let Some(dock_win) = crate::native_window::get("dock") else {
         return;
     };
     if !dock_win.is_visible().unwrap_or(false) {
@@ -3068,24 +3061,16 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
         // While a capture UI (Snipping Tool) is up, Bloom is fully
         // click-through and skipped entirely so the tool owns the screen.
         if CAPTURE_UI_ACTIVE.load(Ordering::Relaxed) {
-            if let Some(hwnd) = app_handle
-                .get_webview_window("main")
-                .and_then(|w| w.hwnd().ok())
-            {
+            if let Some(hwnd) = crate::native_window::get("main").and_then(|w| w.hwnd().ok()) {
                 set_click_through(hwnd, true);
             }
             MH_LAST_MAIN_IGNORE.store(1, Ordering::Relaxed);
-            if let Some(hwnd) = app_handle
-                .get_webview_window("dock")
-                .and_then(|w| w.hwnd().ok())
-            {
+            if let Some(hwnd) = crate::native_window::get("dock").and_then(|w| w.hwnd().ok()) {
                 set_click_through(hwnd, true);
             }
             MH_LAST_DOCK_IGNORE.store(1, Ordering::Relaxed);
             if MH_LAST_OV_IGNORE.load(Ordering::Relaxed) != 1 {
-                if let Some(hwnd) = app_handle
-                    .get_webview_window("overlay")
-                    .and_then(|w| w.hwnd().ok())
+                if let Some(hwnd) = crate::native_window::get("overlay").and_then(|w| w.hwnd().ok())
                 {
                     set_click_through(hwnd, true);
                 }
@@ -3102,7 +3087,7 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
 
         // Refresh cached monitor info every 1s
         if now - MH_LAST_MONITOR_UPDATE_MS.load(Ordering::Relaxed) > 1000 {
-            if let Ok(Some(monitor)) = app_handle.primary_monitor() {
+            if let Some(monitor) = crate::native_window::primary_monitor() {
                 let pos = *monitor.position();
                 let size = *monitor.size();
                 *MH_CACHED_MON_POS.lock().unwrap() = Some((pos.x, pos.y));
@@ -3128,7 +3113,7 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
 
         // Expanded per-app volume mixer (if open) — the reported rect covers
         // the notch plus panel, so it keeps the card alive and clickable.
-        let mixer_rect = volume_mixer_physical_rect_for(app_handle);
+        let mixer_rect = volume_mixer_physical_rect_for();
         let in_mixer = mixer_rect.is_some_and(|(rx, ry, rw, rh)| {
             cursor.x >= rx && cursor.x <= rx + rw && cursor.y >= ry && cursor.y <= ry + rh
         });
@@ -3145,25 +3130,17 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
             let over_card = !at_left_edge
                 && !in_mixer
                 && MH_LAST_LEFT_EDGE_HOVER.load(Ordering::Relaxed) != 0
-                && app_handle
-                    .primary_monitor()
-                    .ok()
-                    .flatten()
-                    .is_some_and(|m| {
-                        let bloom_scale = crate::utils::get_bloom_scale(app_handle);
-                        let ms = m.size();
-                        let mp = m.position();
-                        let sc =
-                            crate::state::webview_scale("overlay", m.scale_factor()) * bloom_scale;
-                        let nw = (42.0 * sc) as i32;
-                        let nh = (196.0 * sc) as i32;
-                        let nx = mp.x;
-                        let ny = mp.y + (ms.height as i32 / 2) - (nh / 2);
-                        cursor.x >= nx
-                            && cursor.x <= nx + nw
-                            && cursor.y >= ny
-                            && cursor.y <= ny + nh
-                    });
+                && crate::native_window::primary_monitor().is_some_and(|m| {
+                    let bloom_scale = crate::utils::get_bloom_scale(app_handle);
+                    let ms = m.size();
+                    let mp = m.position();
+                    let sc = crate::state::webview_scale("overlay", m.scale_factor()) * bloom_scale;
+                    let nw = (42.0 * sc) as i32;
+                    let nh = (196.0 * sc) as i32;
+                    let nx = mp.x;
+                    let ny = mp.y + (ms.height as i32 / 2) - (nh / 2);
+                    cursor.x >= nx && cursor.x <= nx + nw && cursor.y >= ny && cursor.y <= ny + nh
+                });
 
             if at_left_edge || in_mixer || over_card {
                 MH_LEFT_EXPIRY_MS.store(now + 500, Ordering::Relaxed);
@@ -3209,7 +3186,7 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
         }
 
         // --- Overlay cursor passthrough ---
-        if let Some(ov_win) = app_handle.get_webview_window("overlay") {
+        if let Some(ov_win) = crate::native_window::get("overlay") {
             if ONBOARDING_ACTIVE.load(Ordering::Relaxed) {
                 // Setup owns keyboard and pointer input only inside its reported
                 // window region. Do not reapply NOACTIVATE while it has focus.

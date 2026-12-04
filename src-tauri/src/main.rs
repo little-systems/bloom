@@ -14,6 +14,7 @@ mod dock_extras;
 mod i18n;
 mod jack;
 mod markets;
+mod native_window;
 mod network_status;
 mod onboarding;
 mod services;
@@ -304,6 +305,9 @@ fn main() {
             if let Ok(hwnd) = dock_win.hwnd() {
                 DOCK_HWND.store(hwnd.0 as isize, Ordering::Relaxed);
             }
+            // Worker threads reach these windows through their HWNDs only.
+            native_window::register(app.handle(), "main");
+            native_window::register(app.handle(), "overlay");
 
             // Sync window rects initially and on event
             let win_clone = window.clone();
