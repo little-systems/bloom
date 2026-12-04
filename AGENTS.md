@@ -42,8 +42,14 @@ Run from the repo root unless noted. Bun 1.4.0, Rust 1.95.0 (pinned in `rust-too
 - After changing English, run `bun run i18n:reference` and include its output. Before finishing localization-related work, run `bun run i18n:check`, `bun run i18n:reference --check`, `bun run i18n:test`, and `bun run build`, plus appropriate Rust gates for native changes. Review dynamic translation keys manually; literal-key checks do not establish complete UI coverage.
 - Contributor instructions live in `TRANSLATING.md`. Issue contributors use the generated English phrase reference; browser contributors use GitHub's normal fork-and-PR flow. Keep these instructions and the translation issue form aligned with the implementation.
 
+## Git identity
+
+- Never override the Git author or committer identity. Every commit, amend, rebase, merge and squash must use the repository's configured identity: `SehajveerSingh2005 <sehajveersingh2005@gmail.com>`. Do not pass `-c user.name` or `-c user.email`, do not use a placeholder, and do not use a GitHub noreply address.
+- The GitHub profile display name may be "sehaz"; that is not the commit identity. Use the username `SehajveerSingh2005` and the configured email above.
+- If a commit accidentally gets the wrong identity, stop and ask before rewriting any published branch or `main`.
+
 ## Gotchas
 
 - The app hides the native Windows taskbar and registers AppBars while running. Any new exit/restart path must restore the taskbar and unregister AppBars, like the tray menu in `main.rs` does. A marker file restores it after a crash
-- The `windows` crate is pinned to 0.61 with an explicit feature list in `Cargo.toml`; add features there when using new Win32 APIs
+- The `windows` crate is pinned to 0.62 with an explicit feature list in `Cargo.toml`; add features there when using new Win32 APIs
 - Commits follow conventional commits (`feat:`, `fix:`); release notes are generated from them and commits touching only `website/*`, `.github/*`, or `*.md` are filtered out
