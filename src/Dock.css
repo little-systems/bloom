@@ -522,16 +522,9 @@ body {
 .tray-popup {
 	width: 100%;
 	height: auto;
-	padding: 10px;
+	/* 14px tucks behind the dock pill; keep the bottom row clear of it. */
+	padding: 10px 10px 24px;
 	gap: 6px;
-}
-
-.tray-popup-title {
-	margin: 0;
-	padding: 2px 4px;
-	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.6));
-	font-size: 11px;
-	font-weight: 500;
 }
 
 .tray-popup-grid {

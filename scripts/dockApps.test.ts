@@ -5,6 +5,7 @@ import {
 	dockIconKey,
 	matchesPackagedExecutable,
 	mergeTrayApps,
+	parseHiddenBackgroundPaths,
 	pinnableApp,
 	selectDockTrayApps,
 	selectHiddenTrayApps,
@@ -50,6 +51,31 @@ describe("hidden tray icons", () => {
 
 	test("does not hide unrelated apps with the same display name", () => {
 		expect(selectHiddenTrayApps([tray], [windowApp])).toEqual([tray]);
+	});
+
+	test("keeps per-icon names aligned when filtering tray ids", () => {
+		const named = {
+			...tray,
+			tray_ids: ["42", "43"],
+			tray_names: ["NVIDIA Settings", "NVIDIA GPU"]
+		};
+		expect(selectHiddenTrayApps([named], [{ ...windowApp, tray_ids: ["42"] }])).toEqual([
+			{ ...named, tray_ids: ["43"], tray_names: ["NVIDIA GPU"] }
+		]);
+	});
+});
+
+describe("hidden background paths", () => {
+	test("reads a JSON setting, normalizes paths and removes duplicates", () => {
+		expect(
+			parseHiddenBackgroundPaths('["C:\\\\Apps\\\\WinHawk.exe"," c:\\\\apps\\\\winhawk.exe ",""]')
+		).toEqual(["c:\\apps\\winhawk.exe"]);
+	});
+
+	test("accepts an array and ignores malformed values", () => {
+		expect(parseHiddenBackgroundPaths(["C:\\Apps\\A.exe"])).toEqual(["c:\\apps\\a.exe"]);
+		expect(parseHiddenBackgroundPaths("not json")).toEqual([]);
+		expect(parseHiddenBackgroundPaths(null)).toEqual([]);
 	});
 });
 test("a running pinned browser uses the live icon name without sharing another web app's icon", () => {

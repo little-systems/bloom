@@ -93,7 +93,7 @@
 			"previews": "Show App Previews",
 			"previewsDesc": "Show window thumbnails on hover",
 			"showHiddenIcons": "Show Hidden Tray Icons",
-			"showHiddenIconsDesc": "Add a dock button for tray icons",
+			"showHiddenIconsDesc": "Add a dock button; unpinned background apps move there",
 			"iconOnly": "Icon Only",
 			"iconOnlyDesc": "Remove icon background and padding",
 			"winNumber": "Win+Number Shortcuts",
@@ -198,6 +198,8 @@
 			"unpin": "Unpin from Dock",
 			"changeIcon": "Change Icon...",
 			"resetIcon": "Reset Icon",
+			"hideInBackground": "Hide from Dock when in Background",
+			"showInBackground": "Show in Dock when in Background",
 			"addApp": "Add App to Dock...",
 			"bloomOptions": "Bloom Options",
 			"quitApp": "Quit {{name}}"
@@ -206,6 +208,7 @@
 			"openSettings": "Open Settings",
 			"restart": "Restart Bloom",
 			"clearIconCache": "Clear Icon Cache",
+			"showHiddenBackground": "Show Hidden Background Apps",
 			"quit": "Quit Bloom"
 		},
 		"addApp": {

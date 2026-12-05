@@ -131,7 +131,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.dock.previews` | Show App Previews |
 | `settings.dock.previewsDesc` | Show window thumbnails on hover |
 | `settings.dock.showHiddenIcons` | Show Hidden Tray Icons |
-| `settings.dock.showHiddenIconsDesc` | Add a dock button for tray icons |
+| `settings.dock.showHiddenIconsDesc` | Add a dock button; unpinned background apps move there |
 | `settings.dock.iconOnly` | Icon Only |
 | `settings.dock.iconOnlyDesc` | Remove icon background and padding |
 | `settings.dock.winNumber` | Win+Number Shortcuts |
@@ -255,6 +255,8 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `dock.menu.unpin` | Unpin from Dock |
 | `dock.menu.changeIcon` | Change Icon... |
 | `dock.menu.resetIcon` | Reset Icon |
+| `dock.menu.hideInBackground` | Hide from Dock when in Background |
+| `dock.menu.showInBackground` | Show in Dock when in Background |
 | `dock.menu.addApp` | Add App to Dock... |
 | `dock.menu.bloomOptions` | Bloom Options |
 | `dock.menu.quitApp` | Quit {{name}} |
@@ -266,6 +268,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `dock.options.openSettings` | Open Settings |
 | `dock.options.restart` | Restart Bloom |
 | `dock.options.clearIconCache` | Clear Icon Cache |
+| `dock.options.showHiddenBackground` | Show Hidden Background Apps |
 | `dock.options.quit` | Quit Bloom |
 
 ## Dock → Add App
