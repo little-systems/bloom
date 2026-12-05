@@ -34,6 +34,34 @@ use crate::services::*;
 use crate::state::*;
 use crate::utils::*;
 
+fn layered_tracker_for(window: &tauri::WebviewWindow) -> LayeredSurfaceTracker {
+    LayeredSurfaceTracker::new(window.inner_size().ok().map(|s| (s.width, s.height)))
+}
+
+fn reconcile_layered_surface(
+    window: &tauri::WebviewWindow,
+    tracker: &LayeredSurfaceTracker,
+    size: tauri::PhysicalSize<u32>,
+) {
+    let Ok(hwnd) = window.hwnd() else {
+        return;
+    };
+    if tracker.refresh_if_needed(size.width, size.height, || {
+        refresh_layered_window_surface(hwnd)
+    }) {
+        crate::diagnostics::record(
+            "layered_surface_refresh",
+            &format!(
+                "window={} hwnd=0x{:x} size={}x{}",
+                window.label(),
+                hwnd.0 as usize,
+                size.width,
+                size.height
+            ),
+        );
+    }
+}
+
 unsafe extern "system" fn ctrl_handler(ctrl_type: u32) -> BOOL {
     if ctrl_type == CTRL_C_EVENT || ctrl_type == CTRL_BREAK_EVENT || ctrl_type == CTRL_CLOSE_EVENT {
         set_taskbar_visibility(true, true);
@@ -275,9 +303,11 @@ fn main() {
             // click-through bit directly. The worst a rebuild does is make the
             // window click-through until the next cursor update.
             let _ = window.set_ignore_cursor_events(true);
+            let main_layered_tracker = layered_tracker_for(&window);
             let dock_win = app.get_webview_window("dock").unwrap();
             // Same for the dock window, which has a region too.
             let _ = dock_win.set_ignore_cursor_events(true);
+            let dock_layered_tracker = layered_tracker_for(&dock_win);
             if let Ok(hwnd) = dock_win.hwnd() {
                 DOCK_HWND.store(hwnd.0 as isize, Ordering::Relaxed);
             }
@@ -305,10 +335,14 @@ fn main() {
             update_dock_window_rect();
 
             let u_main = update_main_rect.clone();
+            let main_for_events = window.clone();
             let handle_for_events = app.handle().clone();
             window.on_window_event(move |e| match e {
                 tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
                     u_main();
+                    if let tauri::WindowEvent::Resized(size) = e {
+                        reconcile_layered_surface(&main_for_events, &main_layered_tracker, *size);
+                    }
                     sync_overlays(&handle_for_events);
                 }
                 tauri::WindowEvent::ScaleFactorChanged { .. } => {
@@ -336,6 +370,9 @@ fn main() {
             dock_win.on_window_event(move |e| match e {
                 tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
                     u_dock();
+                    if let tauri::WindowEvent::Resized(size) = e {
+                        reconcile_layered_surface(&dock_for_events, &dock_layered_tracker, *size);
+                    }
                     sync_overlays(&handle_for_dock_events);
                 }
                 tauri::WindowEvent::ScaleFactorChanged { .. } => {
@@ -358,25 +395,32 @@ fn main() {
                 _ => {}
             });
 
-            sync_overlays(app.handle());
-
             // Initialize the overlay window — on Windows, set_position doesn't
             // take effect on a window that has never been shown. Show it once
-            // to register it with the compositor, then hide immediately.
+            // to register it with the compositor, then hide immediately, and
+            // attach the resize listener before `sync_overlays` expands it.
             if let Some(ov_win) = app.get_webview_window("overlay") {
                 // Layered from the start, like the notch and dock (see
                 // set_click_through): the overlay has a window region too.
                 let _ = ov_win.set_ignore_cursor_events(true);
-                let _ = ov_win.show();
-                let _ = ov_win.hide();
+                let ov_layered_tracker = layered_tracker_for(&ov_win);
+                let ov_for_events = ov_win.clone();
                 let overlay_handle = app.handle().clone();
-                ov_win.on_window_event(move |e| {
-                    if let tauri::WindowEvent::CloseRequested { api, .. } = e {
+                ov_win.on_window_event(move |e| match e {
+                    tauri::WindowEvent::Resized(size) => {
+                        reconcile_layered_surface(&ov_for_events, &ov_layered_tracker, *size);
+                    }
+                    tauri::WindowEvent::CloseRequested { api, .. } => {
                         api.prevent_close();
                         restore_taskbar_and_exit(&overlay_handle);
                     }
+                    _ => {}
                 });
+                let _ = ov_win.show();
+                let _ = ov_win.hide();
             }
+
+            sync_overlays(app.handle());
 
             watch_webview_processes(app.handle());
             setup_mouse_hook(app.handle().clone());
