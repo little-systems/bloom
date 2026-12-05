@@ -26,8 +26,11 @@ silently. Run this checklist for every release, every time.
 
 - [ ] `bun run release x.y.z` (must be on `main`).
 - [ ] Watch the Release workflow to completion; do not walk away from a red run.
-- [ ] Open the draft release and confirm every asset is present. Until it is
-      published, `releases/latest` and the updater do not see it.
+- [ ] Open the draft release and confirm every asset is present for both
+      architectures: `x64` and `arm64` setup `.exe`, `.msi`, and their `.sig`
+      files, plus one `latest.json` with `windows-x86_64*` and
+      `windows-aarch64*` entries. Until it is published, `releases/latest` and
+      the updater do not see it.
 - [ ] Publish the draft only after the assets are final. Once SignPath signing
       is wired, that means signed installers and a regenerated `latest.json`.
 
@@ -40,6 +43,10 @@ silently. Run this checklist for every release, every time.
       but the badge/label must appear immediately.
 - [ ] Fresh install: download `bloom_X.Y.Z_x64-setup.exe`, install, confirm it
       launches and About shows the new version.
+- [ ] Fresh install on Windows on ARM (a real ARM64 PC or an ARM64 VM):
+      `bloom_X.Y.Z_arm64-setup.exe` installs, launches, and About shows the new
+      version. Its update check must find the next release through the
+      `windows-aarch64` entry.
 - [ ] Quit from the tray on the fresh install; confirm the taskbar returns.
 - [ ] If users must be told something (workarounds, known issues), publish
       `website/public/announcements.json` and pin a GitHub issue with direct

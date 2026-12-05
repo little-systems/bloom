@@ -16,14 +16,38 @@ export default function AboutApp({ githubUrl, downloadUrl, accentColor }: AboutA
 	});
 
 	useEffect(() => {
-		fetch("https://api.github.com/repos/SehajveerSingh2005/bloom/releases/latest")
-			.then((res) => res.json())
-			.then((data) => {
+		// Releases carry x64 and ARM64 installers. Chromium browsers (Edge, Chrome)
+		// report the CPU architecture; everyone else gets x64, which also runs on
+		// ARM64 Windows under emulation.
+		type ReleaseAsset = { name: string; browser_download_url: string };
+		type UADataLike = {
+			getHighEntropyValues?: (hints: string[]) => Promise<{ architecture?: string }>;
+		};
+		const uaData = (navigator as Navigator & { userAgentData?: UADataLike }).userAgentData;
+		const archPromise: Promise<string> = uaData?.getHighEntropyValues
+			? uaData
+					.getHighEntropyValues(["architecture"])
+					.then((v) => v.architecture ?? "")
+					.catch(() => "")
+			: Promise.resolve("");
+
+		Promise.all([
+			fetch("https://api.github.com/repos/SehajveerSingh2005/bloom/releases/latest").then((res) =>
+				res.json()
+			),
+			archPromise
+		])
+			.then(([data, arch]) => {
 				if (data?.tag_name) {
-					const asset = data.assets?.find(
-						(a: any) =>
-							a.name.endsWith(".exe") || a.name.endsWith(".msi") || a.name.endsWith(".zip")
-					);
+					const assets: ReleaseAsset[] = data.assets ?? [];
+					const preferred = arch === "arm" ? "_arm64-setup.exe" : "_x64-setup.exe";
+					const asset =
+						assets.find((a) => a.name.endsWith(preferred)) ??
+						assets.find((a) => a.name.endsWith("_x64-setup.exe")) ??
+						assets.find(
+							(a) =>
+								a.name.endsWith(".exe") || a.name.endsWith(".msi") || a.name.endsWith(".zip")
+						);
 					setReleaseInfo({
 						version: data.tag_name,
 						downloadUrl: asset?.browser_download_url || downloadUrl

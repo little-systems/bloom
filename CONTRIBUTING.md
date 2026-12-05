@@ -21,7 +21,16 @@ Please discuss one substantial proposal at a time and wait for feedback before o
 
 ## Issues
 
-Use the bug or feature form and search both open and closed issues first.
+Use the bug or feature form. Search open and closed issues before submitting.
+
+### Before opening an issue
+
+Search open and closed issues for the symptom, feature area, and likely tracker (multi-monitor, command center, audio, tray, notifications). A closed report can still be relevant: the fix may be on main but not in a release, so link it and say which version you tested instead of assuming it is fixed.
+
+- Search with a few distinctive words, not a full sentence; try both the symptom and the feature name.
+- Check the tracker issues linked from related reports.
+- If your report is a duplicate, add your version, logs, reproduction, or screenshots to the existing thread.
+- Duplicate reports are linked to the canonical thread and closed, so updates stay in one place.
 
 - Bugs: Bloom/Windows versions, expected versus actual behavior, and a short reproduction. Screenshots, logs, or a recording help when available; they are not a barrier to reporting.
 - Features: one user problem, a small proposed change, and how it fits the existing UI.

@@ -9,6 +9,14 @@ body:
       value: >-
         One user problem per request, please. Search existing issues first. An open issue or automated label is not feature approval: wait for a maintainer to agree on the scope (accepted label) before implementing a larger change. Prototypes can stay in a fork or draft while discussing.
 
+  - type: checkboxes
+    id: searched
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched open and closed issues and this is not a duplicate.
+          required: true
+
   - type: textarea
     id: idea
     attributes:

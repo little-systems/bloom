@@ -18,7 +18,9 @@ jobs:
       cancel-in-progress: false
 
     runs-on: ${{ matrix.platform }}
-    timeout-minutes: 60
+    # x64 and ARM64 are built one after the other in this job (see the two
+    # Tauri steps below), so allow time for both.
+    timeout-minutes: 100
     permissions:
       contents: write
 
@@ -44,6 +46,7 @@ jobs:
         uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
           toolchain: 1.95.0
+          targets: x86_64-pc-windows-msvc,aarch64-pc-windows-msvc
 
       - name: Cache Rust build
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -151,7 +154,14 @@ jobs:
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
 
-      - name: Build Tauri App
+      # Both architectures are built in this one job, x64 first. The x64 step
+      # creates the draft release; the ARM64 step uploads into it by id and
+      # merges its windows-aarch64 entries into the same latest.json. Separate
+      # matrix jobs could race to create two drafts or overwrite latest.json.
+      # The updater picks the manifest entry for the architecture the running
+      # binary was built for, so existing x64 installs keep updating to x64.
+      - name: Build Tauri App (x64)
+        id: build-x64
         uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -165,5 +175,21 @@ jobs:
           # latest.json goes live. Publish manually from the Releases page.
           releaseDraft: true
           prerelease: false
+          includeUpdaterJson: true
+          updaterJsonPreferNsis: true
+
+      - name: Build Tauri App (ARM64)
+        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PASSWORD: ${{ secrets.TAURI_SIGNING_PASSWORD }}
+        with:
+          args: --target aarch64-pc-windows-msvc
+          releaseId: ${{ steps.build-x64.outputs.releaseId }}
+          # With releaseId set the release itself is left alone; this body only
+          # becomes the `notes` of the rewritten latest.json, which the app
+          # shows in its update prompt, so it must match the x64 step.
+          releaseBody: ${{ steps.notes.outputs.body }}
           includeUpdaterJson: true
           updaterJsonPreferNsis: true

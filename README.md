@@ -143,7 +143,7 @@ MpCmdRun.exe -SignatureUpdate
 
 ## Get It Running
 
-**Download** the latest build from [Releases](https://github.com/SehajveerSingh2005/bloom/releases/latest).
+**Download** the latest build from [Releases](https://github.com/SehajveerSingh2005/bloom/releases/latest). Pick `x64` for most PCs, or `arm64` for Windows on ARM (Snapdragon and other ARM64 PCs).
 
 Or build from source:
 
@@ -154,7 +154,7 @@ bun install
 bun run tauri dev
 ```
 
-You'll need [Rust](https://rustup.rs/) and [Bun](https://bun.sh/). That's it.
+You'll need [Rust](https://rustup.rs/) and [Bun](https://bun.sh/). That's it. On Windows on ARM, also install the Visual Studio C++ ARM64 build tools and the Clang component, and put Clang on `PATH` (the `ring` crate needs it).
 
 ---
 

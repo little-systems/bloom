@@ -10,6 +10,13 @@ body:
         Start with the [English phrase reference](https://github.com/little-systems/bloom/blob/main/docs/TRANSLATION_REFERENCE.md), grouped by area.
         Pick a few phrases or one screen; you do not need to translate everything.
         See [the translation guide](https://github.com/little-systems/bloom/blob/main/TRANSLATING.md) for both contribution routes.
+  - type: checkboxes
+    id: searched
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched open and closed issues for this language and this is not a duplicate.
+          required: true
   - type: dropdown
     id: contribution
     attributes:

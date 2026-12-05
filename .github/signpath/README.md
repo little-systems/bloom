@@ -20,6 +20,12 @@ updater `.sig` files and `latest.json` must be regenerated after signing. The
 test workflow does not create updater artifacts, so it does not have to deal
 with this yet. The release workflow will.
 
+Releases also ship ARM64 installers (`bloom_*_arm64-setup.exe`,
+`bloom_*_arm64_en-US.msi`). `artifact-configuration.xml` and `sign-test.yml`
+still cover x64 only. Before signing releases, add matching ARM64 entries to
+both, and update the configuration on SignPath at the same time, or the signing
+request will not match the uploaded ZIP.
+
 The inner application executable inside the NSIS installer stays unsigned.
 NSIS is a compressed container, so SignPath cannot deep-sign it. Signing the
 installer is what clears the download/SmartScreen warning; the installed app

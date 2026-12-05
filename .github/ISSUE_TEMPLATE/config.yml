@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Search existing issues
+    url: https://github.com/little-systems/bloom/issues?q=is%3Aissue
+    about: Check open and closed reports before opening a new one.
   - name: Security vulnerability
     url: https://github.com/SehajveerSingh2005/bloom/security/advisories/new
     about: Please report security issues privately, not as a public issue.

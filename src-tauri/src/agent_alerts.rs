@@ -1220,7 +1220,9 @@ mod tests {
             )
             .unwrap();
             let server = std::thread::spawn(move || {
-                let deadline = Instant::now() + Duration::from_secs(10);
+                // A cold powershell.exe on a busy CI runner can take more than
+                // 10 s to reach the connect; the loop returns as soon as it does.
+                let deadline = Instant::now() + Duration::from_secs(60);
                 let mut stream = loop {
                     match listener.accept() {
                         Ok((stream, _)) => break stream,

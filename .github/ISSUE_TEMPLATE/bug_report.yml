@@ -9,6 +9,14 @@ body:
       value: >-
         Search open and closed issues first. Please include the version you actually tested: a report against the latest release may still be valid even when a fix has only reached main. No approval is needed to report a bug.
 
+  - type: checkboxes
+    id: searched
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched open and closed issues and this is not a duplicate.
+          required: true
+
   - type: input
     id: bloom-version
     attributes:

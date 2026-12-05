@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+	duplicateCandidates,
 	investigate,
 	rankCandidates,
 	sourceExcerpts,
@@ -60,6 +61,84 @@ test("candidate retrieval keeps closed issues, excludes PRs/self/digests and irr
 	]);
 	assert.deepEqual(
 		ranked.map((c) => c.number),
+		[10]
+	);
+});
+
+	test("duplicate retrieval finds an older canonical tracker instead of only recently updated issues", async () => {
+	const tracker = {
+		number: 55,
+		title: "Multi-monitor support",
+		body: "Show the dock and notch on every display.",
+		state: "open",
+		labels: [{ name: "feat" }, { name: "accepted" }]
+	};
+	const multi = {
+		number: 426,
+		title: "Multi-monitor support for notch and dock",
+		body: "The UI only appears on the primary display.",
+		state: "open",
+		labels: [{ name: "enhancement" }]
+	};
+	const paths = [];
+	const gh = async (path) => {
+		paths.push(path);
+		return path.includes("label%3A%22")
+			? { items: [] }
+			: { items: [tracker, { ...tracker, number: 427, title: "Unrelated recent issue" }] };
+	};
+	const result = await duplicateCandidates(multi, gh, "owner/bloom");
+	assert.ok(result.some((candidate) => candidate.number === 55));
+	const termPath = paths.find((path) => !path.includes("label%3A%22"));
+	assert.match(termPath, /per_page=100/);
+	assert.doesNotMatch(termPath, /sort=updated/);
+});
+
+test("duplicate retrieval surfaces a same-type candidate with no shared words", async () => {
+	const spanish = {
+		number: 424,
+		title: "Cuando el tamaño de texto es grande la aplicación se rompe",
+		body: "Accesibilidad, tamaño de texto personalizado.",
+		state: "open",
+		labels: [{ name: "bug" }, { name: "area/notch" }]
+	};
+	const fixed = {
+		number: 406,
+		title: "Notch and dock window regions are clipped when Windows text size is above 100%",
+		body: "WebView2 devicePixelRatio differs from Tauri scale factor.",
+		state: "closed",
+		labels: [{ name: "bug" }, { name: "area/dock" }]
+	};
+	const gh = async (path) => {
+		if (!path.includes("label%3A%22")) return { items: [] };
+		return {
+			items: [
+				fixed,
+				{ ...fixed, number: 407, pull_request: {} },
+				{ ...fixed, number: 408, labels: [{ name: "bug" }, { name: "digest" }] },
+				{ ...spanish }
+			]
+		};
+	};
+	const result = await duplicateCandidates(spanish, gh, "owner/bloom");
+	assert.deepEqual(
+		result.map((candidate) => candidate.number),
+		[406]
+	);
+});
+
+test("a failed label search does not discard term candidates", async () => {
+	const gh = async (path) => {
+		if (path.includes("label%3A%22")) throw new Error("search rate limited");
+		return { items: [candidate] };
+	};
+	const result = await duplicateCandidates(
+		{ ...issue, labels: [{ name: "bug" }] },
+		gh,
+		"owner/bloom"
+	);
+	assert.deepEqual(
+		result.map((candidate) => candidate.number),
 		[10]
 	);
 });

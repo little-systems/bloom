@@ -1,17 +1,30 @@
 # Automated issue investigation
 
-Issue triage searches open and closed GitHub issues, ranks up to eight candidate
-reports using their titles and bodies, and selects six nearby source excerpts
-from tracked Rust/TypeScript/CSS files. It also includes the latest five human
-comments. Attachments are not downloaded or inspected.
+Issue triage searches open and closed GitHub issues in two passes, ranks up to
+eight candidate reports, and selects six nearby source excerpts from tracked
+Rust/TypeScript/CSS files. It also includes the latest five human comments.
+Attachments are not downloaded or inspected.
+
+## Duplicate retrieval
+
+The term pass uses distinctive title words first, then body words, and GitHub's
+best-match order rather than update order, so an older canonical tracker is not
+pushed out by recently updated unrelated reports. A second pass adds issues
+sharing the report's `bug` or `enhancement` type even when no words overlap; that
+lets the model compare a report written in another language with an English
+tracker. PRs, digests and the issue itself are excluded, results are
+deduplicated, and at most eight candidates are supplied.
 
 The comment contains possible duplicates with reasons, an unverified cause and
 fix direction when supported by exact quotes from supplied source references, specific unanswered
 questions, and verification steps. This is investigation assistance, not an
 automatic diagnosis. A high-confidence match to an open issue adds the `duplicate`
 label and links the candidate with a reason in the existing bot comment. Medium-confidence
-matches and matches to closed issues remain comment-only suggestions, since closed
-reports may represent regressions or already-shipped fixes. It never closes an issue
+matches and matches to closed issues remain comment-only suggestions. A closed
+report can be a regression, a fix that has not reached the reporter's release, or
+a genuine duplicate; the comment states what was compared rather than assuming the
+fix shipped. The duplicate policy version is part of the cache fingerprint, so
+retrieval or confidence changes refresh existing bot comments. It never closes an issue
 or removes existing labels.
 Existing maintainer classifications are preserved.
 The issue is re-read before writing so classification uses current labels;

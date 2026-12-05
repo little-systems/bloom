@@ -86,7 +86,16 @@ if (manifest) {
 	}
 
 	const platforms = manifest.platforms ?? {};
-	const required = ["windows-x86_64", "windows-x86_64-nsis", "windows-x86_64-msi"];
+	// x64 and ARM64 builds each read the entries for their own architecture.
+	// Releases before ARM64 support have no aarch64 entries at all; once any is
+	// present, all of them are required.
+	const x64Keys = ["windows-x86_64", "windows-x86_64-nsis", "windows-x86_64-msi"];
+	const arm64Keys = ["windows-aarch64", "windows-aarch64-nsis", "windows-aarch64-msi"];
+	const hasArm64 = arm64Keys.some((key) => key in platforms);
+	if (!hasArm64) {
+		console.log("  warn  no windows-aarch64 entries (release predates ARM64 builds?)");
+	}
+	const required = hasArm64 ? [...x64Keys, ...arm64Keys] : x64Keys;
 	for (const key of required) {
 		const entry = platforms[key];
 		if (!entry?.url || !entry?.signature) {
