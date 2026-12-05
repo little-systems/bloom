@@ -31,6 +31,8 @@ Edit `settings.json` with any text editor while Bloom is running. Changes are ap
 
 ### Dock
 
+`bloom-dock-show-hidden-icons` (`"true"` / `"false"`, default `"false"`) adds an upward-arrow button at the right end of the dock. Its attached popup shows tray icons not already represented in the dock. Left-click activates an icon; right-click opens its native tray menu. It reuses the existing tray refresh and Windows 11 tray discovery, including its exclusion of Explorer-hosted system icons.
+
 | Key                                | Type                             | Default       | Description                                                                                                                                                                      |
 | ---------------------------------- | -------------------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `bloom-dock-enabled`               | `"true"` / `"false"`             | `"true"`      | Show or hide the Bloom Dock (taskbar replacement).                                                                                                                               |

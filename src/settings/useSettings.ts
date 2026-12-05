@@ -126,6 +126,9 @@ export function useSettings() {
 	const [dockShowBackgroundApps, setDockShowBackgroundApps] = useState(
 		() => localStorage.getItem("bloom-dock-show-background-apps") !== "false"
 	);
+	const [dockShowHiddenIcons, setDockShowHiddenIcons] = useState(
+		() => localStorage.getItem("bloom-dock-show-hidden-icons") === "true"
+	);
 	const [dockSeparatorEnabled, setDockSeparatorEnabled] = useState(
 		() => localStorage.getItem("bloom-dock-separator-enabled") !== "false"
 	);
@@ -264,6 +267,7 @@ export function useSettings() {
 			apply(getVal("bloom-dock-enabled"), setDockEnabled, readBool);
 			apply(getVal("bloom-dock-preview-enabled"), setDockPreviewEnabled, readBool);
 			setDockShowBackgroundApps(getVal("bloom-dock-show-background-apps") !== "false");
+			setDockShowHiddenIcons(getVal("bloom-dock-show-hidden-icons") === "true");
 			apply(getVal("bloom-dock-icon-only"), setDockIconOnly, readBool);
 			apply(getVal("bloom-dock-separator-enabled"), setDockSeparatorEnabled, readBool);
 			apply(getVal("bloom-start-icon"), setStartIcon, (v) => v);
@@ -420,6 +424,7 @@ export function useSettings() {
 		"bloom-start-icon": setStartIcon,
 		"bloom-dock-preview-enabled": setDockPreviewEnabled,
 		"bloom-dock-show-background-apps": { set: setDockShowBackgroundApps, defaultValue: true },
+		"bloom-dock-show-hidden-icons": { set: setDockShowHiddenIcons, defaultValue: false },
 		"bloom-dock-adaptive": setDockAdaptive,
 		"bloom-dock-win-number-enabled": setDockWinNumberEnabled,
 		"bloom-dock-extras-position": setDockExtrasPosition,
@@ -744,6 +749,12 @@ export function useSettings() {
 		const next = !dockPreviewEnabled;
 		setDockPreviewEnabled(next);
 		saveSetting("bloom-dock-preview-enabled", String(next));
+	};
+
+	const toggleDockShowHiddenIcons = () => {
+		const next = !dockShowHiddenIcons;
+		setDockShowHiddenIcons(next);
+		saveSetting("bloom-dock-show-hidden-icons", String(next));
 	};
 
 	const toggleDockShowBackgroundApps = () => {
@@ -1138,6 +1149,8 @@ export function useSettings() {
 		dockPreviewEnabled,
 		toggleDockPreview,
 		dockShowBackgroundApps,
+		dockShowHiddenIcons,
+		toggleDockShowHiddenIcons,
 		toggleDockShowBackgroundApps,
 		dockIconOnly,
 		toggleDockIconOnly,
