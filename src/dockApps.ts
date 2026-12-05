@@ -130,6 +130,19 @@ export function selectHiddenTrayApps(tray: TrayApp[], dock: AppInfo[]): TrayApp[
 	return hidden;
 }
 
+/** Display name for one tray icon, falling back to the app's display name. */
+export function trayIconLabel(app: TrayApp, index: number): string {
+	return app.tray_names?.[index]?.trim() || app.name;
+}
+
+/**
+ * Tray ids to try for a click or right-click: the icon the user picked first,
+ * then the app's other icons if that registry entry is stale.
+ */
+export function trayInteractionIds(app: TrayApp, selected: string): string[] {
+	return [...new Set([selected, ...app.tray_ids].filter(Boolean))];
+}
+
 /** Paths of apps hidden from the dock while they only run in the background. */
 export function parseHiddenBackgroundPaths(value: unknown): string[] {
 	let parsed: unknown = value;

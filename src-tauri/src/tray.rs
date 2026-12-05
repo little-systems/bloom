@@ -1101,6 +1101,79 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "interactive, read-only check against the current Windows tray"]
+    fn live_tray_icons_resolve_and_support_click() {
+        unsafe {
+            let _com = ComApartment::new().unwrap();
+            let windows = process_windows();
+            let icons = live_icons(&windows, false);
+            let app_icons: Vec<_> = icons
+                .iter()
+                .filter(|icon| !is_explorer_hosted_icon(&icon.path))
+                .collect();
+            assert!(!app_icons.is_empty(), "no live app tray icons found");
+
+            let automation: IUIAutomation =
+                CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER).unwrap();
+            let mut exposure = TrayExposure::new().unwrap();
+            if app_icons.iter().any(|icon| !icon.promoted) {
+                exposure.expose_overflow(&automation).unwrap();
+            }
+
+            let mut promoted = 0;
+            let mut overflow = 0;
+            let mut guid = 0;
+            let mut uid = 0;
+            for icon in &app_icons {
+                let label = icon.name.as_deref().unwrap_or("<no tooltip>");
+                let element = if icon.promoted {
+                    find_promoted_icon(&automation, icon)
+                } else {
+                    find_overflow_icon(&automation, &icons, icon)
+                };
+                let element =
+                    element.unwrap_or_else(|error| panic!("{label} ({}): {error}", icon.path));
+                let element: IUIAutomationElement = element.cast().unwrap();
+                assert!(
+                    element
+                        .GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
+                        .is_ok(),
+                    "{label} ({}) does not expose the click pattern",
+                    icon.path
+                );
+                let is_guid = icon.identifier.guidItem != GUID::from_u128(0);
+                let placement = if icon.promoted {
+                    promoted += 1;
+                    "promoted"
+                } else {
+                    overflow += 1;
+                    "overflow"
+                };
+                let identity = if is_guid {
+                    guid += 1;
+                    "guid"
+                } else {
+                    uid += 1;
+                    "uid"
+                };
+                let package = if icon.path.to_lowercase().contains("\\windowsapps\\") {
+                    "packaged"
+                } else {
+                    "classic"
+                };
+                println!(
+                    "OK {placement} {identity} {package} | {label} | {}",
+                    icon.path
+                );
+            }
+            println!(
+                "{promoted} promoted, {overflow} overflow; {guid} GUID, {uid} UID; all {} app icons resolved",
+                app_icons.len()
+            );
+        }
+    }
+
+    #[test]
     fn dead_notification_entries_have_no_icon_area() {
         assert!(!has_icon_area(RECT {
             left: 0,

@@ -23,6 +23,8 @@ import {
 	pinnableApp,
 	selectDockTrayApps,
 	selectHiddenTrayApps,
+	trayIconLabel,
+	trayInteractionIds,
 	type AppInfo,
 	type TrayApp
 } from "./dockApps";
@@ -2582,11 +2584,8 @@ const Dock = memo(function Dock() {
 							>
 								{hiddenTrayApps.flatMap((app) =>
 									app.tray_ids.map((trayId, index) => {
-										const name = app.tray_names?.[index]?.trim() || app.name;
-										const fallbackIds = [
-											trayId,
-											...app.tray_ids.filter((candidate) => candidate !== trayId)
-										];
+										const name = trayIconLabel(app, index);
+										const fallbackIds = trayInteractionIds(app, trayId);
 										return (
 											<button
 												key={trayId}

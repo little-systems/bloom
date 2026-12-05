@@ -9,6 +9,8 @@ import {
 	pinnableApp,
 	selectDockTrayApps,
 	selectHiddenTrayApps,
+	trayIconLabel,
+	trayInteractionIds,
 	type AppInfo,
 	type TrayApp
 } from "../src/dockApps";
@@ -62,6 +64,31 @@ describe("hidden tray icons", () => {
 		expect(selectHiddenTrayApps([named], [{ ...windowApp, tray_ids: ["42"] }])).toEqual([
 			{ ...named, tray_ids: ["43"], tray_names: ["NVIDIA GPU"] }
 		]);
+	});
+});
+
+describe("tray interactions", () => {
+	const multi = {
+		...tray,
+		tray_ids: ["settings", "gpu", "settings"],
+		tray_names: ["NVIDIA Settings", "", "NVIDIA Settings"]
+	};
+
+	test("tries the clicked icon first, then its siblings without duplicates", () => {
+		expect(trayInteractionIds(multi, "gpu")).toEqual(["gpu", "settings"]);
+		expect(trayInteractionIds(multi, "settings")).toEqual(["settings", "gpu"]);
+	});
+
+	test("handles single-icon apps and a stale selected id", () => {
+		expect(trayInteractionIds(tray, "42")).toEqual(["42"]);
+		expect(trayInteractionIds(multi, "missing")).toEqual(["missing", "settings", "gpu"]);
+	});
+
+	test("labels each icon from its own tooltip, falling back to the app name", () => {
+		expect(trayIconLabel(multi, 0)).toBe("NVIDIA Settings");
+		expect(trayIconLabel(multi, 1)).toBe("Discord");
+		expect(trayIconLabel(multi, 2)).toBe("NVIDIA Settings");
+		expect(trayIconLabel(multi, 9)).toBe("Discord");
 	});
 });
 
