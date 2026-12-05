@@ -1122,8 +1122,8 @@ mod tests {
 
             let mut promoted = 0;
             let mut overflow = 0;
-            let mut guid = 0;
-            let mut uid = 0;
+            let mut guid_icons = 0;
+            let mut numeric_icons = 0;
             for icon in &app_icons {
                 let label = icon.name.as_deref().unwrap_or("<no tooltip>");
                 let element = if icon.promoted {
@@ -1150,11 +1150,11 @@ mod tests {
                     "overflow"
                 };
                 let identity = if is_guid {
-                    guid += 1;
+                    guid_icons += 1;
                     "guid"
                 } else {
-                    uid += 1;
-                    "uid"
+                    numeric_icons += 1;
+                    "numeric"
                 };
                 let package = if icon.path.to_lowercase().contains("\\windowsapps\\") {
                     "packaged"
@@ -1167,7 +1167,7 @@ mod tests {
                 );
             }
             println!(
-                "{promoted} promoted, {overflow} overflow; {guid} GUID, {uid} UID; all {} app icons resolved",
+                "{promoted} promoted, {overflow} overflow; {guid_icons} GUID identities, {numeric_icons} numeric identities; all {} app icons resolved",
                 app_icons.len()
             );
         }
