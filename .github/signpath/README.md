@@ -20,17 +20,17 @@ updater `.sig` files and `latest.json` must be regenerated after signing. The
 test workflow does not create updater artifacts, so it does not have to deal
 with this yet. The release workflow will.
 
-Releases also ship ARM64 installers (`bloom_*_arm64-setup.exe`,
-`bloom_*_arm64_en-US.msi`). `artifact-configuration.xml` and `sign-test.yml`
-still cover x64 only. Before signing releases, add matching ARM64 entries to
-both, and update the configuration on SignPath at the same time, or the signing
-request will not match the uploaded ZIP.
+Releases ship both x64 and ARM64 installers (`bloom_*_x64-*` and
+`bloom_*_arm64-*`). `artifact-configuration.xml` and `sign-test.yml` cover both
+architectures; keep them in sync when adding another target, and update the
+configuration stored in SignPath at the same time or the signing request will
+not match the uploaded ZIP.
 
-The inner application executable inside the NSIS installer stays unsigned.
-NSIS is a compressed container, so SignPath cannot deep-sign it. Signing the
-installer is what clears the download/SmartScreen warning; the installed app
-runs without Mark-of-the-Web. The MSI could be deep-signed later if Smart App
-Control coverage becomes a requirement.
+The application executable inside the NSIS installer stays unsigned. NSIS is a
+compressed container, so SignPath cannot deep-sign it. Signing the installer is
+what clears the download/SmartScreen warning; the installed app runs without
+Mark-of-the-Web. The MSI is deep-signed, so its installed `bloom.exe` also
+carries the signature.
 
 ## First-time setup
 
@@ -97,8 +97,8 @@ After SignPath has imported the production certificate:
 1. Create a `release-signing` policy (purpose: *release*) with the production
    certificate and the same trusted-build-system and origin-verification rules.
 2. `release.yml` already builds into a **draft** release. Add the signing steps
-   between the draft build and publishing: sign the installers, replace the
-   assets, verify, and only then publish.
+   after both architecture builds: sign all four installers (x64 and ARM64 NSIS
+   and MSI), replace the assets, verify, and only then publish.
 3. Regenerate the Tauri updater signatures, because Authenticode changes the
    installer bytes. From the directory containing the signed installers and the
    `latest.json` produced by the build:

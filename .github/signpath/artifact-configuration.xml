@@ -2,9 +2,9 @@
 <!--
   SignPath artifact configuration for Bloom's Windows installers.
 
-  The signing request uploads one ZIP whose root contains the NSIS installer
-  and the MSI installer. SignPath signs both installers and the application
-  executable stored inside the MSI. Keep this in sync with
+  The signing request uploads one ZIP whose root contains the x64 and ARM64
+  NSIS installers and MSI installers. SignPath signs every installer and the
+  application executable stored inside each MSI. Keep this in sync with
   .github/workflows/sign-test.yml (the staging directory) whenever the bundle
   targets or file names change.
 -->
@@ -14,6 +14,15 @@
       <authenticode-sign />
     </pe-file>
     <msi-file path="bloom_*_x64_en-US.msi">
+      <pe-file path="PFiles/bloom/bloom.exe">
+        <authenticode-sign />
+      </pe-file>
+      <authenticode-sign />
+    </msi-file>
+    <pe-file path="bloom_*_arm64-setup.exe">
+      <authenticode-sign />
+    </pe-file>
+    <msi-file path="bloom_*_arm64_en-US.msi">
       <pe-file path="PFiles/bloom/bloom.exe">
         <authenticode-sign />
       </pe-file>

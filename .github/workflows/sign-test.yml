@@ -34,7 +34,7 @@ permissions:
 jobs:
   sign:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -47,6 +47,7 @@ jobs:
         uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
           toolchain: 1.95.0
+          targets: aarch64-pc-windows-msvc
 
       - name: Cache Rust build
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -56,11 +57,15 @@ jobs:
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
 
-      - name: Build unsigned bundle
+      - name: Build unsigned bundle (x64)
         shell: bash
         # No updater artifacts: this test only exercises Authenticode signing,
         # and skipping them keeps the build independent of the updater key.
         run: bun run tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'
+
+      - name: Build unsigned bundle (ARM64)
+        shell: bash
+        run: bun run tauri build --target aarch64-pc-windows-msvc --config '{"bundle":{"createUpdaterArtifacts":false}}'
 
       - name: Stage installers for signing
         shell: bash
@@ -68,7 +73,14 @@ jobs:
           mkdir -p signing-input
           cp src-tauri/target/release/bundle/nsis/*_x64-setup.exe signing-input/
           cp src-tauri/target/release/bundle/msi/*_x64_en-US.msi signing-input/
-          ls -l signing-input
+          cp src-tauri/target/aarch64-pc-windows-msvc/release/bundle/nsis/*_arm64-setup.exe signing-input/
+          cp src-tauri/target/aarch64-pc-windows-msvc/release/bundle/msi/*_arm64_en-US.msi signing-input/
+          find signing-input -maxdepth 1 -type f
+          count=$(find signing-input -maxdepth 1 -type f | wc -l)
+          if [ "$count" -ne 4 ]; then
+            echo "::error::Expected 4 installers, found $count"
+            exit 1
+          fi
 
       - name: Upload unsigned installers
         id: upload-unsigned
