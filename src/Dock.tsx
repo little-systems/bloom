@@ -10,7 +10,7 @@ import { initTheme } from "./theme";
 import { useSettingsSync } from "./hooks/useSettingsSync";
 import { useOnboardingReveal } from "./hooks/useOnboardingReveal";
 import { reloadIfMirrorWasStale } from "./hooks/settingsMirror";
-import { dockOverlapSpan, popupInputRect } from "./dockGeometry";
+import { dockOverlapSpan, menuInputRect, popupInputRect } from "./dockGeometry";
 
 import {
 	canMatchByProgram,
@@ -1091,13 +1091,11 @@ const Dock = memo(function Dock() {
 		let rect = null;
 
 		if (contextMenu && menuRef.current) {
-			const r = menuRef.current.getBoundingClientRect();
-			rect = {
-				x: Math.round(r.x),
-				y: Math.round(r.y),
-				width: Math.round(r.width + (activeSubmenu ? 160 : 0)),
-				height: Math.round(r.height)
-			};
+			const submenu = activeSubmenu ? menuRef.current.querySelector(".submenu") : null;
+			rect = menuInputRect(
+				menuRef.current.getBoundingClientRect(),
+				submenu?.getBoundingClientRect() ?? null
+			);
 			open = true;
 		} else if (popupOpen) {
 			const popup = showTrayPopup ? trayPopupRef.current : popupRef.current;

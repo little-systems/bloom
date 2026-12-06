@@ -30,3 +30,24 @@ export function popupInputRect(popup: RegionRect, anchor: RegionRect): RegionRec
 		height: Math.round(anchor.height)
 	};
 }
+
+/**
+ * The context menu's input rectangle in window CSS pixels: the menu and its
+ * open submenu. The submenu opens beside the menu and grows upward from its
+ * row, so on a short menu it reaches above the menu's own box, and its width
+ * follows the labels and Bloom zoom. A hidden submenu (`display: none`)
+ * measures as an empty box at the origin and adds nothing.
+ */
+export function menuInputRect(menu: RegionRect, submenu: RegionRect | null): RegionRect {
+	const shown = submenu && submenu.width > 0 && submenu.height > 0 ? submenu : menu;
+	const left = Math.min(menu.x, shown.x);
+	const top = Math.min(menu.y, shown.y);
+	const right = Math.max(menu.x + menu.width, shown.x + shown.width);
+	const bottom = Math.max(menu.y + menu.height, shown.y + shown.height);
+	return {
+		x: Math.round(left),
+		y: Math.round(top),
+		width: Math.round(right - left),
+		height: Math.round(bottom - top)
+	};
+}
