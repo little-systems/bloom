@@ -146,7 +146,9 @@
 			"disk": "Disco",
 			"net": "Red",
 			"markets": "Mercados",
-			"vpn": "VPN"
+			"vpn": "VPN",
+			"water": "Agua",
+			"todos": "Pendientes"
 		},
 		"overlays": {
 			"volume": "HUD de volumen",
@@ -189,6 +191,18 @@
 			"resetConfirm": "Restablecer y reiniciar",
 			"exportTitle": "Exportar configuración de Bloom",
 			"importTitle": "Importar configuración de Bloom"
+		},
+		"water": {
+			"glass": "Tamaño del vaso",
+			"glassDesc": "Cuánto suma cada toque del botón de vaso",
+			"goal": "Meta diaria",
+			"goalDesc": "Agua que quieres beber cada día; el contador se reinicia a medianoche",
+			"reminders": "Recordatorios",
+			"remindersDesc": "Te avisa en la isla cuando vas atrasado con tu meta diaria",
+			"interval": "Tiempo entre recordatorios",
+			"intervalDesc": "En minutos, mínimo {{min}}",
+			"hours": "Horario de recordatorios",
+			"hoursDesc": "Los recordatorios solo aparecen entre estas horas"
 		}
 	},
 	"dock": {
@@ -243,7 +257,10 @@
 			"vpnConnectedIn": "{{name}} conectado · {{country}}",
 			"vpnDisconnected": "{{name}} desconectado",
 			"vpnOn": "Activa",
-			"vpnOff": "Apagada"
+			"vpnOff": "Apagada",
+			"waterReminder": "Hora de beber agua · {{drunk}} de {{goal}}",
+			"waterToday": "Agua de hoy: {{drunk}} de {{goal}}",
+			"todosToday": "Pendientes de hoy: {{done}} de {{total}} hechos"
 		},
 		"music": {
 			"artAlt": "Portada",
@@ -334,7 +351,11 @@
 			"shelfIsFullAddedRoomOfValue2Items": "El estante está lleno; se agregaron {{room}} de {{value2}} elementos",
 			"copiedToClipboard": "Copiado al portapapeles",
 			"fileNoLongerExistsRemovedFromShelf": "El archivo ya no existe; se quitó del estante",
-			"couldnTOpenTheFile": "No se pudo abrir el archivo"
+			"couldnTOpenTheFile": "No se pudo abrir el archivo",
+			"dragAllFiles_one": "Arrastrar {{count}} archivo",
+			"dragAllFiles_other": "Arrastrar los {{count}} archivos",
+			"dragAllHint": "Mantén pulsado y arrastra para sacar todos los archivos de la estantería a la vez",
+			"dragOutHint": "Arrastra un archivo para soltarlo donde quieras"
 		},
 		"bluetoothPanel": {
 			"type": "Escribe ",
@@ -624,7 +645,11 @@
 			"serversPanel": "Servidores locales",
 			"serversPanelDesc": "Servidores y bases de datos escuchando en este equipo, para abrirlos o detenerlos",
 			"vpnPanel": "VPN",
-			"vpnPanelDesc": "Conexión VPN, IP pública y país de salida"
+			"vpnPanelDesc": "Conexión VPN, IP pública y país de salida",
+			"waterPanel": "Agua",
+			"waterPanelDesc": "Registra el agua que bebes cada día con un botón de vaso de un toque y recordatorios",
+			"todosPanel": "Pendientes de hoy",
+			"todosPanelDesc": "Una lista corta de tareas del día; las que no termines pasan al día siguiente"
 		},
 		"previewDock": {
 			"dockIsOff": "El dock está desactivado",
@@ -714,6 +739,25 @@
 			"lookupFailed": "No se pudo consultar tu IP pública",
 			"openApp": "Abrir {{name}}",
 			"vpnSettings": "Configuración de VPN"
+		},
+		"waterPanel": {
+			"title": "Agua",
+			"progress": "{{drunk}} de {{goal}}",
+			"goalReached": "Meta diaria cumplida",
+			"ofGoal": "de {{goal}}",
+			"undo": "Quitar un vaso ({{ml}} ml)",
+			"addGlass": "Añadir un vaso · {{ml}} ml",
+			"lastDays": "Últimos 7 días"
+		},
+		"todosPanel": {
+			"title": "Pendientes de hoy",
+			"clearDone": "Quitar hechos",
+			"listFull": "La lista está llena",
+			"placeholder": "Añade una tarea y pulsa Enter",
+			"add": "Añadir tarea",
+			"empty": "Nada pendiente para hoy",
+			"carried": "Viene de un día anterior",
+			"remove": "Quitar tarea"
 		}
 	},
 	"preview": {

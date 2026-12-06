@@ -82,6 +82,8 @@ Edit `settings.json` with any text editor while Bloom is running. Changes are ap
 | `bloom-notch-markets-enabled` | `"true"` / `"false"` | `"false"` | Show the Markets panel in the notch: XAUUSD, NAS100 and BTC with intraday lines, London/New York session countdowns and upcoming high-impact news. |
 | `bloom-notch-servers-enabled` | `"true"` / `"false"` | `"false"` | Show the Local servers panel in the notch: listening TCP ports below 49152 with their process (Windows components hidden), to open in the browser or stop. |
 | `bloom-notch-vpn-enabled` | `"true"` / `"false"` | `"false"` | Show the VPN panel in the notch: tunnel state (Proton VPN, WireGuard, OpenVPN...), public IP, exit location and provider. |
+| `bloom-notch-water-enabled` | `"true"` / `"false"` | `"false"` | Show the Water panel in the notch: today's water against the daily goal, a one-tap glass button and the last 7 days. |
+| `bloom-notch-todos-enabled` | `"true"` / `"false"` | `"false"` | Show the daily To-do panel in the notch. Unfinished tasks carry over to the next day; finished ones are cleared. |
 | `bloom-music-mode-enabled`  | `"true"` / `"false"`              | `"true"` | Enable interactive music media widget.                                                                   |
 | `bloom-music-compact-notch` | `"true"` / `"false"`              | `"true"` | Show compact music display (visualizer + artwork) in collapsed notch.                                    |
 | `bloom-notch-remember-panel` | `"true"` / `"false"` | `"true"` | Click opens the last-used panel when on; when off, click opens `bloom-notch-default-panel`. |
@@ -150,6 +152,14 @@ Example:
 | `bloom-low-battery-threshold`  | integer string       | `"20"`    | Battery percentage that triggers the low-battery alert pulse (5 to 50, step 5).                      |
 | `bloom-low-disk-threshold`     | integer string       | `"10"`    | Free GB on drive C: below which the island shows a low-disk notice (0 to 50, step 5; `"0"` = off).    |
 | `bloom-market-news-alerts`     | `"true"` / `"false"` | `"false"` | Island heads-up 15 minutes before each high-impact economic event (Forex Factory calendar).          |
+| `bloom-water-glass-ml`         | integer string       | `"250"`   | Millilitres one tap of the glass button adds (50 to 1500).                                           |
+| `bloom-water-goal-ml`          | integer string       | `"2500"`  | Daily water goal in millilitres (500 to 6000).                                                       |
+| `bloom-water-reminders`        | `"true"` / `"false"` | `"true"`  | Island reminder while you are behind the even pace for the goal (needs the Water panel on).          |
+| `bloom-water-reminder-interval`| integer string       | `"60"`    | Minutes between reminders, since the last glass or reminder (15 to 720).                              |
+| `bloom-water-hours-start`      | `"HH:MM"`            | `"08:00"` | Reminders start at this time; the goal pace is spread from here.                                     |
+| `bloom-water-hours-end`        | `"HH:MM"`            | `"22:00"` | Reminders stop at this time (a window may cross midnight).                                           |
+| `bloom-water-log`              | JSON string          | `{}`      | Millilitres drunk per local day (`{"2026-12-06": 1250}`); the newest 30 days are kept. Written by the notch. |
+| `bloom-todos`                  | JSON string          | `{}`      | The daily to-do list: `{"date","items":[{"id","text","done","carried"}]}`. Written by the notch.     |
 | `bloom-auto-update`            | `"true"` / `"false"` | `"false"` | Check for and download updates automatically on startup.                                             |
 | `bloom-show-update-indicator`  | `"true"` / `"false"` | `"true"`  | Show a green dot on the notch when an update is available.                                           |
 | `bloom-announcement-dismissed` | announcement id      | `""`      | ID of the last dismissed in-app announcement (published via `website/public/announcements.json`).    |

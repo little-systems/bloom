@@ -146,7 +146,9 @@
 			"disk": "Disk",
 			"net": "Net",
 			"markets": "Markets",
-			"vpn": "VPN"
+			"vpn": "VPN",
+			"water": "Water",
+			"todos": "To-do"
 		},
 		"overlays": {
 			"volume": "Volume HUD",
@@ -189,6 +191,18 @@
 			"resetConfirm": "Reset and Restart",
 			"exportTitle": "Export Bloom Settings",
 			"importTitle": "Import Bloom Settings"
+		},
+		"water": {
+			"glass": "Glass size",
+			"glassDesc": "How much one tap of the glass button adds",
+			"goal": "Daily goal",
+			"goalDesc": "Water to drink each day; the counter restarts at midnight",
+			"reminders": "Reminders",
+			"remindersDesc": "Remind you in the island when you are behind on your daily goal",
+			"interval": "Time between reminders",
+			"intervalDesc": "In minutes, at least {{min}}",
+			"hours": "Reminder hours",
+			"hoursDesc": "Reminders only appear between these times"
 		}
 	},
 	"dock": {
@@ -244,7 +258,10 @@
 			"vpnConnectedIn": "{{name}} connected · {{country}}",
 			"vpnDisconnected": "{{name}} disconnected",
 			"vpnOn": "On",
-			"vpnOff": "Off"
+			"vpnOff": "Off",
+			"waterReminder": "Time for water · {{drunk}} of {{goal}}",
+			"waterToday": "Water today: {{drunk}} of {{goal}}",
+			"todosToday": "To-do today: {{done}} of {{total}} done"
 		},
 		"music": {
 			"artAlt": "Art",
@@ -358,7 +375,11 @@
 			"fileNoLongerExistsRemovedFromShelf": "File no longer exists — removed from shelf",
 			"couldnTOpenTheFile": "Couldn't open the file",
 			"audioOutputs": "Sound outputs",
-			"trayButtonHint": "Background apps (right-click for the Windows tray)"
+			"trayButtonHint": "Background apps (right-click for the Windows tray)",
+			"dragAllFiles_one": "Drag {{count}} file",
+			"dragAllFiles_other": "Drag all {{count}} files",
+			"dragAllHint": "Press and drag to take every file out of the shelf at once",
+			"dragOutHint": "Drag a file out to drop it anywhere"
 		},
 		"bluetoothPanel": {
 			"type": "Type ",
@@ -651,7 +672,11 @@
 			"serversPanel": "Local servers",
 			"serversPanelDesc": "Servers and databases listening on this PC, with open and stop",
 			"vpnPanel": "VPN",
-			"vpnPanelDesc": "VPN connection, public IP and exit country"
+			"vpnPanelDesc": "VPN connection, public IP and exit country",
+			"waterPanel": "Water",
+			"waterPanelDesc": "Track the water you drink each day with a one-tap glass button and reminders",
+			"todosPanel": "To-do today",
+			"todosPanelDesc": "A short daily task list; unfinished tasks carry over to the next day"
 		},
 		"previewDock": {
 			"dockIsOff": "Dock is off",
@@ -762,6 +787,25 @@
 			"lookupFailed": "Couldn't look up your public IP",
 			"openApp": "Open {{name}}",
 			"vpnSettings": "VPN settings"
+		},
+		"waterPanel": {
+			"title": "Water",
+			"progress": "{{drunk}} of {{goal}}",
+			"goalReached": "Daily goal reached",
+			"ofGoal": "of {{goal}}",
+			"undo": "Remove a glass ({{ml}} ml)",
+			"addGlass": "Add a glass · {{ml}} ml",
+			"lastDays": "Last 7 days"
+		},
+		"todosPanel": {
+			"title": "To-do today",
+			"clearDone": "Clear done",
+			"listFull": "The list is full",
+			"placeholder": "Add a task and press Enter",
+			"add": "Add task",
+			"empty": "Nothing to do today",
+			"carried": "Carried over from an earlier day",
+			"remove": "Remove task"
 		}
 	},
 	"preview": {

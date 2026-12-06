@@ -15,6 +15,8 @@ import {
 	Sun,
 	Volume2,
 	TrendingUp,
+	Droplet,
+	ListChecks,
 	Shield
 } from "lucide-react";
 import { EdgeSurface } from "../components/EdgeSurface";
@@ -206,6 +208,20 @@ function NotchPreview({
 				<span className="passive-feature settings-preview-widget" key={id}>
 					<TrendingUp size={12} style={{ color: "#32D74B" }} />
 					{"BTC 59.6k"}
+				</span>
+			);
+		if (id === "water")
+			return (
+				<span className="passive-feature settings-preview-widget" key={id}>
+					<Droplet size={12} style={{ color: "#0A84FF" }} />
+					{"1.25 L"}
+				</span>
+			);
+		if (id === "todos")
+			return (
+				<span className="passive-feature settings-preview-widget" key={id}>
+					<ListChecks size={12} />
+					{"3/7"}
 				</span>
 			);
 		if (id === "vpn")

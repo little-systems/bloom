@@ -30,7 +30,9 @@ import {
 	ChevronUp,
 	ChevronDown,
 	TrendingUp,
-	Shield
+	Shield,
+	Droplet,
+	ListChecks
 } from "lucide-react";
 import type { ComponentType, SVGProps } from "react";
 import { t, useTranslation } from "../i18n";
@@ -55,7 +57,9 @@ const WIDGET_DEFS: WidgetDef[] = [
 	{ id: "disk", labelKey: "settings.widgets.disk", icon: HardDrive, color: "#38bdf8" },
 	{ id: "net", labelKey: "settings.widgets.net", icon: ArrowUpDown, color: "#2dd4bf" },
 	{ id: "markets", labelKey: "settings.widgets.markets", icon: TrendingUp, color: "#facc15" },
-	{ id: "vpn", labelKey: "settings.widgets.vpn", icon: Shield, color: "#34d399" }
+	{ id: "vpn", labelKey: "settings.widgets.vpn", icon: Shield, color: "#34d399" },
+	{ id: "water", labelKey: "settings.widgets.water", icon: Droplet, color: "#0a84ff" },
+	{ id: "todos", labelKey: "settings.widgets.todos", icon: ListChecks, color: "#fb923c" }
 ];
 
 const DEFAULT_CONFIG: WidgetConfig = {

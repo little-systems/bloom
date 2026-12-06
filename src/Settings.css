@@ -1503,3 +1503,28 @@ input:checked + .slider:before {
 	padding: 10px 16px;
 	color: #df7f72;
 }
+
+.number-field,
+.water-hours {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.number-field input[type="number"] {
+	width: 72px;
+	min-width: 0;
+	-moz-appearance: textfield;
+	appearance: textfield;
+	cursor: text;
+}
+
+.number-field-unit {
+	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.55));
+	font-size: 11px;
+}
+
+.water-hours input[type="time"] {
+	cursor: text;
+	color-scheme: dark;
+}

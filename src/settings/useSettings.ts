@@ -25,6 +25,18 @@ import {
 	DEFAULT_ENABLED_FOLDERS
 } from "../dockExtras";
 import type { WidgetConfig } from "./types";
+import {
+	MAX_GLASS_ML,
+	MAX_GOAL_ML,
+	MAX_REMINDER_INTERVAL_MIN,
+	MIN_GLASS_ML,
+	MIN_GOAL_ML,
+	MIN_REMINDER_INTERVAL_MIN,
+	WATER_DEFAULTS,
+	clamp,
+	parseClock,
+	readNumber
+} from "../wellness";
 
 function readBool(val: string | null): boolean {
 	return val === "true";
@@ -37,7 +49,9 @@ export type NotchPanelChoice =
 	| "devices"
 	| "markets"
 	| "servers"
-	| "vpn";
+	| "vpn"
+	| "water"
+	| "todos";
 
 const PANEL_CHOICE_IDS: readonly NotchPanelChoice[] = [
 	"calendar",
@@ -45,7 +59,9 @@ const PANEL_CHOICE_IDS: readonly NotchPanelChoice[] = [
 	"devices",
 	"markets",
 	"servers",
-	"vpn"
+	"vpn",
+	"water",
+	"todos"
 ];
 
 function asPanelChoice(val: unknown): NotchPanelChoice {
@@ -85,6 +101,14 @@ export function useSettings() {
 	const [marketsPanelEnabled, setMarketsPanelEnabled] = useState(false);
 	const [serversPanelEnabled, setServersPanelEnabled] = useState(false);
 	const [vpnPanelEnabled, setVpnPanelEnabled] = useState(false);
+	const [waterPanelEnabled, setWaterPanelEnabled] = useState(false);
+	const [todosPanelEnabled, setTodosPanelEnabled] = useState(false);
+	const [waterGlassMl, setWaterGlassMl] = useState<number>(WATER_DEFAULTS.glassMl);
+	const [waterGoalMl, setWaterGoalMl] = useState<number>(WATER_DEFAULTS.goalMl);
+	const [waterReminders, setWaterReminders] = useState<boolean>(WATER_DEFAULTS.remind);
+	const [waterInterval, setWaterInterval] = useState<number>(WATER_DEFAULTS.intervalMin);
+	const [waterStart, setWaterStart] = useState<string>(WATER_DEFAULTS.start);
+	const [waterEnd, setWaterEnd] = useState<string>(WATER_DEFAULTS.end);
 	const [timerSoundEnabled, setTimerSoundEnabled] = useState(
 		() => localStorage.getItem("bloom-timer-sound-enabled") !== "false"
 	);
@@ -268,6 +292,25 @@ export function useSettings() {
 			apply(getVal("bloom-notch-markets-enabled"), setMarketsPanelEnabled, readBool);
 			apply(getVal("bloom-notch-servers-enabled"), setServersPanelEnabled, readBool);
 			apply(getVal("bloom-notch-vpn-enabled"), setVpnPanelEnabled, readBool);
+			apply(getVal("bloom-notch-water-enabled"), setWaterPanelEnabled, readBool);
+			apply(getVal("bloom-notch-todos-enabled"), setTodosPanelEnabled, readBool);
+			apply(getVal("bloom-water-glass-ml"), setWaterGlassMl, (v) =>
+				readNumber(v, WATER_DEFAULTS.glassMl, MIN_GLASS_ML, MAX_GLASS_ML)
+			);
+			apply(getVal("bloom-water-goal-ml"), setWaterGoalMl, (v) =>
+				readNumber(v, WATER_DEFAULTS.goalMl, MIN_GOAL_ML, MAX_GOAL_ML)
+			);
+			apply(getVal("bloom-water-reminders"), setWaterReminders, (v) => v !== "false");
+			apply(getVal("bloom-water-reminder-interval"), setWaterInterval, (v) =>
+				readNumber(
+					v,
+					WATER_DEFAULTS.intervalMin,
+					MIN_REMINDER_INTERVAL_MIN,
+					MAX_REMINDER_INTERVAL_MIN
+				)
+			);
+			apply(getVal("bloom-water-hours-start"), setWaterStart, (v) => v);
+			apply(getVal("bloom-water-hours-end"), setWaterEnd, (v) => v);
 			apply(getVal("bloom-timer-sound-enabled"), setTimerSoundEnabled, readBool);
 			apply(getVal("bloom-music-mode-enabled"), setMusicModeEnabled, readBool);
 			apply(
@@ -469,6 +512,14 @@ export function useSettings() {
 		"bloom-notch-markets-enabled": setMarketsPanelEnabled,
 		"bloom-notch-servers-enabled": setServersPanelEnabled,
 		"bloom-notch-vpn-enabled": setVpnPanelEnabled,
+		"bloom-notch-water-enabled": setWaterPanelEnabled,
+		"bloom-notch-todos-enabled": setTodosPanelEnabled,
+		"bloom-water-glass-ml": setWaterGlassMl,
+		"bloom-water-goal-ml": setWaterGoalMl,
+		"bloom-water-reminders": setWaterReminders,
+		"bloom-water-reminder-interval": setWaterInterval,
+		"bloom-water-hours-start": setWaterStart,
+		"bloom-water-hours-end": setWaterEnd,
 		"bloom-timer-sound-enabled": setTimerSoundEnabled,
 		"bloom-music-mode-enabled": setMusicModeEnabled,
 		"bloom-notch-remember-panel": setNotchRememberPanel,
@@ -642,7 +693,9 @@ export function useSettings() {
 		Number(devicesPanelEnabled) +
 		Number(marketsPanelEnabled) +
 		Number(serversPanelEnabled) +
-		Number(vpnPanelEnabled);
+		Number(vpnPanelEnabled) +
+		Number(waterPanelEnabled) +
+		Number(todosPanelEnabled);
 
 	const toggleCalendarMondayFirst = () => {
 		const next = !calendarMondayFirst;
@@ -690,6 +743,57 @@ export function useSettings() {
 		if (!next && enabledPanelCount <= 1) return;
 		setVpnPanelEnabled(next);
 		saveSetting("bloom-notch-vpn-enabled", String(next));
+	};
+
+	const toggleWaterPanel = () => {
+		const next = !waterPanelEnabled;
+		if (!next && enabledPanelCount <= 1) return;
+		setWaterPanelEnabled(next);
+		saveSetting("bloom-notch-water-enabled", String(next));
+	};
+
+	const toggleTodosPanel = () => {
+		const next = !todosPanelEnabled;
+		if (!next && enabledPanelCount <= 1) return;
+		setTodosPanelEnabled(next);
+		saveSetting("bloom-notch-todos-enabled", String(next));
+	};
+
+	// Water numbers are clamped here, so the notch never reads an unusable value.
+	const changeWaterGlass = (ml: number) => {
+		const value = clamp(Math.round(ml) || WATER_DEFAULTS.glassMl, MIN_GLASS_ML, MAX_GLASS_ML);
+		setWaterGlassMl(value);
+		saveSetting("bloom-water-glass-ml", String(value));
+	};
+	const changeWaterGoal = (ml: number) => {
+		const value = clamp(Math.round(ml) || WATER_DEFAULTS.goalMl, MIN_GOAL_ML, MAX_GOAL_ML);
+		setWaterGoalMl(value);
+		saveSetting("bloom-water-goal-ml", String(value));
+	};
+	const toggleWaterReminders = () => {
+		const next = !waterReminders;
+		setWaterReminders(next);
+		saveSetting("bloom-water-reminders", String(next));
+	};
+	const changeWaterInterval = (minutes: number) => {
+		const value = clamp(
+			Math.round(minutes) || WATER_DEFAULTS.intervalMin,
+			MIN_REMINDER_INTERVAL_MIN,
+			MAX_REMINDER_INTERVAL_MIN
+		);
+		setWaterInterval(value);
+		saveSetting("bloom-water-reminder-interval", String(value));
+	};
+	// An empty or half-typed time is ignored until it is a valid HH:MM.
+	const changeWaterStart = (time: string) => {
+		if (parseClock(time) === null) return;
+		setWaterStart(time);
+		saveSetting("bloom-water-hours-start", time);
+	};
+	const changeWaterEnd = (time: string) => {
+		if (parseClock(time) === null) return;
+		setWaterEnd(time);
+		saveSetting("bloom-water-hours-end", time);
 	};
 
 	const toggleTimerSound = () => {
@@ -1180,6 +1284,22 @@ export function useSettings() {
 		toggleServersPanel,
 		vpnPanelEnabled,
 		toggleVpnPanel,
+		waterPanelEnabled,
+		toggleWaterPanel,
+		todosPanelEnabled,
+		toggleTodosPanel,
+		waterGlassMl,
+		changeWaterGlass,
+		waterGoalMl,
+		changeWaterGoal,
+		waterReminders,
+		toggleWaterReminders,
+		waterInterval,
+		changeWaterInterval,
+		waterStart,
+		changeWaterStart,
+		waterEnd,
+		changeWaterEnd,
 		toggleDevicesPanel,
 		enabledPanelCount,
 		timerSoundEnabled,

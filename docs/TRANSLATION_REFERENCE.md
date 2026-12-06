@@ -191,6 +191,8 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.widgets.net` | Net |
 | `settings.widgets.markets` | Markets |
 | `settings.widgets.vpn` | VPN |
+| `settings.widgets.water` | Water |
+| `settings.widgets.todos` | To-do |
 
 ## Settings → Overlays
 
@@ -242,6 +244,21 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.dialogs.resetConfirm` | Reset and Restart |
 | `settings.dialogs.exportTitle` | Export Bloom Settings |
 | `settings.dialogs.importTitle` | Import Bloom Settings |
+
+## Settings → Water
+
+| Reference key | English text |
+| --- | --- |
+| `settings.water.glass` | Glass size |
+| `settings.water.glassDesc` | How much one tap of the glass button adds |
+| `settings.water.goal` | Daily goal |
+| `settings.water.goalDesc` | Water to drink each day; the counter restarts at midnight |
+| `settings.water.reminders` | Reminders |
+| `settings.water.remindersDesc` | Remind you in the island when you are behind on your daily goal |
+| `settings.water.interval` | Time between reminders |
+| `settings.water.intervalDesc` | In minutes, at least {{min}} |
+| `settings.water.hours` | Reminder hours |
+| `settings.water.hoursDesc` | Reminders only appear between these times |
 
 ## Dock → Menu
 
@@ -315,6 +332,9 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `notch.status.vpnDisconnected` | {{name}} disconnected |
 | `notch.status.vpnOn` | On |
 | `notch.status.vpnOff` | Off |
+| `notch.status.waterReminder` | Time for water · {{drunk}} of {{goal}} |
+| `notch.status.waterToday` | Water today: {{drunk}} of {{goal}} |
+| `notch.status.todosToday` | To-do today: {{done}} of {{total}} done |
 
 ## Notch → Music controls
 
@@ -444,6 +464,10 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.app.couldnTOpenTheFile` | Couldn't open the file |
 | `ui.app.audioOutputs` | Sound outputs |
 | `ui.app.trayButtonHint` | Background apps (right-click for the Windows tray) |
+| `ui.app.dragAllFiles_one` | Drag {{count}} file |
+| `ui.app.dragAllFiles_other` | Drag all {{count}} files |
+| `ui.app.dragAllHint` | Press and drag to take every file out of the shelf at once |
+| `ui.app.dragOutHint` | Drag a file out to drop it anywhere |
 
 ## Bluetooth panel
 
@@ -782,6 +806,10 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.notchTab.serversPanelDesc` | Servers and databases listening on this PC, with open and stop |
 | `ui.notchTab.vpnPanel` | VPN |
 | `ui.notchTab.vpnPanelDesc` | VPN connection, public IP and exit country |
+| `ui.notchTab.waterPanel` | Water |
+| `ui.notchTab.waterPanelDesc` | Track the water you drink each day with a one-tap glass button and reminders |
+| `ui.notchTab.todosPanel` | To-do today |
+| `ui.notchTab.todosPanelDesc` | A short daily task list; unfinished tasks carry over to the next day |
 
 ## Dock preview
 
@@ -922,6 +950,31 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.vpnPanel.lookupFailed` | Couldn't look up your public IP |
 | `ui.vpnPanel.openApp` | Open {{name}} |
 | `ui.vpnPanel.vpnSettings` | VPN settings |
+
+## Water Panel
+
+| Reference key | English text |
+| --- | --- |
+| `ui.waterPanel.title` | Water |
+| `ui.waterPanel.progress` | {{drunk}} of {{goal}} |
+| `ui.waterPanel.goalReached` | Daily goal reached |
+| `ui.waterPanel.ofGoal` | of {{goal}} |
+| `ui.waterPanel.undo` | Remove a glass ({{ml}} ml) |
+| `ui.waterPanel.addGlass` | Add a glass · {{ml}} ml |
+| `ui.waterPanel.lastDays` | Last 7 days |
+
+## Todos Panel
+
+| Reference key | English text |
+| --- | --- |
+| `ui.todosPanel.title` | To-do today |
+| `ui.todosPanel.clearDone` | Clear done |
+| `ui.todosPanel.listFull` | The list is full |
+| `ui.todosPanel.placeholder` | Add a task and press Enter |
+| `ui.todosPanel.add` | Add task |
+| `ui.todosPanel.empty` | Nothing to do today |
+| `ui.todosPanel.carried` | Carried over from an earlier day |
+| `ui.todosPanel.remove` | Remove task |
 
 ## Settings previews
 
