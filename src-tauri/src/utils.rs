@@ -1375,15 +1375,13 @@ pub fn update_window_ex_style(hwnd: HWND, update: impl FnOnce(u32) -> u32) -> bo
         GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE,
     };
     let _guard = lock_ex_style(hwnd);
-    unsafe {
-        let current = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
-        let next = update(current);
-        if next == current {
-            return false;
-        }
-        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next as isize);
-        true
+    let current = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
+    let next = update(current);
+    if next == current {
+        return false;
     }
+    unsafe { SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next as isize) };
+    true
 }
 
 /// The physical size a layered window's hit-test surface was last rebuilt at,
