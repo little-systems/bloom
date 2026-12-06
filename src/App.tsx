@@ -24,6 +24,13 @@ import { CompactMediaPlayer } from "./CompactMediaPlayer";
 import { useWeather } from "./hooks/useWeather";
 import { useSettingsSync } from "./hooks/useSettingsSync";
 import { t, tCount, resolveLanguage, setLocale, useTranslation, getLocale } from "./i18n";
+import {
+	COMMAND_BUTTONS_KEY,
+	isCommandToggle,
+	parseCommandButtons,
+	type CommandButtonId
+} from "./commandCenterButtons";
+import { useCommandToggles } from "./hooks/useCommandToggles";
 import { useTrailingThrottle } from "./hooks/useTrailingThrottle";
 import { useAnnouncement } from "./hooks/useAnnouncement";
 import { useAgentAlerts } from "./hooks/useAgentAlerts";
@@ -69,7 +76,8 @@ import {
 	Volume2,
 	SunDim,
 	SunMedium,
-	Sun
+	Sun,
+	SunMoon
 } from "lucide-react";
 
 /**
@@ -1097,6 +1105,9 @@ function App() {
 	const [settingsControlsPanelEnabled, setSettingsControlsPanelEnabled] = useState(
 		() => localStorage.getItem("bloom-notch-command-center-enabled") !== "false"
 	);
+	const [commandButtons, setCommandButtons] = useState(() =>
+		parseCommandButtons(localStorage.getItem(COMMAND_BUTTONS_KEY))
+	);
 	const [settingsDevicesPanelEnabled, setSettingsDevicesPanelEnabled] = useState(
 		() => localStorage.getItem("bloom-notch-devices-enabled") === "true"
 	);
@@ -1185,6 +1196,7 @@ function App() {
 				setSettingsControlsPanelEnabled(
 					getVal("bloom-notch-command-center-enabled", "true") !== "false"
 				);
+				setCommandButtons(parseCommandButtons(getVal(COMMAND_BUTTONS_KEY)));
 				setSettingsDevicesPanelEnabled(getVal("bloom-notch-devices-enabled", "false") === "true");
 				setSettingsTimerSoundEnabled(getVal("bloom-timer-sound-enabled", "true") !== "false");
 				setSettingsMusicModeEnabled(getVal("bloom-music-mode-enabled", "true") !== "false");
@@ -1303,6 +1315,10 @@ function App() {
 			"bloom-calendar-enabled": setSettingsCalendarEnabled,
 			"bloom-calendar-monday-first": setCalendarMondayFirst,
 			"bloom-notch-command-center-enabled": setSettingsControlsPanelEnabled,
+			[COMMAND_BUTTONS_KEY]: {
+				set: (value) => setCommandButtons(parseCommandButtons(value)),
+				defaultValue: ""
+			},
 			"bloom-notch-devices-enabled": setSettingsDevicesPanelEnabled,
 			"bloom-timer-sound-enabled": setSettingsTimerSoundEnabled,
 			"bloom-music-mode-enabled": setSettingsMusicModeEnabled,
@@ -2620,6 +2636,11 @@ function App() {
 		return () => clearInterval(interval);
 	}, [bloomMode, refreshWifiStatus]);
 
+	const { states: commandToggles, toggle: toggleCommand } = useCommandToggles(
+		commandButtons,
+		bloomMode === "command-center"
+	);
+
 	// Poll system metrics for status widgets
 	useEffect(() => {
 		const fetchMetrics = () => {
@@ -3142,6 +3163,69 @@ function App() {
 
 	// The 24-hour clock is ~16px narrower than the 12-hour one.
 	const clock24hTrim = timeFormat24h ? 16 : 0;
+
+	const onOff = (on: boolean) =>
+		on ? t("notch.commandCenter.on") : t("notch.commandCenter.off");
+
+	const renderCommandButton = (id: CommandButtonId) => {
+		// Windows can't switch it on this PC.
+		if (isCommandToggle(id) && commandToggles[id] === null) return null;
+		const on = isCommandToggle(id) ? !!commandToggles[id] : undefined;
+		const button = (
+			title: string,
+			icon: React.ReactNode,
+			onClick: (e: React.MouseEvent) => void,
+			active = on
+		) => (
+			<button
+				key={id}
+				type="button"
+				className={`cc-circular-btn ${active ? "active" : ""}`}
+				onClick={(e) => {
+					e.stopPropagation();
+					onClick(e);
+				}}
+				title={title}
+				aria-label={title}
+				aria-pressed={on}
+			>
+				{icon}
+			</button>
+		);
+		switch (id) {
+			case "do-not-disturb":
+				return button(t("ui.app.doNotDisturbOpenWindowsNotificationSettings"), <MoonIcon />, () => {
+					invoke("open_app", { appName: "ms-settings:notifications" }).catch(console.error);
+				});
+			case "energy-saver":
+				return button(
+					t("notch.commandCenter.energySaver", { state: onOff(batterySaverEnabled) }),
+					<BatterySaverIcon />,
+					() => void openBatterySaverSettings(),
+					batterySaverEnabled
+				);
+			case "system-tray":
+				return button(t("notch.commandCenter.systemTray"), <TrayIcon />, openSystemTray);
+			case "notification-center":
+				return button(t("notch.commandCenter.notificationCenter"), <BellIcon />, () => {
+					invoke("open_notification_center");
+				});
+			case "bloom-settings":
+				return button(t("notch.commandCenter.bloomSettings"), <SettingsIcon />, () =>
+					openSettingsWindow()
+				);
+			case "restart-bloom":
+				return button(t("notch.commandCenter.restartBloom"), <ReloadIcon />, () => {
+					invoke("restart_bloom");
+				});
+			case "night-light":
+				return button(
+					t("notch.commandCenter.nightLight", { state: onOff(!!on) }),
+					<SunMoon size={16} strokeWidth={2.5} />,
+					() => toggleCommand(id)
+				);
+		}
+	};
 
 	// Calculate width dynamically based on enabled features
 	const getDynamicWidth = () => {
@@ -4136,74 +4220,11 @@ function App() {
 											</div>
 
 											{/* Circular Actions Row */}
-											<div className="cc-circular-actions-row">
-												<button
-													className="cc-circular-btn"
-													onClick={(e) => {
-														e.stopPropagation();
-														invoke("open_app", { appName: "ms-settings:notifications" }).catch(
-															console.error
-														);
-													}}
-													title={t("ui.app.doNotDisturbOpenWindowsNotificationSettings")}
-												>
-													<MoonIcon />
-												</button>
-												<button
-													className={`cc-circular-btn ${batterySaverEnabled ? "active" : ""}`}
-													onClick={(e) => {
-														e.stopPropagation();
-														openBatterySaverSettings();
-													}}
-													title={t("notch.commandCenter.energySaver", {
-														state: batterySaverEnabled
-															? t("notch.commandCenter.on")
-															: t("notch.commandCenter.off")
-													})}
-												>
-													<BatterySaverIcon />
-												</button>
-												<button
-													className="cc-circular-btn"
-													onClick={(e) => {
-														e.stopPropagation();
-														openSystemTray(e);
-													}}
-													title={t("notch.commandCenter.systemTray")}
-												>
-													<TrayIcon />
-												</button>
-												<button
-													className="cc-circular-btn"
-													onClick={(e) => {
-														e.stopPropagation();
-														invoke("open_notification_center");
-													}}
-													title={t("notch.commandCenter.notificationCenter")}
-												>
-													<BellIcon />
-												</button>
-												<button
-													className="cc-circular-btn"
-													onClick={(e) => {
-														e.stopPropagation();
-														openSettingsWindow();
-													}}
-													title={t("notch.commandCenter.bloomSettings")}
-												>
-													<SettingsIcon />
-												</button>
-												<button
-													className="cc-circular-btn"
-													onClick={(e) => {
-														e.stopPropagation();
-														invoke("restart_bloom");
-													}}
-													title={t("notch.commandCenter.restartBloom")}
-												>
-													<ReloadIcon />
-												</button>
-											</div>
+											{commandButtons.length > 0 && (
+												<div className="cc-circular-actions-row">
+													{commandButtons.map(renderCommandButton)}
+												</div>
+											)}
 
 											{/* Classic Sliders Area */}
 											<div className="cc-classic-sliders-area">

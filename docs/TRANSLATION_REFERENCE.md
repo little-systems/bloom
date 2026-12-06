@@ -37,6 +37,21 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `common.mediaLayout.classic` | Classic |
 | `common.mediaLayout.compact` | Compact |
 
+## Settings → Command Buttons
+
+| Reference key | English text |
+| --- | --- |
+| `settings.commandButtons.title` | Command Center buttons  |
+| `settings.commandButtons.desc` | Choose and reorder the round buttons |
+| `settings.commandButtons.empty` | No buttons |
+| `settings.commandButtons.full` | The row fits {{max}} buttons; remove one first |
+| `settings.commandButtons.moveEarlier` | Move {{name}} earlier |
+| `settings.commandButtons.moveLater` | Move {{name}} later |
+| `settings.commandButtons.remove` | Remove {{name}} |
+| `settings.commandButtons.doNotDisturb` | Do Not Disturb settings |
+| `settings.commandButtons.energySaver` | Energy Saver settings |
+| `settings.commandButtons.nightLight` | Night light |
+
 ## Settings
 
 | Reference key | English text |
@@ -364,6 +379,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `notch.commandCenter.restartBloom` | Restart Bloom |
 | `notch.commandCenter.volume` | Volume |
 | `notch.commandCenter.brightness` | Brightness |
+| `notch.commandCenter.nightLight` | Night light: {{state}} |
 
 ## Weather → Conditions
 
