@@ -962,6 +962,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.waterPanel.undo` | Remove a glass ({{ml}} ml) |
 | `ui.waterPanel.addGlass` | Add a glass · {{ml}} ml |
 | `ui.waterPanel.lastDays` | Last 7 days |
+| `ui.waterPanel.remaining` | {{amount}} to go |
 
 ## Todos Panel
 
@@ -975,6 +976,8 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.todosPanel.empty` | Nothing to do today |
 | `ui.todosPanel.carried` | Carried over from an earlier day |
 | `ui.todosPanel.remove` | Remove task |
+| `ui.todosPanel.allDone` | All done for today |
+| `ui.todosPanel.carriedShort` | Carried |
 
 ## Settings previews
 

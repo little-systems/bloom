@@ -834,7 +834,16 @@ function App() {
 	const water = useWater();
 	const todos = useTodos();
 	// The to-do panel grows with its list, up to a cap past which it scrolls.
-	const todosPanelHeight = Math.min(300, 118 + Math.min(todos.state.items.length, 6) * 28);
+	const todoCount = todos.state.items.length;
+	const todosPanelHeight = Math.min(
+		340,
+		Math.max(
+			150,
+			134 +
+				Math.min(todoCount, 6) * 32 +
+				(todoProgress(todos.state).done === todoCount && todoCount > 0 ? 26 : 0)
+		)
+	);
 
 	// The markets widget shows one quote at a time, cycling through them.
 	const [marketTick, setMarketTick] = useState(0);
@@ -3560,7 +3569,7 @@ function App() {
 			return (shelfOverflowing ? 190 : 176) + (shelfFileCount >= 2 ? SHELF_TOOLBAR_HEIGHT : 0);
 		}
 		if (bloomMode === "command-center") return isOpen ? 230 : 36;
-		if (bloomMode === "water") return 250;
+		if (bloomMode === "water") return 270;
 		if (bloomMode === "todos") return todosPanelHeight;
 		if (isFeaturePanel(bloomMode)) return 300;
 		if (bloomMode === "devices") {

@@ -747,7 +747,8 @@
 			"ofGoal": "de {{goal}}",
 			"undo": "Quitar un vaso ({{ml}} ml)",
 			"addGlass": "Añadir un vaso · {{ml}} ml",
-			"lastDays": "Últimos 7 días"
+			"lastDays": "Últimos 7 días",
+			"remaining": "Faltan {{amount}}"
 		},
 		"todosPanel": {
 			"title": "Pendientes de hoy",
@@ -757,7 +758,9 @@
 			"add": "Añadir tarea",
 			"empty": "Nada pendiente para hoy",
 			"carried": "Viene de un día anterior",
-			"remove": "Quitar tarea"
+			"remove": "Quitar tarea",
+			"allDone": "Todo listo por hoy",
+			"carriedShort": "Arrastrada"
 		}
 	},
 	"preview": {

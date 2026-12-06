@@ -795,7 +795,8 @@
 			"ofGoal": "of {{goal}}",
 			"undo": "Remove a glass ({{ml}} ml)",
 			"addGlass": "Add a glass · {{ml}} ml",
-			"lastDays": "Last 7 days"
+			"lastDays": "Last 7 days",
+			"remaining": "{{amount}} to go"
 		},
 		"todosPanel": {
 			"title": "To-do today",
@@ -805,7 +806,9 @@
 			"add": "Add task",
 			"empty": "Nothing to do today",
 			"carried": "Carried over from an earlier day",
-			"remove": "Remove task"
+			"remove": "Remove task",
+			"allDone": "All done for today",
+			"carriedShort": "Carried"
 		}
 	},
 	"preview": {
