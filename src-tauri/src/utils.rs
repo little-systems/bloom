@@ -1446,15 +1446,16 @@ pub fn watch_layered_surface(window: &tauri::WebviewWindow) {
 /// while Windows can leave the layered hit-test surface clipped to the initial
 /// creation dimensions (e.g. `1920` logical px on ultrawide displays). Cycling
 /// `WS_EX_LAYERED` off and back on with `SWP_FRAMECHANGED` forces Windows to
-/// allocate a hit-test surface matching the current bounds. Hiding briefly when
-/// visible prevents Windows from promoting the window into GDI `LWA_ALPHA`
-/// redirection mode, which would otherwise paint an opaque white backing under
-/// transparent WebView2 regions.
+/// allocate a hit-test surface matching the current bounds. A window that isn't
+/// layered paints its transparent pixels opaque while it has a region (see
+/// `set_click_through`), so the region comes off for the toggle and goes back
+/// once the window is layered again. The window stays shown throughout: hiding
+/// it would deactivate it, closing the popup that holds its keyboard focus.
 fn refresh_layered_window_surface(hwnd: HWND) -> bool {
+    use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, GetWindowRgn, SetWindowRgn};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetWindowLongPtrW, IsWindowVisible, SetForegroundWindow,
-        SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-        SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, WS_EX_LAYERED,
+        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, SWP_FRAMECHANGED,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_LAYERED,
     };
     let _guard = lock_ex_style(hwnd);
     unsafe {
@@ -1462,28 +1463,20 @@ fn refresh_layered_window_surface(hwnd: HWND) -> bool {
         if (ex as u32 & WS_EX_LAYERED.0) == 0 {
             return false;
         }
-        let was_visible = IsWindowVisible(hwnd).as_bool();
-        let was_foreground = was_visible && GetForegroundWindow() == hwnd;
-        if was_visible {
-            let _ = ShowWindow(hwnd, SW_HIDE);
+        // GetWindowRgn copies the region, or reports 0 when there is none.
+        let region = CreateRectRgn(0, 0, 0, 0);
+        let had_region = GetWindowRgn(hwnd, region).0 != 0;
+        if had_region {
+            SetWindowRgn(hwnd, None, false);
         }
         let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex & !(WS_EX_LAYERED.0 as isize));
         let cleared = SetWindowPos(hwnd, None, 0, 0, 0, 0, flags).is_ok();
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
         let restored = SetWindowPos(hwnd, None, 0, 0, 0, 0, flags).is_ok();
-        if was_visible {
-            let _ = ShowWindow(
-                hwnd,
-                if was_foreground {
-                    SW_SHOW
-                } else {
-                    SW_SHOWNOACTIVATE
-                },
-            );
-            if was_foreground {
-                let _ = SetForegroundWindow(hwnd);
-            }
+        // The system owns the region once it is set again.
+        if !had_region || SetWindowRgn(hwnd, Some(region), true) == 0 {
+            let _ = DeleteObject(region.into());
         }
         cleared && restored
     }
@@ -2111,5 +2104,91 @@ mod tests {
         // The refresh restores the style it read after the worker's write.
         assert_ne!(style & WS_EX_TOOLWINDOW.0, 0);
         assert_ne!(style & WS_EX_LAYERED.0, 0);
+    }
+
+    #[test]
+    fn refresh_keeps_a_shown_window_shown_with_its_region() {
+        use super::refresh_layered_window_surface;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+        use windows::Win32::Graphics::Gdi::{
+            CreateRectRgn, DeleteObject, GetRgnBox, GetWindowRgn, SetWindowRgn,
+        };
+        use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowLongPtrW, RegisterClassW,
+            ShowWindow, GWL_EXSTYLE, SWP_HIDEWINDOW, SW_SHOWNOACTIVATE, WINDOWPOS,
+            WM_WINDOWPOSCHANGED, WNDCLASSW, WS_EX_LAYERED, WS_POPUP,
+        };
+
+        // Hiding deactivates a window, which closes the dock's and notch's
+        // focused popups, so the refresh must never hide one.
+        static HIDES: AtomicUsize = AtomicUsize::new(0);
+        unsafe extern "system" fn count_hides(
+            hwnd: HWND,
+            msg: u32,
+            wparam: WPARAM,
+            lparam: LPARAM,
+        ) -> LRESULT {
+            if msg == WM_WINDOWPOSCHANGED {
+                let pos = &*(lparam.0 as *const WINDOWPOS);
+                if pos.flags.contains(SWP_HIDEWINDOW) {
+                    HIDES.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+
+        unsafe {
+            let instance = GetModuleHandleW(None).expect("module handle");
+            let class = windows::core::w!("BloomLayeredRefreshTest");
+            let window_class = WNDCLASSW {
+                lpfnWndProc: Some(count_hides),
+                hInstance: instance.into(),
+                lpszClassName: class,
+                ..Default::default()
+            };
+            assert_ne!(RegisterClassW(&window_class), 0);
+            let hwnd = CreateWindowExW(
+                WS_EX_LAYERED,
+                class,
+                windows::core::w!(""),
+                WS_POPUP,
+                -10000,
+                -10000,
+                1920,
+                600,
+                None,
+                None,
+                Some(instance.into()),
+                None,
+            )
+            .expect("create test window");
+            assert_ne!(
+                SetWindowRgn(hwnd, Some(CreateRectRgn(10, 20, 110, 70)), false),
+                0
+            );
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+
+            let refreshed = refresh_layered_window_surface(hwnd);
+            // DestroyWindow hides a visible window first, so count before it.
+            let hides = HIDES.load(Ordering::Relaxed);
+            let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+            let region = CreateRectRgn(0, 0, 0, 0);
+            let mut bounds = RECT::default();
+            let has_region = GetWindowRgn(hwnd, region).0 != 0;
+            let _ = GetRgnBox(region, &mut bounds);
+            let _ = DeleteObject(region.into());
+            let _ = DestroyWindow(hwnd);
+
+            assert!(refreshed);
+            assert_eq!(hides, 0);
+            assert_ne!(style & WS_EX_LAYERED.0, 0);
+            assert!(has_region);
+            assert_eq!(
+                (bounds.left, bounds.top, bounds.right, bounds.bottom),
+                (10, 20, 110, 70)
+            );
+        }
     }
 }
