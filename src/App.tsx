@@ -2001,6 +2001,10 @@ function App() {
 			currentIndex === -1
 				? openingPanel()
 				: panels[(currentIndex + direction + panels.length) % panels.length];
+		// A wheel may be the first interaction with a live activity whose hover
+		// handler intentionally stays quiet. Opening a panel still needs the
+		// hovered status strip, the same as a click-opened panel.
+		setIsHovered(true);
 		setIsOpen(true);
 		setBloomMode(nextMode);
 		return true;
