@@ -13,6 +13,7 @@ use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Gdi::{
     CombineRgn, CreateRectRgn, DeleteObject, SetWindowRgn, RGN_OR,
 };
+use windows::Win32::UI::WindowsAndMessaging::WS_EX_LAYERED;
 
 use crate::state::{store_webview_scale, webview_scale};
 use crate::types::IntRect;
@@ -50,9 +51,7 @@ pub fn set_window_region(window: Window, rects: Vec<IntRect>, scale: Option<f64>
     // A region on a window that isn't layered turns its transparent pixels
     // opaque (see set_click_through). Make sure it's layered before the region
     // lands, keeping whatever click-through state it has.
-    crate::utils::update_window_ex_style(hwnd, |ex| {
-        ex | (windows::Win32::UI::WindowsAndMessaging::WS_EX_LAYERED.0 as isize)
-    });
+    crate::utils::update_window_ex_style(hwnd, |ex| ex | WS_EX_LAYERED.0);
     unsafe {
         let region = CreateRectRgn(0, 0, 0, 0);
         for rect in physical_rects(&rects, scale) {

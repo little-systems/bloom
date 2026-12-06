@@ -95,7 +95,7 @@ pub fn set_onboarding_active(app: AppHandle, window: Window, active: bool) -> Re
         }
         crate::services::sync_overlays(&app);
         overlay.show().map_err(|e| e.to_string())?;
-        crate::utils::update_window_ex_style(hwnd, |style| style & !(WS_EX_NOACTIVATE.0 as isize));
+        crate::utils::update_window_ex_style(hwnd, |style| style & !WS_EX_NOACTIVATE.0);
         crate::utils::set_click_through(hwnd, false);
         overlay.set_focus().map_err(|e| e.to_string())?;
     } else {

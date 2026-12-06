@@ -3647,9 +3647,7 @@ pub fn register_appbar(window: tauri::WebviewWindow) {
             };
 
             // Set styles first
-            crate::utils::update_window_ex_style(hwnd, |ex| {
-                ex | ((WS_EX_TOOLWINDOW.0 | WS_EX_NA.0) as isize)
-            });
+            crate::utils::update_window_ex_style(hwnd, |ex| ex | WS_EX_TOOLWINDOW.0 | WS_EX_NA.0);
 
             let mut abd = APPBARDATA {
                 cbSize: std::mem::size_of::<APPBARDATA>() as u32,
@@ -3862,9 +3860,7 @@ fn register_dock_appbar_inner(window: tauri::WebviewWindow, attempt: i32) {
             };
 
             // Set extended styles (ToolWindow and NoActivate)
-            crate::utils::update_window_ex_style(hwnd, |ex| {
-                ex | ((WS_EX_TOOLWINDOW.0 | WS_EX_NA.0) as isize)
-            });
+            crate::utils::update_window_ex_style(hwnd, |ex| ex | WS_EX_TOOLWINDOW.0 | WS_EX_NA.0);
 
             let callback_message = RegisterWindowMessageW(windows::core::w!("BloomDockAppBar"));
             if callback_message == 0 {

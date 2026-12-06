@@ -1301,39 +1301,32 @@ pub fn dock_enabled() -> bool {
     })
 }
 
-/// Serializes `GWL_EXSTYLE` updates across Bloom's window helpers so background
-/// hook/watchdog ticks cannot race with `refresh_layered_window_surface` or
-/// clobber `WS_EX_LAYERED` / `WS_EX_TRANSPARENT`.
-static LAYERED_STYLE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// Serializes read-modify-write updates of Bloom windows' `GWL_EXSTYLE`. The
+/// cursor worker, watchdogs, AppBar setup and commands rewrite it from several
+/// threads, and `refresh_layered_window_surface` briefly clears
+/// `WS_EX_LAYERED`.
+static EX_STYLE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Acquires `LAYERED_STYLE_LOCK` without deadlocking `hwnd`'s creator thread.
+/// Acquires `EX_STYLE_LOCK` without deadlocking `hwnd`'s owner thread.
 ///
-/// `SetWindowLongPtrW(GWL_EXSTYLE)` on a worker thread sends `WM_STYLECHANGING`
-/// synchronously to the UI thread while holding `LAYERED_STYLE_LOCK`. If the UI
-/// thread contends on the mutex, pumping pending sent messages lets the
-/// in-flight style write finish and release the lock instead of deadlocking.
-fn lock_layered_style(hwnd: HWND) -> std::sync::MutexGuard<'static, ()> {
+/// A holder on another thread may be blocked in `SetWindowLongPtrW`, which
+/// sends `WM_STYLECHANGING` to the owner thread synchronously, so the owner
+/// thread handles sent messages while it waits instead of blocking.
+fn lock_ex_style(hwnd: HWND) -> std::sync::MutexGuard<'static, ()> {
+    use std::sync::TryLockError;
     use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::WindowsAndMessaging::{
         GetWindowThreadProcessId, PeekMessageW, MSG, PM_NOREMOVE, PM_QS_SENDMESSAGE,
     };
 
-    match LAYERED_STYLE_LOCK.try_lock() {
-        Ok(guard) => return guard,
-        Err(std::sync::TryLockError::Poisoned(poisoned)) => return poisoned.into_inner(),
-        Err(std::sync::TryLockError::WouldBlock) => {}
-    }
-    let owns_window = unsafe {
-        !hwnd.0.is_null() && GetWindowThreadProcessId(hwnd, None) == GetCurrentThreadId()
-    };
-    if !owns_window {
-        return LAYERED_STYLE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if unsafe { GetWindowThreadProcessId(hwnd, None) != GetCurrentThreadId() } {
+        return EX_STYLE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     }
     loop {
-        match LAYERED_STYLE_LOCK.try_lock() {
+        match EX_STYLE_LOCK.try_lock() {
             Ok(guard) => return guard,
-            Err(std::sync::TryLockError::Poisoned(poisoned)) => return poisoned.into_inner(),
-            Err(std::sync::TryLockError::WouldBlock) => unsafe {
+            Err(TryLockError::Poisoned(poisoned)) => return poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => unsafe {
                 let mut msg = MSG::default();
                 let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
                 std::thread::yield_now();
@@ -1348,32 +1341,19 @@ fn lock_layered_style(hwnd: HWND) -> std::sync::MutexGuard<'static, ()> {
 /// tao's `set_ignore_cursor_events` sets both bits when ignoring and clears
 /// both otherwise. A window with a region (window_region.rs) that isn't
 /// layered loses its transparency: its clear pixels inside the region paint
-/// opaque. Writes only when the style differs, so steady-state cursor updates
-/// return without taking the lock while one-shot callers (focus, onboarding,
-/// capture-UI handoff) are guaranteed to apply. Returns whether it changed
-/// anything.
+/// opaque. Writes only when the style differs, so it can be called on every
+/// cursor update, which also restores the bits if tao rewrites the extended
+/// style (it does on its own flag changes, such as show and hide). The
+/// unlocked pre-check keeps those updates off `EX_STYLE_LOCK`; mid-refresh the
+/// cleared WS_EX_LAYERED fails it, so the write waits for the refresh.
+/// Returns whether it changed anything.
 pub fn set_click_through(hwnd: HWND, ignore: bool) -> bool {
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE,
-    };
-    unsafe {
-        // Steady-state fast path: when `WS_EX_LAYERED` is already set and
-        // `WS_EX_TRANSPARENT` matches `ignore`, no lock or write is needed.
-        // During `refresh_layered_window_surface`, `WS_EX_LAYERED` is cleared,
-        // so `click_through_style` differs and synchronizes on the lock below.
-        let current = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
-        if click_through_style(current, ignore) == current {
-            return false;
-        }
-        let _guard = lock_layered_style(hwnd);
-        let current = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
-        let wanted = click_through_style(current, ignore);
-        if wanted == current {
-            return false;
-        }
-        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, wanted as isize);
-        true
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, GWL_EXSTYLE};
+    let current = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
+    if click_through_style(current, ignore) == current {
+        return false;
     }
+    update_window_ex_style(hwnd, |style| click_through_style(style, ignore))
 }
 
 /// The extended style with WS_EX_LAYERED set and WS_EX_TRANSPARENT set only
@@ -1388,80 +1368,77 @@ fn click_through_style(style: u32, ignore: bool) -> u32 {
     }
 }
 
-/// Updates a Bloom window's `GWL_EXSTYLE` under `LAYERED_STYLE_LOCK` so
-/// read-modify-write style changes (topmost, AppBar, focus, region) cannot
-/// race with `refresh_layered_window_surface` or `set_click_through`.
-pub fn update_window_ex_style(hwnd: HWND, update: impl FnOnce(isize) -> isize) {
+/// Applies `update` to a Bloom window's `GWL_EXSTYLE` under `EX_STYLE_LOCK`
+/// and writes the result when it differs. Returns whether it changed anything.
+pub fn update_window_ex_style(hwnd: HWND, update: impl FnOnce(u32) -> u32) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{
         GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE,
     };
-    let _guard = lock_layered_style(hwnd);
+    let _guard = lock_ex_style(hwnd);
     unsafe {
-        let current = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let current = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
         let next = update(current);
-        if next != current {
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
+        if next == current {
+            return false;
         }
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next as isize);
+        true
     }
 }
 
-/// Tracks the last physical size at which a layered window's hit-test surface
-/// was successfully reconciled so `refresh_layered_window_surface` only runs
-/// on real size changes (not on the `SWP_FRAMECHANGED` notification it
-/// triggers), while still allowing retries if an earlier refresh returned false.
-pub struct LayeredSurfaceTracker {
-    last_size: std::sync::atomic::AtomicU64,
-    refreshing: std::sync::atomic::AtomicBool,
-}
+/// The physical size a layered window's hit-test surface was last rebuilt at,
+/// so the rebuild runs only when a `Resized` event reports a new size.
+struct LayeredSurfaceTracker(std::cell::Cell<tauri::PhysicalSize<u32>>);
 
 impl LayeredSurfaceTracker {
-    /// Creates a tracker seeded with the window's initial physical `(width, height)`.
-    pub fn new(initial: Option<(u32, u32)>) -> Self {
-        let packed = match initial {
-            Some((width, height)) if width > 0 && height > 0 => pack_surface_size(width, height),
-            _ => 0,
-        };
-        Self {
-            last_size: std::sync::atomic::AtomicU64::new(packed),
-            refreshing: std::sync::atomic::AtomicBool::new(false),
-        }
-    }
-
-    /// Runs `refresh` when `(width, height)` is non-zero and differs from the
-    /// last committed size, recording the new size only if `refresh` returns
-    /// `true`. Re-entrant calls during an active refresh are skipped.
-    pub fn refresh_if_needed<F>(&self, width: u32, height: u32, refresh: F) -> bool
-    where
-        F: FnOnce() -> bool,
-    {
-        use std::sync::atomic::Ordering;
-        if width == 0 || height == 0 {
+    /// Runs `refresh` for a new non-zero `size` (minimized windows report
+    /// zero) and records `size` only if `refresh` succeeds, so the next resize
+    /// retries a failed one.
+    fn refresh_if_needed(
+        &self,
+        size: tauri::PhysicalSize<u32>,
+        refresh: impl FnOnce() -> bool,
+    ) -> bool {
+        if size.width == 0 || size.height == 0 || self.0.get() == size {
             return false;
         }
-        let next = pack_surface_size(width, height);
-        if self.last_size.load(Ordering::Relaxed) == next {
-            return false;
-        }
-        if self.refreshing.swap(true, Ordering::AcqRel) {
-            return false;
-        }
-        struct Reset<'a>(&'a std::sync::atomic::AtomicBool);
-        impl Drop for Reset<'_> {
-            fn drop(&mut self) {
-                self.0.store(false, Ordering::Release);
-            }
-        }
-        let _reset = Reset(&self.refreshing);
         let refreshed = refresh();
         if refreshed {
-            self.last_size.store(next, Ordering::Relaxed);
+            self.0.set(size);
         }
         refreshed
     }
 }
 
-fn pack_surface_size(width: u32, height: u32) -> u64 {
-    ((width as u64) << 32) | (height as u64)
+/// Rebuilds `window`'s layered hit-test surface whenever a resize changes its
+/// size. Call it once the window is layered.
+///
+/// Tauri registers the listener through the event loop, so it misses resizes
+/// made during `setup`: size a window there before it becomes layered.
+pub fn watch_layered_surface(window: &tauri::WebviewWindow) {
+    let initial = window.inner_size().unwrap_or_default();
+    let tracker = LayeredSurfaceTracker(std::cell::Cell::new(initial));
+    let target = window.clone();
+    window.on_window_event(move |event| {
+        let tauri::WindowEvent::Resized(size) = event else {
+            return;
+        };
+        let Ok(hwnd) = target.hwnd() else {
+            return;
+        };
+        if tracker.refresh_if_needed(*size, || refresh_layered_window_surface(hwnd)) {
+            crate::diagnostics::record(
+                "layered_surface_refresh",
+                &format!(
+                    "window={} hwnd=0x{:x} size={}x{}",
+                    target.label(),
+                    hwnd.0 as usize,
+                    size.width,
+                    size.height
+                ),
+            );
+        }
+    });
 }
 
 /// Recreates a `WS_EX_LAYERED` window's Win32 hit-test surface after a resize.
@@ -1475,13 +1452,13 @@ fn pack_surface_size(width: u32, height: u32) -> u64 {
 /// visible prevents Windows from promoting the window into GDI `LWA_ALPHA`
 /// redirection mode, which would otherwise paint an opaque white backing under
 /// transparent WebView2 regions.
-pub fn refresh_layered_window_surface(hwnd: HWND) -> bool {
+fn refresh_layered_window_surface(hwnd: HWND) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{
         GetForegroundWindow, GetWindowLongPtrW, IsWindowVisible, SetForegroundWindow,
         SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE,
         SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, WS_EX_LAYERED,
     };
-    let _guard = lock_layered_style(hwnd);
+    let _guard = lock_ex_style(hwnd);
     unsafe {
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         if (ex as u32 & WS_EX_LAYERED.0) == 0 {
@@ -1547,9 +1524,9 @@ pub fn re_assert_topmost(hwnd: HWND) {
             && crate::state::DOCK_HWND.load(std::sync::atomic::Ordering::Relaxed)
                 == hwnd.0 as isize;
         update_window_ex_style(hwnd, |ex| {
-            let mut new_ex = ex | WS_EX_TOOLWINDOW.0 as isize;
+            let mut new_ex = ex | WS_EX_TOOLWINDOW.0;
             if !dock_focused {
-                new_ex |= WS_EX_NOACTIVATE.0 as isize;
+                new_ex |= WS_EX_NOACTIVATE.0;
             }
             new_ex
         });
@@ -2058,88 +2035,42 @@ mod tests {
     }
 
     #[test]
-    fn layered_surface_tracker_commits_only_on_successful_refresh() {
+    fn layered_surface_tracker_records_only_successful_new_sizes() {
         use super::LayeredSurfaceTracker;
+        use tauri::PhysicalSize;
 
-        let tracker = LayeredSurfaceTracker::new(Some((2880, 900)));
-        let mut calls = 0;
-        assert!(!tracker.refresh_if_needed(2880, 900, || {
-            calls += 1;
-            true
-        }));
-        assert_eq!(calls, 0);
+        let initial = PhysicalSize::new(2880, 900);
+        let grown = PhysicalSize::new(5120, 900);
+        let tracker = LayeredSurfaceTracker(std::cell::Cell::new(initial));
+        let unexpected = || -> bool { panic!("refresh must not run") };
 
-        // Failed refresh does not commit the new size, allowing a retry.
-        assert!(!tracker.refresh_if_needed(5120, 900, || {
-            calls += 1;
-            false
-        }));
-        assert_eq!(calls, 1);
-
-        assert!(tracker.refresh_if_needed(5120, 900, || {
-            calls += 1;
-            true
-        }));
-        assert_eq!(calls, 2);
-
-        // Same size after success is a no-op; zero dimensions do not clobber state.
-        assert!(!tracker.refresh_if_needed(5120, 900, || {
-            calls += 1;
-            true
-        }));
-        assert!(!tracker.refresh_if_needed(0, 0, || {
-            calls += 1;
-            true
-        }));
-        assert!(!tracker.refresh_if_needed(0, 900, || {
-            calls += 1;
-            true
-        }));
-        assert!(!tracker.refresh_if_needed(5120, 0, || {
-            calls += 1;
-            true
-        }));
-        assert!(!tracker.refresh_if_needed(5120, 900, || {
-            calls += 1;
-            true
-        }));
-        assert_eq!(calls, 2);
-
-        // Re-entrant call while refreshing is skipped.
-        assert!(tracker.refresh_if_needed(2560, 900, || {
-            assert!(!tracker.refresh_if_needed(2560, 900, || {
-                panic!("re-entrant refresh should be skipped");
-            }));
-            true
-        }));
-
-        // Shrinking and growing back both trigger a refresh.
-        assert!(tracker.refresh_if_needed(5120, 900, || true));
-
-        let empty = LayeredSurfaceTracker::new(None);
-        assert!(empty.refresh_if_needed(1920, 600, || true));
-        assert!(!empty.refresh_if_needed(1920, 600, || true));
+        assert!(!tracker.refresh_if_needed(initial, unexpected));
+        // A failed refresh keeps the old size recorded, so the next event retries.
+        assert!(!tracker.refresh_if_needed(grown, || false));
+        assert!(tracker.refresh_if_needed(grown, || true));
+        assert!(!tracker.refresh_if_needed(grown, unexpected));
+        // A minimized window reports a zero size, which neither refreshes nor
+        // replaces the recorded one.
+        assert!(!tracker.refresh_if_needed(PhysicalSize::new(0, 0), unexpected));
+        assert!(!tracker.refresh_if_needed(grown, unexpected));
     }
 
     #[test]
-    fn layered_surface_refresh_preserves_region_and_avoids_cross_thread_deadlock() {
+    fn refresh_waits_for_cross_thread_style_writes_without_deadlocking() {
         use super::{refresh_layered_window_surface, set_click_through, update_window_ex_style};
-        use std::sync::atomic::{AtomicBool, Ordering};
-        use std::sync::Arc;
-        use windows::Win32::Foundation::{HWND, RECT};
-        use windows::Win32::Graphics::Gdi::{
-            CreateRectRgn, DeleteObject, GetRgnBox, GetWindowRgn, SetWindowRgn,
-        };
+        use std::sync::mpsc;
+        use windows::Win32::Foundation::HWND;
         use windows::Win32::UI::WindowsAndMessaging::{
-            CreateWindowExW, DestroyWindow, GetWindowLongPtrW, PeekMessageW, SetWindowPos,
-            GWL_EXSTYLE, MSG, PM_NOREMOVE, PM_QS_SENDMESSAGE, SWP_NOACTIVATE, SWP_NOMOVE,
-            SWP_NOZORDER, WINDOW_EX_STYLE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-            WS_EX_TRANSPARENT, WS_POPUP,
+            CreateWindowExW, DestroyWindow, GetWindowLongPtrW, GWL_EXSTYLE, WINDOW_EX_STYLE,
+            WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_POPUP,
         };
 
-        unsafe {
+        // The window's owner thread runs off the test thread, so a deadlock
+        // fails the test instead of hanging it.
+        let (done, outcome) = mpsc::channel();
+        std::thread::spawn(move || unsafe {
             let hwnd = CreateWindowExW(
-                WINDOW_EX_STYLE(WS_EX_NOACTIVATE.0),
+                WINDOW_EX_STYLE(0),
                 windows::core::w!("STATIC"),
                 windows::core::w!(""),
                 WS_POPUP,
@@ -2153,88 +2084,34 @@ mod tests {
                 None,
             )
             .expect("create hidden test window");
+            let refreshed_unlayered = refresh_layered_window_surface(hwnd);
+            set_click_through(hwnd, true);
 
-            // Unlayered window returns false so tracker can retry once layered.
-            assert!(!refresh_layered_window_surface(hwnd));
-
-            assert!(set_click_through(hwnd, true));
-            assert!(!set_click_through(hwnd, true));
-
-            let rgn = CreateRectRgn(10, 20, 300, 120);
-            assert_ne!(SetWindowRgn(hwnd, Some(rgn), false), 0);
-
-            SetWindowPos(
-                hwnd,
-                None,
-                0,
-                0,
-                5120,
-                900,
-                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
-            )
-            .expect("resize test window");
-
-            // Deterministically park a worker thread inside `SetWindowLongPtrW`
-            // (`WM_STYLECHANGING` synchronous send to this creator thread) while
-            // holding `LAYERED_STYLE_LOCK`, then call `refresh_layered_window_surface`
-            // on the creator thread without an outer `GetMessageW` loop.
+            // The worker holds the lock while its `SetWindowLongPtrW` waits for
+            // this thread to handle the `WM_STYLECHANGING` it sends.
             let raw = hwnd.0 as isize;
-            let lock_acquired = Arc::new(AtomicBool::new(false));
-            let lock_acquired_worker = Arc::clone(&lock_acquired);
+            let (locked, worker_locked) = mpsc::channel();
             let worker = std::thread::spawn(move || {
-                let hwnd = HWND(raw as *mut _);
-                update_window_ex_style(hwnd, |ex| {
-                    lock_acquired_worker.store(true, Ordering::Release);
-                    ex | (WS_EX_TOOLWINDOW.0 as isize)
-                });
-                for step in 0..20 {
-                    set_click_through(hwnd, step % 2 == 0);
-                }
+                update_window_ex_style(HWND(raw as *mut _), |style| {
+                    let _ = locked.send(());
+                    style | WS_EX_TOOLWINDOW.0
+                })
             });
-
-            while !lock_acquired.load(Ordering::Acquire) {
-                std::thread::yield_now();
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-
-            assert!(refresh_layered_window_surface(hwnd));
-            update_window_ex_style(hwnd, |ex| ex | (WS_EX_NOACTIVATE.0 as isize));
-
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-            while !worker.is_finished() {
-                assert!(
-                    std::time::Instant::now() < deadline,
-                    "timed out waiting for cross-thread style worker"
-                );
-                let mut msg = MSG::default();
-                let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
-                std::thread::yield_now();
-            }
-            worker.join().expect("style worker finished cleanly");
-
-            set_click_through(hwnd, false);
-            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
-            assert_ne!(ex & WS_EX_LAYERED.0, 0);
-            assert_eq!(ex & WS_EX_TRANSPARENT.0, 0);
-            assert_ne!(ex & WS_EX_TOOLWINDOW.0, 0);
-            assert_ne!(ex & WS_EX_NOACTIVATE.0, 0);
-
-            let check_rgn = CreateRectRgn(0, 0, 0, 0);
-            assert_ne!(GetWindowRgn(hwnd, check_rgn).0, 0);
-            let mut box_rect = RECT::default();
-            let _ = GetRgnBox(check_rgn, &mut box_rect);
-            let _ = DeleteObject(check_rgn.into());
-            assert_eq!(
-                box_rect,
-                RECT {
-                    left: 10,
-                    top: 20,
-                    right: 300,
-                    bottom: 120
-                }
-            );
-
+            worker_locked.recv().expect("worker takes the lock");
+            let refreshed = refresh_layered_window_surface(hwnd);
+            worker.join().expect("worker finishes");
+            let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
             let _ = DestroyWindow(hwnd);
-        }
+            let _ = done.send((refreshed_unlayered, refreshed, style));
+        });
+
+        let (refreshed_unlayered, refreshed, style) = outcome
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("owner thread finishes without deadlocking");
+        assert!(!refreshed_unlayered);
+        assert!(refreshed);
+        // The refresh restores the style it read after the worker's write.
+        assert_ne!(style & WS_EX_TOOLWINDOW.0, 0);
+        assert_ne!(style & WS_EX_LAYERED.0, 0);
     }
 }

@@ -46,7 +46,7 @@ pub fn set_dock_keyboard_focus(window: Window, active: bool) -> Result<(), Strin
                 DOCK_PREVIOUS_FOREGROUND.store(foreground.0 as isize, Ordering::Relaxed);
             }
         }
-        crate::utils::update_window_ex_style(hwnd, |style| style & !(WS_EX_NOACTIVATE.0 as isize));
+        crate::utils::update_window_ex_style(hwnd, |style| style & !WS_EX_NOACTIVATE.0);
         crate::utils::set_click_through(hwnd, false);
         window.set_focus().map_err(|e| e.to_string())?;
         unsafe {
