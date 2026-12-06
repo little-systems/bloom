@@ -2171,6 +2171,8 @@ mod tests {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
 
             let refreshed = refresh_layered_window_surface(hwnd);
+            // DestroyWindow hides a visible window first, so count before it.
+            let hides = HIDES.load(Ordering::Relaxed);
             let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
             let region = CreateRectRgn(0, 0, 0, 0);
             let mut bounds = RECT::default();
@@ -2180,7 +2182,7 @@ mod tests {
             let _ = DestroyWindow(hwnd);
 
             assert!(refreshed);
-            assert_eq!(HIDES.load(Ordering::Relaxed), 0);
+            assert_eq!(hides, 0);
             assert_ne!(style & WS_EX_LAYERED.0, 0);
             assert!(has_region);
             assert_eq!(
