@@ -945,8 +945,12 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `agentActivity.resolved` | Resumed |
 | `agentActivity.stopped` | Stopped |
 | `agentActivity.description` | {{agent}} · {{project}}: {{status}} |
-| `agentActivity.attentionBadge_one` | {{count}} agent session needs your attention. Show alert. |
-| `agentActivity.attentionBadge_other` | {{count}} agent sessions need your attention. Show alert. |
+| `agentActivity.sessions` | Agent sessions |
+| `agentActivity.showSessions_one` | Show 1 agent session |
+| `agentActivity.showSessions_other` | Show {{count}} agent sessions |
+| `agentActivity.hideSessions` | Hide agent sessions |
+| `agentActivity.unreadBadge_one` | {{count}} agent session needs review. Focus the top session. |
+| `agentActivity.unreadBadge_other` | {{count}} agent sessions need review. Focus the top session. |
 
 ## Integrations
 

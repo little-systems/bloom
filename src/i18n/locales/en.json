@@ -780,8 +780,12 @@
 		"resolved": "Resumed",
 		"stopped": "Stopped",
 		"description": "{{agent}} · {{project}}: {{status}}",
-		"attentionBadge_one": "{{count}} agent session needs your attention. Show alert.",
-		"attentionBadge_other": "{{count}} agent sessions need your attention. Show alert."
+		"sessions": "Agent sessions",
+		"showSessions_one": "Show 1 agent session",
+		"showSessions_other": "Show {{count}} agent sessions",
+		"hideSessions": "Hide agent sessions",
+		"unreadBadge_one": "{{count}} agent session needs review. Focus the top session.",
+		"unreadBadge_other": "{{count}} agent sessions need review. Focus the top session."
 	},
 	"integrations": {
 		"agents": "AI agents",
