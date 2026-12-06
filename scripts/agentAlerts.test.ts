@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
 	agentAlertReducer as reduce,
 	agentSessions,
+	shouldHoldSoleUnread,
 	unreadSessions,
 	EMPTY_ALERTS,
 	AGENT_ACTIVITIES,
@@ -183,6 +184,41 @@ test("sessions are ordered by urgency and unread sessions can be isolated", () =
 		"error",
 		"ready"
 	]);
+});
+
+test("a sole unread session holds the pill until it is focused", () => {
+	let state = receive(EMPTY_ALERTS, "s1", "ready");
+	state = reduce(state, { type: "present", now: 1001 });
+	expect(shouldHoldSoleUnread(state.entries, state.active)).toBe(true);
+	state = reduce(state, { type: "focus", entry: state.entries[0] });
+	expect(shouldHoldSoleUnread(state.entries, state.active)).toBe(false);
+
+	let attention = receive(EMPTY_ALERTS, "s1", "attention");
+	attention = reduce(attention, { type: "present", now: 1001 });
+	expect(shouldHoldSoleUnread(attention.entries, attention.active)).toBe(true);
+	attention = reduce(attention, { type: "focus", entry: attention.entries[0] });
+	expect(shouldHoldSoleUnread(attention.entries, attention.active)).toBe(true);
+
+	let two = receive(EMPTY_ALERTS, "s1", "ready");
+	two = receive(two, "s2", "working", 2000);
+	expect(shouldHoldSoleUnread(two.entries, two.active)).toBe(false);
+
+	const historical = {
+		...alert("old"),
+		started: 1,
+		received: 2,
+		shown: true,
+		unread: false,
+		ended: true
+	};
+	const current = {
+		...alert("current"),
+		started: 3,
+		received: 4,
+		shown: false,
+		unread: true
+	};
+	expect(shouldHoldSoleUnread([historical, current], current)).toBe(true);
 });
 
 test("focusing a ready session does not move it in the list", () => {

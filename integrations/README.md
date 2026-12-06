@@ -57,10 +57,11 @@ panel. There are no center dots, checkmark or close button.
 Status changes preserve elapsed time. Completion holds for four seconds before
 the notch returns to other content; the timer freezes at completion. New work
 resets it. A completed response remains in the session list with an unread
-highlight until it is focused; the row expires after ten minutes. Attention
-remains highlighted until the agent resumes or exits. A single aggregate bubble
-beside the notch shows other sessions that need review and opens the expanded
-list.
+highlight until it is focused; the row expires after ten minutes. When only one
+live session exists, a completed or attention state stays in the main pill
+instead of moving into the side bubble. Attention remains highlighted until the
+agent resumes or exits. A single aggregate bubble beside the notch shows other
+sessions that need review; clicking it focuses the most urgent one.
 
 A `Stop` hook means the response is ready, not that every task or test succeeded.
 OpenCode permission/question replies resume work; Claude/Codex resume on subsequent

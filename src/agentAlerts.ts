@@ -90,6 +90,19 @@ export function agentSessions(entries: readonly QueuedAlert[]): QueuedAlert[] {
 export function unreadSessions(entries: readonly QueuedAlert[]): QueuedAlert[] {
 	return agentSessions(entries.filter((entry) => entry.unread));
 }
+/** A single live, unfinished session stays in the pill, not in a side bubble. */
+export function shouldHoldSoleUnread(
+	entries: readonly QueuedAlert[],
+	active: QueuedAlert | null
+): boolean {
+	return (
+		entries.filter((entry) => !entry.ended).length === 1 &&
+		!!active &&
+		active.kind !== "working" &&
+		active.unread &&
+		!active.ended
+	);
+}
 export const EMPTY_ALERTS: AlertState = { entries: [], active: null };
 /** Keep active, unread and working sessions when the queue is full. */
 function bound(entries: QueuedAlert[], keep: QueuedAlert | null): QueuedAlert[] {

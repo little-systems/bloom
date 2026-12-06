@@ -5,6 +5,7 @@ import {
 	agentAlertReducer,
 	agentSessions,
 	EMPTY_ALERTS,
+	shouldHoldSoleUnread,
 	unreadSessions,
 	type AgentAlert
 } from "../agentAlerts";
@@ -34,6 +35,10 @@ export function useAgentAlerts(mainWindow: boolean, blocked: boolean, hold = fal
 		};
 	}, [mainWindow]);
 	const hasEntries = state.entries.length > 0;
+	const liveSessionCount = state.entries.reduce(
+		(count, entry) => count + (entry.ended ? 0 : 1),
+		0
+	);
 	useEffect(() => {
 		if (!hasEntries) return;
 		const timer = setInterval(() => dispatch({ type: "prune", now: Date.now() }), 30_000);
@@ -64,13 +69,23 @@ export function useAgentAlerts(mainWindow: boolean, blocked: boolean, hold = fal
 	}, [mainWindow, enabled, blocked, hasEntries, state.active]);
 	useEffect(() => {
 		// An expanded live activity owns the pill until the user collapses it.
-		if (!state.active || state.active.kind === "working" || blocked || hold) return;
+		const soleUnread = shouldHoldSoleUnread(state.entries, state.active);
+		// A single unfinished session stays in the pill instead of moving into
+		// the side bubble. Focusing its row acknowledges it and releases the pill.
+		if (
+			!state.active ||
+			state.active.kind === "working" ||
+			blocked ||
+			hold ||
+			soleUnread
+		)
+			return;
 		const timer = setTimeout(
 			() => dispatch({ type: "finish" }),
 			state.active.kind === "attention" ? 8000 : 4000
 		);
 		return () => clearTimeout(timer);
-	}, [state.active, blocked, hold]);
+	}, [state.active, liveSessionCount, blocked, hold]);
 	const sessions = agentSessions(state.entries);
 	const unread = unreadSessions(state.entries);
 	return {
