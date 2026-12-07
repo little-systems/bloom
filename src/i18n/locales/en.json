@@ -19,6 +19,18 @@
 		}
 	},
 	"settings": {
+		"commandButtons": {
+			"title": "Command Center buttons ",
+			"desc": "Choose and reorder the round buttons",
+			"empty": "No buttons",
+			"full": "The row fits {{max}} buttons; remove one first",
+			"moveEarlier": "Move {{name}} earlier",
+			"moveLater": "Move {{name}} later",
+			"remove": "Remove {{name}}",
+			"doNotDisturb": "Do Not Disturb settings",
+			"energySaver": "Energy Saver settings",
+			"nightLight": "Night light"
+		},
 		"title": "Settings",
 		"closeTitle": "Close Settings",
 		"tabs": {
@@ -281,7 +293,8 @@
 			"bloomSettings": "Bloom Settings",
 			"restartBloom": "Restart Bloom",
 			"volume": "Volume",
-			"brightness": "Brightness"
+			"brightness": "Brightness",
+			"nightLight": "Night light: {{state}}"
 		}
 	},
 	"weather": {

@@ -9,6 +9,7 @@ mod diagnostics;
 mod dock_extras;
 mod i18n;
 mod jack;
+mod night_light;
 mod onboarding;
 mod services;
 mod settings_window;
@@ -208,6 +209,8 @@ fn main() {
             get_battery_saver_state,
             open_battery_saver_settings,
             battery::get_battery_details,
+            night_light::get_night_light,
+            night_light::set_night_light,
             get_system_accent_color,
             get_cpu_usage,
             get_ram_usage,
