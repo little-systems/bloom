@@ -275,9 +275,11 @@ fn main() {
             // click-through bit directly. The worst a rebuild does is make the
             // window click-through until the next cursor update.
             let _ = window.set_ignore_cursor_events(true);
+            watch_layered_surface(&window);
             let dock_win = app.get_webview_window("dock").unwrap();
             // Same for the dock window, which has a region too.
             let _ = dock_win.set_ignore_cursor_events(true);
+            watch_layered_surface(&dock_win);
             if let Ok(hwnd) = dock_win.hwnd() {
                 DOCK_HWND.store(hwnd.0 as isize, Ordering::Relaxed);
             }
@@ -358,6 +360,8 @@ fn main() {
                 _ => {}
             });
 
+            // Size the overlay before it becomes layered below:
+            // watch_layered_surface's listener misses resizes made during setup.
             sync_overlays(app.handle());
 
             // Initialize the overlay window — on Windows, set_position doesn't
@@ -367,6 +371,7 @@ fn main() {
                 // Layered from the start, like the notch and dock (see
                 // set_click_through): the overlay has a window region too.
                 let _ = ov_win.set_ignore_cursor_events(true);
+                watch_layered_surface(&ov_win);
                 let _ = ov_win.show();
                 let _ = ov_win.hide();
                 let overlay_handle = app.handle().clone();

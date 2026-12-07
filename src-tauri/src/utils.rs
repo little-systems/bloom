@@ -1301,6 +1301,40 @@ pub fn dock_enabled() -> bool {
     })
 }
 
+/// Serializes read-modify-write updates of Bloom windows' `GWL_EXSTYLE`. The
+/// cursor worker, watchdogs, AppBar setup and commands rewrite it from several
+/// threads, and `refresh_layered_window_surface` briefly clears
+/// `WS_EX_LAYERED`.
+static EX_STYLE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Acquires `EX_STYLE_LOCK` without deadlocking `hwnd`'s owner thread.
+///
+/// A holder on another thread may be blocked in `SetWindowLongPtrW`, which
+/// sends `WM_STYLECHANGING` to the owner thread synchronously, so the owner
+/// thread handles sent messages while it waits instead of blocking.
+fn lock_ex_style(hwnd: HWND) -> std::sync::MutexGuard<'static, ()> {
+    use std::sync::TryLockError;
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowThreadProcessId, PeekMessageW, MSG, PM_NOREMOVE, PM_QS_SENDMESSAGE,
+    };
+
+    if unsafe { GetWindowThreadProcessId(hwnd, None) != GetCurrentThreadId() } {
+        return EX_STYLE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    }
+    loop {
+        match EX_STYLE_LOCK.try_lock() {
+            Ok(guard) => return guard,
+            Err(TryLockError::Poisoned(poisoned)) => return poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => unsafe {
+                let mut msg = MSG::default();
+                let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+                std::thread::yield_now();
+            },
+        }
+    }
+}
+
 /// Makes a window click-through or not by its WS_EX_TRANSPARENT bit alone,
 /// keeping WS_EX_LAYERED set in both states.
 ///
@@ -1309,21 +1343,17 @@ pub fn dock_enabled() -> bool {
 /// layered loses its transparency: its clear pixels inside the region paint
 /// opaque. Writes only when the style differs, so it can be called on every
 /// cursor update, which also restores the bits if tao rewrites the extended
-/// style (it does on its own flag changes, such as show and hide). Returns
-/// whether it changed anything.
+/// style (it does on its own flag changes, such as show and hide). The
+/// unlocked pre-check keeps those updates off `EX_STYLE_LOCK`; mid-refresh the
+/// cleared WS_EX_LAYERED fails it, so the write waits for the refresh.
+/// Returns whether it changed anything.
 pub fn set_click_through(hwnd: HWND, ignore: bool) -> bool {
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE,
-    };
-    unsafe {
-        let current = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
-        let wanted = click_through_style(current, ignore);
-        if wanted == current {
-            return false;
-        }
-        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, wanted as isize);
-        true
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, GWL_EXSTYLE};
+    let current = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
+    if click_through_style(current, ignore) == current {
+        return false;
     }
+    update_window_ex_style(hwnd, |style| click_through_style(style, ignore))
 }
 
 /// The extended style with WS_EX_LAYERED set and WS_EX_TRANSPARENT set only
@@ -1335,6 +1365,119 @@ fn click_through_style(style: u32, ignore: bool) -> u32 {
         layered | WS_EX_TRANSPARENT.0
     } else {
         layered & !WS_EX_TRANSPARENT.0
+    }
+}
+
+/// Applies `update` to a Bloom window's `GWL_EXSTYLE` under `EX_STYLE_LOCK`
+/// and writes the result when it differs. Returns whether it changed anything.
+pub fn update_window_ex_style(hwnd: HWND, update: impl FnOnce(u32) -> u32) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE,
+    };
+    let _guard = lock_ex_style(hwnd);
+    let current = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
+    let next = update(current);
+    if next == current {
+        return false;
+    }
+    unsafe { SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next as isize) };
+    true
+}
+
+/// The physical size a layered window's hit-test surface was last rebuilt at,
+/// so the rebuild runs only when a `Resized` event reports a new size.
+struct LayeredSurfaceTracker(std::cell::Cell<tauri::PhysicalSize<u32>>);
+
+impl LayeredSurfaceTracker {
+    /// Runs `refresh` for a new non-zero `size` (minimized windows report
+    /// zero) and records `size` only if `refresh` succeeds, so the next resize
+    /// retries a failed one.
+    fn refresh_if_needed(
+        &self,
+        size: tauri::PhysicalSize<u32>,
+        refresh: impl FnOnce() -> bool,
+    ) -> bool {
+        if size.width == 0 || size.height == 0 || self.0.get() == size {
+            return false;
+        }
+        let refreshed = refresh();
+        if refreshed {
+            self.0.set(size);
+        }
+        refreshed
+    }
+}
+
+/// Rebuilds `window`'s layered hit-test surface whenever a resize changes its
+/// size. Call it once the window is layered.
+///
+/// Tauri registers the listener through the event loop, so it misses resizes
+/// made during `setup`: size a window there before it becomes layered.
+pub fn watch_layered_surface(window: &tauri::WebviewWindow) {
+    let initial = window.inner_size().unwrap_or_default();
+    let tracker = LayeredSurfaceTracker(std::cell::Cell::new(initial));
+    let target = window.clone();
+    window.on_window_event(move |event| {
+        let tauri::WindowEvent::Resized(size) = event else {
+            return;
+        };
+        let Ok(hwnd) = target.hwnd() else {
+            return;
+        };
+        if tracker.refresh_if_needed(*size, || refresh_layered_window_surface(hwnd)) {
+            crate::diagnostics::record(
+                "layered_surface_refresh",
+                &format!(
+                    "window={} hwnd=0x{:x} size={}x{}",
+                    target.label(),
+                    hwnd.0 as usize,
+                    size.width,
+                    size.height
+                ),
+            );
+        }
+    });
+}
+
+/// Recreates a `WS_EX_LAYERED` window's Win32 hit-test surface after a resize.
+///
+/// Resizing a window that already has `WS_EX_LAYERED` set (without
+/// `SetLayeredWindowAttributes`) grows WebView2's visual output to the new size,
+/// while Windows can leave the layered hit-test surface clipped to the initial
+/// creation dimensions (e.g. `1920` logical px on ultrawide displays). Cycling
+/// `WS_EX_LAYERED` off and back on with `SWP_FRAMECHANGED` forces Windows to
+/// allocate a hit-test surface matching the current bounds.
+///
+/// Re-enabling `WS_EX_LAYERED` while `WS_VISIBLE` is set promotes the window
+/// into GDI `LWA_ALPHA` mode (`alpha = 255`), which paints an opaque backing
+/// inside the window region under transparent WebView2 areas. Temporarily
+/// clearing `WS_VISIBLE` via `GWL_STYLE` (instead of calling `ShowWindow(SW_HIDE)`)
+/// keeps Windows out of `LWA_ALPHA` mode without hiding or deactivating the
+/// window, so focused popups keep keyboard focus.
+fn refresh_layered_window_surface(hwnd: HWND) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, GWL_STYLE,
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_LAYERED,
+        WS_VISIBLE,
+    };
+    let _guard = lock_ex_style(hwnd);
+    unsafe {
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        if (ex as u32 & WS_EX_LAYERED.0) == 0 {
+            return false;
+        }
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        let was_visible = (style as u32 & WS_VISIBLE.0) != 0;
+        if was_visible {
+            SetWindowLongPtrW(hwnd, GWL_STYLE, style & !(WS_VISIBLE.0 as isize));
+        }
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex & !(WS_EX_LAYERED.0 as isize));
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
+        if was_visible {
+            SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+        }
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
+        SetWindowPos(hwnd, None, 0, 0, 0, 0, flags).is_ok()
     }
 }
 
@@ -1350,9 +1493,8 @@ fn click_through_style(style: u32, ignore: bool) -> u32 {
 pub fn re_assert_topmost(hwnd: HWND) {
     unsafe {
         use windows::Win32::UI::WindowsAndMessaging::{
-            GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST,
-            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSENDCHANGING, SWP_NOSIZE, WS_EX_NOACTIVATE,
-            WS_EX_TOOLWINDOW,
+            SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSENDCHANGING, SWP_NOSIZE,
+            WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
         };
         // Set topmost without activating or notifying the window
         let _ = SetWindowPos(
@@ -1367,16 +1509,17 @@ pub fn re_assert_topmost(hwnd: HWND) {
         // Re-stamp NOACTIVATE + TOOLWINDOW — HWND_TOPMOST can cause these to be reset
         // by the shell on some Windows builds. Keep the dock activatable while the
         // Add App popup owns keyboard focus.
-        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as usize;
-        let mut new_ex = ex | WS_EX_TOOLWINDOW.0 as usize;
         let dock_focused = crate::state::DOCK_KEYBOARD_FOCUS
             .load(std::sync::atomic::Ordering::Relaxed)
             && crate::state::DOCK_HWND.load(std::sync::atomic::Ordering::Relaxed)
                 == hwnd.0 as isize;
-        if !dock_focused {
-            new_ex |= WS_EX_NOACTIVATE.0 as usize;
-        }
-        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex as isize);
+        update_window_ex_style(hwnd, |ex| {
+            let mut new_ex = ex | WS_EX_TOOLWINDOW.0;
+            if !dock_focused {
+                new_ex |= WS_EX_NOACTIVATE.0;
+            }
+            new_ex
+        });
     }
 }
 
@@ -1879,5 +2022,192 @@ mod tests {
         assert!(!dock_setting_enabled(Some(&serde_json::json!("false"))));
         assert!(!dock_setting_enabled(Some(&serde_json::json!("invalid"))));
         assert!(!dock_setting_enabled(Some(&serde_json::json!(true))));
+    }
+
+    #[test]
+    fn layered_surface_tracker_records_only_successful_new_sizes() {
+        use super::LayeredSurfaceTracker;
+        use tauri::PhysicalSize;
+
+        let initial = PhysicalSize::new(2880, 900);
+        let grown = PhysicalSize::new(5120, 900);
+        let tracker = LayeredSurfaceTracker(std::cell::Cell::new(initial));
+        let unexpected = || -> bool { panic!("refresh must not run") };
+
+        assert!(!tracker.refresh_if_needed(initial, unexpected));
+        // A failed refresh keeps the old size recorded, so the next event retries.
+        assert!(!tracker.refresh_if_needed(grown, || false));
+        assert!(tracker.refresh_if_needed(grown, || true));
+        assert!(!tracker.refresh_if_needed(grown, unexpected));
+        // A minimized window reports a zero size, which neither refreshes nor
+        // replaces the recorded one.
+        assert!(!tracker.refresh_if_needed(PhysicalSize::new(0, 0), unexpected));
+        assert!(!tracker.refresh_if_needed(grown, unexpected));
+    }
+
+    #[test]
+    fn refresh_waits_for_cross_thread_style_writes_without_deadlocking() {
+        use super::{refresh_layered_window_surface, set_click_through, update_window_ex_style};
+        use std::sync::mpsc;
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, GetWindowLongPtrW, GWL_EXSTYLE, WINDOW_EX_STYLE,
+            WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_POPUP,
+        };
+
+        // The window's owner thread runs off the test thread, so a deadlock
+        // fails the test instead of hanging it.
+        let (done, outcome) = mpsc::channel();
+        std::thread::spawn(move || unsafe {
+            let hwnd = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                windows::core::w!("STATIC"),
+                windows::core::w!(""),
+                WS_POPUP,
+                -10000,
+                -10000,
+                1920,
+                600,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("create hidden test window");
+            let refreshed_unlayered = refresh_layered_window_surface(hwnd);
+            set_click_through(hwnd, true);
+
+            // The worker holds the lock while its `SetWindowLongPtrW` waits for
+            // this thread to handle the `WM_STYLECHANGING` it sends.
+            let raw = hwnd.0 as isize;
+            let (locked, worker_locked) = mpsc::channel();
+            let worker = std::thread::spawn(move || {
+                update_window_ex_style(HWND(raw as *mut _), |style| {
+                    let _ = locked.send(());
+                    style | WS_EX_TOOLWINDOW.0
+                })
+            });
+            worker_locked.recv().expect("worker takes the lock");
+            let refreshed = refresh_layered_window_surface(hwnd);
+            worker.join().expect("worker finishes");
+            let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+            let _ = DestroyWindow(hwnd);
+            let _ = done.send((refreshed_unlayered, refreshed, style));
+        });
+
+        let (refreshed_unlayered, refreshed, style) = outcome
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("owner thread finishes without deadlocking");
+        assert!(!refreshed_unlayered);
+        assert!(refreshed);
+        // The refresh restores the style it read after the worker's write.
+        assert_ne!(style & WS_EX_TOOLWINDOW.0, 0);
+        assert_ne!(style & WS_EX_LAYERED.0, 0);
+    }
+
+    #[test]
+    fn refresh_keeps_a_shown_window_shown_without_lwa_alpha() {
+        use super::refresh_layered_window_surface;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+        use windows::Win32::Graphics::Gdi::{
+            CreateRectRgn, DeleteObject, GetRgnBox, GetWindowRgn, SetWindowRgn,
+        };
+        use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, DestroyWindow, GetLayeredWindowAttributes,
+            GetWindowLongPtrW, RegisterClassW, ShowWindow, GWL_EXSTYLE, GWL_STYLE,
+            LAYERED_WINDOW_ATTRIBUTES_FLAGS, SWP_HIDEWINDOW, SW_SHOW, WA_INACTIVE, WINDOWPOS,
+            WM_ACTIVATE, WM_WINDOWPOSCHANGED, WNDCLASSW, WS_EX_LAYERED, WS_POPUP, WS_VISIBLE,
+        };
+
+        // Hiding or deactivating a window closes the dock's and notch's
+        // focused popups, so the refresh must never trigger either.
+        static HIDES: AtomicUsize = AtomicUsize::new(0);
+        static DEACTIVATES: AtomicUsize = AtomicUsize::new(0);
+        unsafe extern "system" fn count_events(
+            hwnd: HWND,
+            msg: u32,
+            wparam: WPARAM,
+            lparam: LPARAM,
+        ) -> LRESULT {
+            if msg == WM_WINDOWPOSCHANGED {
+                let pos = &*(lparam.0 as *const WINDOWPOS);
+                if pos.flags.contains(SWP_HIDEWINDOW) {
+                    HIDES.fetch_add(1, Ordering::Relaxed);
+                }
+            } else if msg == WM_ACTIVATE && (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE {
+                DEACTIVATES.fetch_add(1, Ordering::Relaxed);
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+
+        unsafe {
+            let instance = GetModuleHandleW(None).expect("module handle");
+            let class = windows::core::w!("BloomLayeredRefreshTest");
+            let window_class = WNDCLASSW {
+                lpfnWndProc: Some(count_events),
+                hInstance: instance.into(),
+                lpszClassName: class,
+                ..Default::default()
+            };
+            assert_ne!(RegisterClassW(&window_class), 0);
+            let hwnd = CreateWindowExW(
+                WS_EX_LAYERED,
+                class,
+                windows::core::w!(""),
+                WS_POPUP,
+                -10000,
+                -10000,
+                1920,
+                600,
+                None,
+                None,
+                Some(instance.into()),
+                None,
+            )
+            .expect("create test window");
+            assert_ne!(
+                SetWindowRgn(hwnd, Some(CreateRectRgn(10, 20, 110, 70)), false),
+                0
+            );
+            let _ = ShowWindow(hwnd, SW_SHOW);
+            HIDES.store(0, Ordering::Relaxed);
+            DEACTIVATES.store(0, Ordering::Relaxed);
+
+            let refreshed = refresh_layered_window_surface(hwnd);
+            // DestroyWindow hides a visible window first, so read counters before it.
+            let hides = HIDES.load(Ordering::Relaxed);
+            let deactivates = DEACTIVATES.load(Ordering::Relaxed);
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+            let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+            let mut alpha = 0u8;
+            let mut lwa_flags = LAYERED_WINDOW_ATTRIBUTES_FLAGS(0);
+            let has_lwa =
+                GetLayeredWindowAttributes(hwnd, None, Some(&mut alpha), Some(&mut lwa_flags))
+                    .is_ok();
+            let region = CreateRectRgn(0, 0, 0, 0);
+            let mut bounds = RECT::default();
+            let has_region = GetWindowRgn(hwnd, region).0 != 0;
+            let _ = GetRgnBox(region, &mut bounds);
+            let _ = DeleteObject(region.into());
+            let _ = DestroyWindow(hwnd);
+
+            assert!(refreshed);
+            assert_eq!(hides, 0);
+            assert_eq!(deactivates, 0);
+            assert_ne!(style & WS_VISIBLE.0, 0);
+            assert_ne!(ex_style & WS_EX_LAYERED.0, 0);
+            assert!(
+                !has_lwa,
+                "refresh must not promote window into LWA_ALPHA mode (alpha={alpha}, flags={:?})",
+                lwa_flags
+            );
+            assert!(has_region);
+            assert_eq!(
+                (bounds.left, bounds.top, bounds.right, bounds.bottom),
+                (10, 20, 110, 70)
+            );
+        }
     }
 }

@@ -130,6 +130,8 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.dock.behaviorDesc` | Choose how the dock appears |
 | `settings.dock.previews` | Show App Previews |
 | `settings.dock.previewsDesc` | Show window thumbnails on hover |
+| `settings.dock.showHiddenIcons` | Show Hidden Tray Icons |
+| `settings.dock.showHiddenIconsDesc` | Add a dock button; unpinned background apps move there |
 | `settings.dock.iconOnly` | Icon Only |
 | `settings.dock.iconOnlyDesc` | Remove icon background and padding |
 | `settings.dock.winNumber` | Win+Number Shortcuts |
@@ -236,6 +238,14 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.dialogs.exportTitle` | Export Bloom Settings |
 | `settings.dialogs.importTitle` | Import Bloom Settings |
 
+## Dock → Tray
+
+| Reference key | English text |
+| --- | --- |
+| `dock.tray.title` | Show hidden icons |
+| `dock.tray.empty` | No hidden tray icons |
+| `dock.tray.iconLabel` | {{name}}, tray icon {{index}} |
+
 ## Dock → Menu
 
 | Reference key | English text |
@@ -245,6 +255,8 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `dock.menu.unpin` | Unpin from Dock |
 | `dock.menu.changeIcon` | Change Icon... |
 | `dock.menu.resetIcon` | Reset Icon |
+| `dock.menu.hideInBackground` | Hide from Dock when in Background |
+| `dock.menu.showInBackground` | Show in Dock when in Background |
 | `dock.menu.addApp` | Add App to Dock... |
 | `dock.menu.bloomOptions` | Bloom Options |
 | `dock.menu.quitApp` | Quit {{name}} |
@@ -256,6 +268,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `dock.options.openSettings` | Open Settings |
 | `dock.options.restart` | Restart Bloom |
 | `dock.options.clearIconCache` | Clear Icon Cache |
+| `dock.options.showHiddenBackground` | Show Hidden Background Apps |
 | `dock.options.quit` | Quit Bloom |
 
 ## Dock → Add App
@@ -932,8 +945,12 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `agentActivity.resolved` | Resumed |
 | `agentActivity.stopped` | Stopped |
 | `agentActivity.description` | {{agent}} · {{project}}: {{status}} |
-| `agentActivity.attentionBadge_one` | {{count}} agent session needs your attention. Show alert. |
-| `agentActivity.attentionBadge_other` | {{count}} agent sessions need your attention. Show alert. |
+| `agentActivity.sessions` | Agent sessions |
+| `agentActivity.showSessions_one` | Show 1 agent session |
+| `agentActivity.showSessions_other` | Show {{count}} agent sessions |
+| `agentActivity.hideSessions` | Hide agent sessions |
+| `agentActivity.unreadBadge_one` | {{count}} agent session needs review. Focus the top session. |
+| `agentActivity.unreadBadge_other` | {{count}} agent sessions need review. Focus the top session. |
 
 ## Integrations
 

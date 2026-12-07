@@ -5,8 +5,12 @@ import {
 	dockIconKey,
 	matchesPackagedExecutable,
 	mergeTrayApps,
+	parseHiddenBackgroundPaths,
 	pinnableApp,
 	selectDockTrayApps,
+	selectHiddenTrayApps,
+	trayIconLabel,
+	trayInteractionIds,
 	type AppInfo,
 	type TrayApp
 } from "../src/dockApps";
@@ -24,6 +28,83 @@ const windowApp: AppInfo = {
 	hwnd: 11,
 	all_hwnds: [[11, "Discord"]]
 };
+
+describe("hidden tray icons", () => {
+	test("includes apps that have never opened a window", () => {
+		expect(selectHiddenTrayApps([tray], [])).toEqual([tray]);
+	});
+
+	test("excludes icons already represented by a dock item", () => {
+		expect(selectHiddenTrayApps([tray], [{ ...windowApp, tray_ids: ["42"] }])).toEqual([]);
+	});
+
+	test("keeps a distinct tray icon even when its app shares a dock executable", () => {
+		const app = { ...windowApp, path: tray.path, tray_ids: ["other"] };
+		expect(selectHiddenTrayApps([tray], [app])).toEqual([tray]);
+	});
+
+	test("filters individual icons and removes duplicate tray ids", () => {
+		const multiple = { ...tray, tray_ids: ["42", "43", "43", ""] };
+		const dock = [{ ...windowApp, tray_ids: ["42"] }];
+		expect(selectHiddenTrayApps([multiple, multiple], dock)).toEqual([
+			{ ...multiple, tray_ids: ["43"] }
+		]);
+	});
+
+	test("does not hide unrelated apps with the same display name", () => {
+		expect(selectHiddenTrayApps([tray], [windowApp])).toEqual([tray]);
+	});
+
+	test("keeps per-icon names aligned when filtering tray ids", () => {
+		const named = {
+			...tray,
+			tray_ids: ["42", "43"],
+			tray_names: ["NVIDIA Settings", "NVIDIA GPU"]
+		};
+		expect(selectHiddenTrayApps([named], [{ ...windowApp, tray_ids: ["42"] }])).toEqual([
+			{ ...named, tray_ids: ["43"], tray_names: ["NVIDIA GPU"] }
+		]);
+	});
+});
+
+describe("tray interactions", () => {
+	const multi = {
+		...tray,
+		tray_ids: ["settings", "gpu", "settings"],
+		tray_names: ["NVIDIA Settings", "", "NVIDIA Settings"]
+	};
+
+	test("tries the clicked icon first, then its siblings without duplicates", () => {
+		expect(trayInteractionIds(multi, "gpu")).toEqual(["gpu", "settings"]);
+		expect(trayInteractionIds(multi, "settings")).toEqual(["settings", "gpu"]);
+	});
+
+	test("handles single-icon apps and a stale selected id", () => {
+		expect(trayInteractionIds(tray, "42")).toEqual(["42"]);
+		expect(trayInteractionIds(multi, "missing")).toEqual(["missing", "settings", "gpu"]);
+	});
+
+	test("labels each icon from its own tooltip, falling back to the app name", () => {
+		expect(trayIconLabel(multi, 0)).toBe("NVIDIA Settings");
+		expect(trayIconLabel(multi, 1)).toBe("Discord");
+		expect(trayIconLabel(multi, 2)).toBe("NVIDIA Settings");
+		expect(trayIconLabel(multi, 9)).toBe("Discord");
+	});
+});
+
+describe("hidden background paths", () => {
+	test("reads a JSON setting, normalizes paths and removes duplicates", () => {
+		expect(
+			parseHiddenBackgroundPaths('["C:\\\\Apps\\\\WinHawk.exe"," c:\\\\apps\\\\winhawk.exe ",""]')
+		).toEqual(["c:\\apps\\winhawk.exe"]);
+	});
+
+	test("accepts an array and ignores malformed values", () => {
+		expect(parseHiddenBackgroundPaths(["C:\\Apps\\A.exe"])).toEqual(["c:\\apps\\a.exe"]);
+		expect(parseHiddenBackgroundPaths("not json")).toEqual([]);
+		expect(parseHiddenBackgroundPaths(null)).toEqual([]);
+	});
+});
 test("a running pinned browser uses the live icon name without sharing another web app's icon", () => {
 	const pin = {
 		path: "C:\\Browser\\chrome.exe",

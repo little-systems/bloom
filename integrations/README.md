@@ -44,16 +44,30 @@ Bloom shows **Working** during Codex approval requests because the hook does not
 identify the reviewer or report the approval decision. Approval prompts remain in
 Codex. Older hooks that send `checking` also display **Working**.
 
-The live activity is a single row at the normal 36px notch height. Its animated
-logo and status sit on the left; elapsed wall time sits on the right. There are
-no center dots, checkmark or close button on working/completion states. Status
-changes preserve elapsed time. Completion holds for four seconds before the notch
-returns to other content; the timer freezes at completion. New work resets it.
+The compact live activity is a single row at the normal 36px notch height. Its
+animated logo, status and elapsed wall time stay in place. When the rows are
+collapsed, the logo carries a count badge if more than one session is active.
+Clicking the logo expands the
+same live activity downward into session rows; the top row, status and elapsed
+time remain. The rows collapse when the pointer leaves the notch. Clicking
+anywhere else on the row opens the normal notch. A session row focuses that
+session in the top row. This is an expanded live activity, not a separate notch
+panel. There are no center dots, checkmark or close button.
+
+Status changes preserve elapsed time. Completion holds for four seconds before
+the notch returns to other content; the timer freezes at completion. New work
+resets it. A completed response remains in the session list with an unread
+highlight until it is focused; the row expires after ten minutes. When only one
+live session exists, a completed or attention state stays in the main pill
+instead of moving into the side bubble. Attention remains highlighted until the
+agent resumes or exits. A single aggregate bubble beside the notch shows other
+sessions that need review; clicking it focuses the most urgent one.
 
 A `Stop` hook means the response is ready, not that every task or test succeeded.
 OpenCode permission/question replies resume work; Claude/Codex resume on subsequent
-tool execution, a submitted prompt or completion. Attention badges expire after ten minutes.
-Notification clicks do not approve actions or navigate terminal tabs.
+tool execution, a submitted prompt or completion. Notification clicks do not
+approve actions or navigate terminal tabs. A response that arrives just before
+its process exits is retained as ended so the result is not lost.
 
 Connect merges Claude/Codex JSON configuration, preserving other settings and hook
 handlers, and saves a `.json.bloom-backup` before the first change. Disconnect removes
@@ -80,13 +94,14 @@ processes running as the same Windows user can read the connection file.
 Alerts queue while a notch panel, shelf, device alert, or announcement is in use.
 Windows notification availability (`SHQueryUserNotificationState`) gates presentation;
 this is a best-effort OS busy/fullscreen/quiet signal, not a complete integration
-with every version of Windows Focus Assist. The bounded session queue deduplicates
-events. Finished/attention entries expire after ten minutes; working entries stay
-until a completion/end/interrupt signal. A 24-hour fallback expires abandoned working
-entries when an agent is killed without an end hook; restarting Bloom or toggling
-notifications off also clears them. Claude does not expose every cancellation as
-an immediate lifecycle event, so an interrupted Claude activity may remain until
-the next turn or session end. No notification history is written to disk.
+with every version of Windows Focus Assist. The bounded session list deduplicates
+events and keeps one row per `agent:session`. Finished/attention entries expire
+after ten minutes; working entries stay until a completion/end/interrupt signal.
+A 24-hour fallback expires abandoned working entries when an agent is killed
+without an end hook; restarting Bloom or toggling notifications off also clears
+them. Claude does not expose every cancellation as an immediate lifecycle event,
+so an interrupted Claude activity may remain until the next turn or session end.
+No notification history is written to disk.
 
 **Test notch** bypasses HTTP and tests the notch event path. It still respects the
 notification toggle and queue. The Settings preview works without a connected agent.
@@ -100,9 +115,10 @@ colors preserved. See [SVG sources](../public/agents/SOURCES.md). The working lo
 rotates continuously; reduced-motion preferences disable the rotation.
 
 Agent activities show the animated logo and status together on the left, with
-elapsed duration on the right. Hover leaves the activity compact; clicking opens
-the same default or remembered panel as clicking the ordinary notch. Click
-the notch to open your panel; closing it restores the activity with its elapsed
-time intact. Music moves to its usual side bubble while the agent holds the pill.
-Claude Code and OpenCode setup also show restart instructions and wait for a real
-agent event before confirming the connection.
+elapsed duration on the right. Hover leaves the activity compact. Clicking the
+logo/count expands the agent session rows; clicking anywhere else on the row
+opens the same default or remembered panel as clicking the ordinary notch.
+Close the panel to restore the activity with its elapsed time intact. Music moves
+to its usual side bubble while the agent holds the pill. Claude Code and OpenCode
+setup also show restart instructions and wait for a real agent event before
+confirming the connection.

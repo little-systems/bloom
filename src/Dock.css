@@ -492,6 +492,82 @@ body {
 	font-family: inherit;
 }
 
+.dock-tray-toggle {
+	padding: 0;
+	border: none;
+	background: none;
+	color: var(--bloom-text, white);
+	font: inherit;
+}
+
+.dock-tray-toggle .dock-icon svg {
+	stroke: currentColor;
+	transition: transform 160ms ease;
+}
+
+.dock-tray-toggle[aria-expanded=true] .dock-icon svg {
+	transform: rotate(180deg);
+}
+
+.dock-tray-toggle:focus-visible,
+.tray-popup-icon:focus-visible {
+	outline: 2px solid var(--bloom-text, white);
+	outline-offset: 2px;
+}
+
+.tray-popup-anchor {
+	justify-content: flex-end;
+}
+
+.tray-popup {
+	width: 100%;
+	height: auto;
+	/* 14px tucks behind the dock pill; keep the bottom row clear of it. */
+	padding: 10px 10px 24px;
+	gap: 6px;
+}
+
+.tray-popup-grid {
+	display: grid;
+	gap: 4px;
+	min-height: 0;
+	overflow-y: auto;
+}
+
+.tray-popup-icon {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	height: 36px;
+	padding: 6px;
+	border: none;
+	border-radius: 10px;
+	background: none;
+	color: var(--bloom-text, white);
+	cursor: pointer;
+}
+
+.tray-popup-icon:hover,
+.tray-popup-icon:focus-visible {
+	background: var(--bloom-group-bg, rgba(255, 255, 255, 0.06));
+}
+
+.tray-icon-tooltip {
+	position: fixed;
+	z-index: 10000;
+	opacity: 1;
+	transform: translateX(-50%);
+	max-width: calc(100vw - 32px);
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.tray-popup-icon img {
+	width: 22px;
+	height: 22px;
+	object-fit: contain;
+}
+
 .popup-search-row {
 	display: flex;
 	align-items: center;

@@ -759,10 +759,7 @@
     "error": "Erreur de session",
     "resolved": "Travail repris",
     "stopped": "Arrêté",
-    "description": "{{agent}} · {{project}} : {{status}}",
-    "attentionBadge_one": "{{count}} session d’agent requiert votre attention. Afficher l’alerte.",
-    "attentionBadge_many": "{{count}} sessions d’agent requièrent votre attention. Afficher l’alerte.",
-    "attentionBadge_other": "{{count}} sessions d’agent requièrent votre attention. Afficher l’alerte."
+    "description": "{{agent}} · {{project}} : {{status}}"
   },
   "integrations": {
     "agents": "Agents IA",

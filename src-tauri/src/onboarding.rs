@@ -83,8 +83,7 @@ pub fn set_onboarding_active(app: AppHandle, window: Window, active: bool) -> Re
     let hwnd = overlay.hwnd().map_err(|e| e.to_string())?;
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetWindowLongPtrW, IsWindow, SetForegroundWindow, SetWindowLongPtrW,
-        GWL_EXSTYLE, WS_EX_NOACTIVATE,
+        GetForegroundWindow, IsWindow, SetForegroundWindow, WS_EX_NOACTIVATE,
     };
     crate::state::ONBOARDING_ACTIVE.store(active, Ordering::Relaxed);
     if active {
@@ -96,10 +95,7 @@ pub fn set_onboarding_active(app: AppHandle, window: Window, active: bool) -> Re
         }
         crate::services::sync_overlays(&app);
         overlay.show().map_err(|e| e.to_string())?;
-        unsafe {
-            let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style & !(WS_EX_NOACTIVATE.0 as isize));
-        }
+        crate::utils::update_window_ex_style(hwnd, |style| style & !WS_EX_NOACTIVATE.0);
         crate::utils::set_click_through(hwnd, false);
         overlay.set_focus().map_err(|e| e.to_string())?;
     } else {

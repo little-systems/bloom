@@ -15,6 +15,9 @@ pub struct TrayApp {
     pub name: String,
     pub path: String,
     pub tray_ids: Vec<String>,
+    /// Per-icon tooltip, aligned with `tray_ids`. Empty when Windows has no
+    /// recorded tooltip; callers fall back to `name`.
+    pub tray_names: Vec<String>,
     pub window_handles: Vec<isize>,
 }
 
@@ -106,8 +109,20 @@ pub(crate) unsafe fn resolve_path(path: &str) -> Option<String> {
 struct Icon {
     key: String,
     path: String,
+    name: Option<String>,
     identifier: NOTIFYICONIDENTIFIER,
     promoted: bool,
+}
+
+/// `Shell_NotifyIconGetRect` also succeeds for dead registry entries, returning
+/// a zero rect. Live icons always have area: a promoted icon reports its own
+/// button, and a hidden one reports the overflow chevron.
+fn has_icon_area(rect: RECT) -> bool {
+    rect.right > rect.left && rect.bottom > rect.top
+}
+
+unsafe fn icon_is_live(id: &NOTIFYICONIDENTIFIER) -> bool {
+    Shell_NotifyIconGetRect(id).is_ok_and(has_icon_area)
 }
 
 // Explorer owns system notification icons such as Bluetooth. They share
@@ -201,7 +216,7 @@ unsafe fn live_icons(windows: &[(isize, String)], include_own: bool) -> Vec<Icon
             if !windows
                 .iter()
                 .any(|(_, exe)| exe.eq_ignore_ascii_case(&path))
-                || Shell_NotifyIconGetRect(&id).is_err()
+                || !icon_is_live(&id)
             {
                 continue;
             }
@@ -215,7 +230,7 @@ unsafe fn live_icons(windows: &[(isize, String)], include_own: bool) -> Vec<Icon
                     return false;
                 }
                 id.hWnd = HWND(*hwnd as _);
-                Shell_NotifyIconGetRect(&id).is_ok()
+                icon_is_live(&id)
             });
             if owner.is_none() {
                 continue;
@@ -226,6 +241,7 @@ unsafe fn live_icons(windows: &[(isize, String)], include_own: bool) -> Vec<Icon
         result.push(Icon {
             key: key_name,
             path,
+            name: string(key.0, "InitialTooltip").filter(|name| !name.trim().is_empty()),
             identifier: id,
             promoted: value(key.0, "IsPromoted", REG_DWORD)
                 .and_then(|v| <[u8; 4]>::try_from(v).ok())
@@ -257,8 +273,10 @@ pub fn enumerate() -> Vec<TrayApp> {
                         .collect(),
                     path: icon.path,
                     tray_ids: vec![],
+                    tray_names: vec![],
                 });
             app.tray_ids.push(icon.key);
+            app.tray_names.push(icon.name.unwrap_or_default());
         }
         let mut apps: Vec<_> = apps.into_values().collect();
         apps.sort_by(|a, b| a.path.cmp(&b.path));
@@ -1080,5 +1098,101 @@ mod tests {
             "C:\\Windows\\System32\\SecurityHealthSystray.exe"
         ));
         assert!(!is_explorer_hosted_icon("C:\\Apps\\Discord.exe"));
+    }
+
+    #[test]
+    #[ignore = "interactive, read-only check against the current Windows tray"]
+    fn live_tray_icons_resolve_and_support_click() {
+        unsafe {
+            let _com = ComApartment::new().unwrap();
+            let windows = process_windows();
+            let icons = live_icons(&windows, false);
+            let app_icons: Vec<_> = icons
+                .iter()
+                .filter(|icon| !is_explorer_hosted_icon(&icon.path))
+                .collect();
+            assert!(!app_icons.is_empty(), "no live app tray icons found");
+
+            let automation: IUIAutomation =
+                CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER).unwrap();
+            let mut exposure = TrayExposure::new().unwrap();
+            if app_icons.iter().any(|icon| !icon.promoted) {
+                exposure.expose_overflow(&automation).unwrap();
+            }
+
+            let mut promoted = 0;
+            let mut overflow = 0;
+            let mut guid_icons = 0;
+            let mut numeric_icons = 0;
+            for icon in &app_icons {
+                let label = icon.name.as_deref().unwrap_or("<no tooltip>");
+                let element = if icon.promoted {
+                    find_promoted_icon(&automation, icon)
+                } else {
+                    find_overflow_icon(&automation, &icons, icon)
+                };
+                let element =
+                    element.unwrap_or_else(|error| panic!("{label} ({}): {error}", icon.path));
+                let element: IUIAutomationElement = element.cast().unwrap();
+                assert!(
+                    element
+                        .GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
+                        .is_ok(),
+                    "{label} ({}) does not expose the click pattern",
+                    icon.path
+                );
+                let is_guid = icon.identifier.guidItem != GUID::from_u128(0);
+                let placement = if icon.promoted {
+                    promoted += 1;
+                    "promoted"
+                } else {
+                    overflow += 1;
+                    "overflow"
+                };
+                let identity = if is_guid {
+                    guid_icons += 1;
+                    "guid"
+                } else {
+                    numeric_icons += 1;
+                    "numeric"
+                };
+                let package = if icon.path.to_lowercase().contains("\\windowsapps\\") {
+                    "packaged"
+                } else {
+                    "classic"
+                };
+                println!(
+                    "OK {placement} {identity} {package} | {label} | {}",
+                    icon.path
+                );
+            }
+            println!(
+                "{promoted} promoted, {overflow} overflow; {guid_icons} GUID identities, {numeric_icons} numeric identities; all {} app icons resolved",
+                app_icons.len()
+            );
+        }
+    }
+
+    #[test]
+    fn dead_notification_entries_have_no_icon_area() {
+        assert!(!has_icon_area(RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0
+        }));
+        assert!(!has_icon_area(RECT {
+            left: 10,
+            top: 10,
+            right: 10,
+            bottom: 40
+        }));
+        // Hidden icons report the overflow chevron; promoted ones their button.
+        assert!(has_icon_area(RECT {
+            left: 1565,
+            top: 1078,
+            right: 1605,
+            bottom: 1138
+        }));
     }
 }

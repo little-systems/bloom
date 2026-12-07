@@ -2,6 +2,7 @@ import { t, tCount, useTranslation, resolveLanguage, setLocale } from "./i18n";
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, memo } from "react";
 import { motion, AnimatePresence, Reorder } from "framer-motion";
 import { invoke } from "@tauri-apps/api/core";
+import { ChevronUp } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import "./Dock.css";
 import { EdgeSurface } from "./components/EdgeSurface";
@@ -9,7 +10,7 @@ import { initTheme } from "./theme";
 import { useSettingsSync } from "./hooks/useSettingsSync";
 import { useOnboardingReveal } from "./hooks/useOnboardingReveal";
 import { reloadIfMirrorWasStale } from "./hooks/settingsMirror";
-import { dockOverlapSpan, popupInputRect } from "./dockGeometry";
+import { dockOverlapSpan, menuInputRect, popupInputRect } from "./dockGeometry";
 
 import {
 	canMatchByProgram,
@@ -18,8 +19,12 @@ import {
 	dockIconKey,
 	matchesPackagedExecutable,
 	mergeTrayApps,
+	parseHiddenBackgroundPaths,
 	pinnableApp,
 	selectDockTrayApps,
+	selectHiddenTrayApps,
+	trayIconLabel,
+	trayInteractionIds,
 	type AppInfo,
 	type TrayApp
 } from "./dockApps";
@@ -179,6 +184,7 @@ const Dock = memo(function Dock() {
 
 	const [pinnedApps, setPinnedApps] = useState<AppInfo[]>([]);
 	const [activeApps, setActiveApps] = useState<AppInfo[]>([]);
+	const [trayApps, setTrayApps] = useState<TrayApp[]>([]);
 	const iconsRef = useRef<Record<string, string>>({});
 	const pendingIconsRef = useRef(new Set<string>());
 	const iconGenerationRef = useRef(0);
@@ -193,6 +199,12 @@ const Dock = memo(function Dock() {
 	);
 	const [dockShowBackgroundApps, setDockShowBackgroundApps] = useState(
 		() => localStorage.getItem("bloom-dock-show-background-apps") !== "false"
+	);
+	const [dockShowHiddenIcons, setDockShowHiddenIcons] = useState(
+		() => localStorage.getItem("bloom-dock-show-hidden-icons") === "true"
+	);
+	const [hiddenBackgroundPaths, setHiddenBackgroundPaths] = useState<string[]>(() =>
+		parseHiddenBackgroundPaths(localStorage.getItem("bloom-dock-hidden-background-paths"))
 	);
 	const [edgeShineEnabled, setEdgeShineEnabled] = useState(
 		() => localStorage.getItem("bloom-edge-shine-enabled") !== "false"
@@ -229,6 +241,9 @@ const Dock = memo(function Dock() {
 	const [shellInteraction, setShellInteraction] = useState(false);
 	const isVisible = systemVisible || shellInteraction;
 	const [showAddPopup, setShowAddPopup] = useState(false);
+	const [showTrayPopup, setShowTrayPopup] = useState(false);
+	const [trayTooltip, setTrayTooltip] = useState<{ name: string; left: number; top: number } | null>(null);
+	const popupOpen = showAddPopup || showTrayPopup;
 	const [nativeMenuOpen, setNativeMenuOpen] = useState(false);
 	const [contextMenu, setContextMenu] = useState<{
 		x: number;
@@ -252,6 +267,8 @@ const Dock = memo(function Dock() {
 	const iconPickerTargetRef = useRef<string | null>(null);
 	const toastTimerRef = useRef<any>(null);
 	const dockRef = useRef<HTMLDivElement>(null);
+	const trayButtonRef = useRef<HTMLButtonElement>(null);
+	const [trayPopupLayout, setTrayPopupLayout] = useState({ left: 0, width: 0 });
 	const [popupBottom, setPopupBottom] = useState(56);
 	const pinnedItemsRef = useRef<AppInfo[]>([]);
 	const handleAppClickRef = useRef<(app: AppInfo) => void>(() => {});
@@ -273,18 +290,19 @@ const Dock = memo(function Dock() {
 
 	// Measure the dock pill when the popup opens; the card tucks ~14px
 	// behind the pill (which paints above it), so the seam stays fused even
-	// if the measurement is off by a few px at some scale.
-	useEffect(() => {
-		if (!showAddPopup) return;
+	// if the measurement is off by a few px at some scale. Layout effect so
+	// the popup never paints at a stale height and then jumps.
+	useLayoutEffect(() => {
+		if (!popupOpen) return;
 		const h = dockRef.current?.getBoundingClientRect().height ?? 0;
 		if (h <= 0) return;
 		const next = h / (scale || 1) - 14;
 		setPopupBottom((prev) => (Math.abs(prev - next) < 0.5 ? prev : next));
-	}, [showAddPopup, scale, viewportWidth, viewportHeight]);
+	}, [popupOpen, scale, viewportWidth, viewportHeight]);
 
 	const isCurrentlyHovered = isDockHovered || isEdgeHovered;
 	const [interactionState, setInteractionState] = useState<"active" | "grace" | "none">("none");
-	const isAnyInteraction = isCurrentlyHovered || !!contextMenu || showAddPopup || nativeMenuOpen;
+	const isAnyInteraction = isCurrentlyHovered || !!contextMenu || popupOpen || nativeMenuOpen;
 
 	const previewTimerRef = useRef<any>(null);
 	const isPreviewHoveredRef = useRef(false);
@@ -435,6 +453,10 @@ const Dock = memo(function Dock() {
 			const preview = getVal("bloom-dock-preview-enabled", "true");
 			setDockPreviewEnabled(preview === "true");
 			setDockShowBackgroundApps(getVal("bloom-dock-show-background-apps") !== "false");
+			setDockShowHiddenIcons(getVal("bloom-dock-show-hidden-icons") === "true");
+			setHiddenBackgroundPaths(
+				parseHiddenBackgroundPaths(getVal("bloom-dock-hidden-background-paths"))
+			);
 			setEdgeShineEnabled(getVal("bloom-edge-shine-enabled", "true") !== "false");
 
 			const iconOnly = getVal("bloom-dock-icon-only", "false");
@@ -525,6 +547,11 @@ const Dock = memo(function Dock() {
 		"bloom-dock-mode": setDockMode,
 		"bloom-dock-preview-enabled": setDockPreviewEnabled,
 		"bloom-dock-show-background-apps": { set: setDockShowBackgroundApps, defaultValue: true },
+		"bloom-dock-show-hidden-icons": { set: setDockShowHiddenIcons, defaultValue: false },
+		"bloom-dock-hidden-background-paths": {
+			set: (value) => setHiddenBackgroundPaths(parseHiddenBackgroundPaths(value)),
+			defaultValue: []
+		},
 		"bloom-edge-shine-enabled": setEdgeShineEnabled,
 		"bloom-dock-icon-only": setDockIconOnly,
 		"bloom-dock-separator-enabled": setDockSeparatorEnabled,
@@ -593,6 +620,7 @@ const Dock = memo(function Dock() {
 			// Ignore responses that arrive out of order: an older poll must never
 			// overwrite a newer state, which would resurrect closed apps.
 			if (stopped || seq !== pollSeq) return;
+			setTrayApps((prev) => (JSON.stringify(prev) === JSON.stringify(tray) ? prev : tray));
 			const selected = selectDockTrayApps(windows, tray, observedTrayPathsRef.current, (app) =>
 				pinnedApps.some((pinned) =>
 					isSameApp(pinned, {
@@ -755,8 +783,8 @@ const Dock = memo(function Dock() {
 		try {
 			if (app.path === "start") {
 				await invoke("open_app", { appName: "start" });
-			} else if (app.is_background && app.tray_ids?.length === 1) {
-				await invoke("activate_tray_icon", { trayId: app.tray_ids[0] });
+			} else if (app.is_background && app.tray_ids?.length) {
+				await activateTrayApp(app.tray_ids);
 			} else if (app.all_hwnds && app.all_hwnds.length > 1) {
 				// Several windows: bring the most recent forward, then cycle.
 				await invoke("focus_app_windows", { hwnds: app.all_hwnds.map(([hwnd]) => hwnd) });
@@ -813,8 +841,29 @@ const Dock = memo(function Dock() {
 		closeMenu();
 	};
 
+	const saveHiddenBackgroundPaths = (paths: string[]) => {
+		const normalized = parseHiddenBackgroundPaths(paths);
+		setHiddenBackgroundPaths(normalized);
+		localStorage.setItem("bloom-dock-hidden-background-paths", JSON.stringify(normalized));
+		invoke("save_setting", {
+			key: "bloom-dock-hidden-background-paths",
+			value: JSON.stringify(normalized)
+		}).catch(console.error);
+	};
+
+	const toggleHiddenBackground = (app: AppInfo) => {
+		const path = app.path.toLowerCase();
+		saveHiddenBackgroundPaths(
+			hiddenBackgroundPaths.includes(path)
+				? hiddenBackgroundPaths.filter((candidate) => candidate !== path)
+				: [...hiddenBackgroundPaths, path]
+		);
+		closeMenu();
+	};
+
 	const menuRef = useRef<HTMLDivElement>(null);
 	const popupRef = useRef<HTMLDivElement>(null);
+	const trayPopupRef = useRef<HTMLDivElement>(null);
 
 	const showActionError = (error: unknown) => {
 		if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -822,10 +871,29 @@ const Dock = memo(function Dock() {
 		toastTimerRef.current = setTimeout(() => setToast(null), 5000);
 	};
 
-	const openTrayMenu = async (trayId: string) => {
+	// An app can register several tray icons (NVIDIA Settings and its GPU
+	// status, for example). Try them in order until one resolves; stale
+	// registry entries reject without changing the app's state.
+	const activateTrayApp = async (trayIds: string[]) => {
+		let lastError: unknown = null;
+		for (const trayId of trayIds) {
+			try {
+				await invoke("activate_tray_icon", { trayId });
+				return;
+			} catch (error) {
+				lastError = error;
+			}
+		}
+		if (lastError) throw lastError;
+	};
+
+	const openTrayMenu = async (trayIds: string | string[]) => {
+		const ids = Array.isArray(trayIds) ? trayIds : [trayIds];
 		setNativeMenuOpen(true);
+		closePopup();
 		closeMenu();
 		setPreviewData(null);
+		let lastError: unknown = null;
 		try {
 			// DOCK_RECT can still include the preview's padded hit area until
 			// the next render. Publish the actual bar before placing its menu.
@@ -841,7 +909,15 @@ const Dock = memo(function Dock() {
 					scale: window.devicePixelRatio
 				});
 			}
-			await invoke("show_tray_context_menu", { trayId });
+			for (const trayId of ids) {
+				try {
+					await invoke("show_tray_context_menu", { trayId });
+					return;
+				} catch (error) {
+					lastError = error;
+				}
+			}
+			showActionError(lastError);
 		} catch (error) {
 			showActionError(error);
 		} finally {
@@ -932,6 +1008,8 @@ const Dock = memo(function Dock() {
 
 	const closePopup = () => {
 		setShowAddPopup(false);
+		setShowTrayPopup(false);
+		setTrayTooltip(null);
 		invoke("set_menu_open", { open: false, rect: null }).catch(() => {});
 	};
 
@@ -943,6 +1021,7 @@ const Dock = memo(function Dock() {
 			setContextMenu(null);
 			setActiveSubmenu(null);
 			setShowAddPopup(false);
+			setShowTrayPopup(false);
 		});
 		return () => {
 			unlisten.then((f) => f());
@@ -983,19 +1062,21 @@ const Dock = memo(function Dock() {
 				[".preview-tooltip", 40],
 				[".context-menu", 34],
 				[".submenu", 34],
-				[".dock-toast", 20]
+				[".dock-toast", 20],
+				[".tray-icon-tooltip", 8]
 			])
 		);
 		// The Add App popup grows from scaleY 0, and that animation doesn't
 		// re-render the dock, so its own box would be measured collapsed. Its
 		// anchor isn't transformed and is exactly as tall as the open popup, so
 		// the height comes from there and the width from the popup itself.
-		const popup = popupRef.current;
-		const anchor = popup?.parentElement;
-		if (popup && anchor) {
-			const p = popup.getBoundingClientRect();
-			const a = anchor.getBoundingClientRect();
-			wanted.push(padRect({ x: p.left, y: a.top, width: p.width, height: a.height }, 40));
+		for (const popup of [popupRef.current, showTrayPopup ? trayPopupRef.current : null]) {
+			const anchor = popup?.parentElement;
+			if (popup && anchor) {
+				const p = popup.getBoundingClientRect();
+				const a = anchor.getBoundingClientRect();
+				wanted.push(padRect({ x: p.left, y: a.top, width: p.width, height: a.height }, 40));
+			}
 		}
 		sendDockRegion(wanted);
 	});
@@ -1010,25 +1091,23 @@ const Dock = memo(function Dock() {
 		let rect = null;
 
 		if (contextMenu && menuRef.current) {
-			const r = menuRef.current.getBoundingClientRect();
-			rect = {
-				x: Math.round(r.x),
-				y: Math.round(r.y),
-				width: Math.round(r.width + (activeSubmenu ? 160 : 0)),
-				height: Math.round(r.height)
-			};
+			const submenu = activeSubmenu ? menuRef.current.querySelector(".submenu") : null;
+			rect = menuInputRect(
+				menuRef.current.getBoundingClientRect(),
+				submenu?.getBoundingClientRect() ?? null
+			);
 			open = true;
-		} else if (showAddPopup && popupRef.current) {
-			const popup = popupRef.current;
-			const anchor = popup.parentElement;
-			if (anchor) {
+		} else if (popupOpen) {
+			const popup = showTrayPopup ? trayPopupRef.current : popupRef.current;
+			const anchor = popup?.parentElement;
+			if (popup && anchor) {
 				rect = popupInputRect(popup.getBoundingClientRect(), anchor.getBoundingClientRect());
 				open = true;
 			}
 		}
 
 		invoke("set_menu_open", { open, rect, scale: window.devicePixelRatio }).catch(() => {});
-	}, [contextMenu, showAddPopup, activeSubmenu]);
+	}, [contextMenu, popupOpen, showTrayPopup, activeSubmenu]);
 
 	useEffect(() => {
 		reportMenuRect();
@@ -1036,6 +1115,8 @@ const Dock = memo(function Dock() {
 		reportMenuRect,
 		pinnedApps,
 		activeApps,
+		trayApps,
+		trayPopupLayout,
 		popupBottom,
 		viewportWidth,
 		viewportHeight,
@@ -1044,11 +1125,12 @@ const Dock = memo(function Dock() {
 	]);
 
 	// The dock is WS_EX_NOACTIVATE so it never steals focus from the user's
-	// app. A text field needs real keyboard focus, so temporarily make the dock
-	// activatable while Add App is open, then restore no-activate and the
-	// window that had focus. The refocus after activation matters: the input
-	// already has DOM focus, but Windows only delivers keys once the window is
-	// foreground.
+	// app. Add App needs a text field and the hidden-tray popup needs Escape, so
+	// temporarily make the dock activatable while either is open, then restore
+	// no-activate and the window that had focus. The refocus after activation
+	// matters: the element already has DOM focus, but Windows only delivers
+	// keys once the window is foreground. The request counter is shared by both
+	// popups so opening one cancels the other's pending hand-back.
 	const popupFocusRequest = useRef(0);
 	useEffect(() => {
 		if (!showAddPopup) return;
@@ -1186,23 +1268,148 @@ const Dock = memo(function Dock() {
 			})
 		];
 
+		const hiddenBackground = new Set(hiddenBackgroundPaths);
 		const unpinned = activeOrder
 			.map((id) => activeApps.find((a) => appIdentity(a.path, a.executable, a.name) === id))
 			.filter(
 				(a): a is AppInfo =>
-					!!a && (dockShowBackgroundApps || !a.is_background) && !matchedRunningKeys.has(itemKey(a))
+					!!a &&
+					(dockShowBackgroundApps || !a.is_background) &&
+					!matchedRunningKeys.has(itemKey(a)) &&
+					!(
+						a.is_background &&
+						!a.is_pinned &&
+						(dockShowHiddenIcons || hiddenBackground.has(a.path.toLowerCase()))
+					)
 			);
 
 		return [...pinned, ...unpinned];
-	}, [pinnedApps, activeApps, activeOrder, dockShowBackgroundApps]);
+	}, [
+		pinnedApps,
+		activeApps,
+		activeOrder,
+		dockShowBackgroundApps,
+		dockShowHiddenIcons,
+		hiddenBackgroundPaths
+	]);
 
 	const startItem = useMemo(
 		() => dockItems.find((i) => i.path === "start") as AppInfo,
 		[dockItems]
 	);
+	const hiddenTrayApps = useMemo(
+		() => selectHiddenTrayApps(trayApps, dockItems),
+		[trayApps, dockItems]
+	);
+	const trayIconCount = hiddenTrayApps.reduce((count, app) => count + app.tray_ids.length, 0);
+	const desiredTrayColumns = Math.min(4, Math.max(1, trayIconCount));
+	const desiredTrayPopupWidth = Math.min(
+		trayIconCount ? desiredTrayColumns * 48 + 16 : 208,
+		Math.max(1, viewportWidth / scale - 32)
+	);
+	const trayPopupWidth = trayPopupLayout.width || desiredTrayPopupWidth;
+	const trayColumns = Math.max(
+		1,
+		Math.min(desiredTrayColumns, Math.floor((trayPopupWidth - 16 + 4) / 48))
+	);
+
+	useLayoutEffect(() => {
+		if (!showTrayPopup) return;
+		const position = () => {
+			const button = trayButtonRef.current?.getBoundingClientRect();
+			const dock = dockRef.current?.getBoundingClientRect();
+			if (!button || !dock) return;
+			// The card tucks behind the pill. Keep its bottom corners inside the
+			// dock's rounded shoulders, even when the dock is narrower than the
+			// popup would like to be.
+			const inset = 12;
+			const dockLeft = dock.left / scale;
+			const dockRight = dock.right / scale;
+			const width = Math.min(desiredTrayPopupWidth, Math.max(1, dockRight - dockLeft - inset * 2));
+			const left = Math.min(
+				Math.max(button.right / scale - width, dockLeft + inset),
+				dockRight - inset - width
+			);
+			setTrayPopupLayout((prev) =>
+				Math.abs(prev.left - left) < 0.5 && Math.abs(prev.width - width) < 0.5
+					? prev
+					: { left, width }
+			);
+		};
+		position();
+		const observer = new ResizeObserver(position);
+		if (dockRef.current) observer.observe(dockRef.current);
+		return () => observer.disconnect();
+	}, [
+		showTrayPopup,
+		scale,
+		viewportWidth,
+		desiredTrayPopupWidth,
+		dockItems,
+		dockExtras,
+		isAdaptive
+	]);
+
+	useEffect(() => {
+		if (!dockShowHiddenIcons || !isVisible || isDragging || contextMenu || showAddPopup) {
+			setShowTrayPopup(false);
+		}
+	}, [dockShowHiddenIcons, isVisible, isDragging, contextMenu, showAddPopup]);
+
+	useEffect(() => {
+		if (!showTrayPopup) return;
+		for (const app of hiddenTrayApps) void fetchIcon(app.path, app.name);
+	}, [showTrayPopup, hiddenTrayApps]);
+
+	useEffect(() => {
+		if (!showTrayPopup) {
+			setTrayTooltip(null);
+			return;
+		}
+		// Like Add App, the dock must temporarily become activatable or Windows
+		// keeps sending keys to the foreground app and Escape never arrives.
+		// The shared request counter keeps opening one popup while the other's
+		// cleanup is pending from handing focus back.
+		const request = ++popupFocusRequest.current;
+		trayPopupRef.current?.focus();
+		invoke("set_dock_keyboard_focus", { active: true })
+			.then(() => {
+				if (popupFocusRequest.current === request) trayPopupRef.current?.focus();
+			})
+			.catch(() => {});
+		const keydown = (event: KeyboardEvent) => {
+			if (event.key !== "Escape") return;
+			event.preventDefault();
+			closePopup();
+			trayButtonRef.current?.focus();
+		};
+		const mousedown = (event: MouseEvent) => {
+			if (
+				!trayPopupRef.current?.contains(event.target as Node) &&
+				!trayButtonRef.current?.contains(event.target as Node)
+			)
+				closePopup();
+		};
+		const blur = () => closePopup();
+		window.addEventListener("keydown", keydown);
+		window.addEventListener("blur", blur);
+		document.addEventListener("mousedown", mousedown, true);
+		return () => {
+			window.removeEventListener("keydown", keydown);
+			window.removeEventListener("blur", blur);
+			document.removeEventListener("mousedown", mousedown, true);
+			// StrictMode mounts effects twice; defer deactivation so a second
+			// mount cancels it before it hands focus back.
+			setTimeout(() => {
+				if (popupFocusRequest.current === request) {
+					invoke("set_dock_keyboard_focus", { active: false }).catch(() => {});
+				}
+			}, 0);
+		};
+	}, [showTrayPopup]);
 	// Only a deliberate icon hover dismisses Start. Once dismissed, the session
 	// belongs to the whole dock, including the gaps between icons and its popups.
-	const dockPopupRequested = !!contextMenu || showAddPopup || nativeMenuOpen;
+	const dockPopupRequested = !!contextMenu || popupOpen || nativeMenuOpen;
 	const dockHoverTarget =
 		hoveredApp !== null && (!startItem || hoveredApp !== itemKey(startItem)) ? hoveredApp : null;
 	const keepShellInteraction =
@@ -1938,6 +2145,40 @@ const Dock = memo(function Dock() {
 										{dockExtras.map((extra) => renderExtra(extra))}
 									</>
 								)}
+								{dockShowHiddenIcons && (
+									<motion.button
+										ref={trayButtonRef}
+										className="dock-icon-wrapper dock-tray-toggle"
+										type="button"
+										aria-label={t("dock.tray.title")}
+										aria-expanded={showTrayPopup}
+										aria-haspopup="dialog"
+										aria-controls={showTrayPopup ? "dock-tray-popup" : undefined}
+										onMouseEnter={() => setHoveredApp("tray-overflow")}
+										onMouseLeave={() => setHoveredApp(null)}
+										onClick={(event) => {
+											event.stopPropagation();
+											if (showTrayPopup) closePopup();
+											else {
+												closeMenu();
+												setShowAddPopup(false);
+												setHoveredApp(null);
+												setPreviewData(null);
+												setShowTrayPopup(true);
+											}
+										}}
+									>
+										<span className="tooltip">{t("dock.tray.title")}</span>
+										<motion.span
+											className="dock-icon"
+											variants={iconVariants}
+											animate={hoveredApp === "tray-overflow" ? "hover" : "idle"}
+											whileTap="tap"
+										>
+											<ChevronUp />
+										</motion.span>
+									</motion.button>
+								)}
 							</motion.div>
 						)}
 					</AnimatePresence>
@@ -2094,6 +2335,23 @@ const Dock = memo(function Dock() {
 									})()}
 								</>
 							)}
+							{!contextMenu.app.is_pinned &&
+								contextMenu.app.is_running &&
+								contextMenu.app.path !== "start" &&
+								!dockShowHiddenIcons &&
+								!!contextMenu.app.tray_ids?.length && (
+									<>
+										<div className="menu-divider" />
+										<div
+											className="menu-item"
+											onClick={() => toggleHiddenBackground(contextMenu.app!)}
+										>
+											{hiddenBackgroundPaths.includes(contextMenu.app.path.toLowerCase())
+												? t("dock.menu.showInBackground")
+												: t("dock.menu.hideInBackground")}
+										</div>
+									</>
+								)}
 							<div className="menu-divider" />
 							<div
 								className="menu-item"
@@ -2133,6 +2391,17 @@ const Dock = memo(function Dock() {
 									>
 										{t("dock.options.clearIconCache")}
 									</div>
+									{hiddenBackgroundPaths.length > 0 && (
+										<div
+											className="menu-item"
+											onClick={() => {
+												saveHiddenBackgroundPaths([]);
+												closeMenu();
+											}}
+										>
+											{t("dock.options.showHiddenBackground")}
+										</div>
+									)}
 									<div className="menu-divider" />
 									<div className="menu-item quit" onClick={() => invoke("quit_bloom")}>
 										{t("dock.options.quit")}
@@ -2234,6 +2503,17 @@ const Dock = memo(function Dock() {
 									>
 										{t("dock.options.clearIconCache")}
 									</div>
+									{hiddenBackgroundPaths.length > 0 && (
+										<div
+											className="menu-item"
+											onClick={() => {
+												saveHiddenBackgroundPaths([]);
+												closeMenu();
+											}}
+										>
+											{t("dock.options.showHiddenBackground")}
+										</div>
+									)}
 									<div className="menu-divider" />
 									<div className="menu-item quit" onClick={() => invoke("quit_bloom")}>
 										{t("dock.options.quit")}
@@ -2252,6 +2532,111 @@ const Dock = memo(function Dock() {
 				style={{ display: "none" }}
 				onChange={handleIconFileSelect}
 			/>
+
+			{showTrayPopup && trayTooltip && (
+				<span
+					className="tooltip tray-icon-tooltip"
+					role="tooltip"
+					style={{ zoom: scale, left: trayTooltip.left, top: trayTooltip.top }}
+				>
+					{trayTooltip.name}
+				</span>
+			)}
+
+			<AnimatePresence>
+				{showTrayPopup && (
+					<div
+						className="add-popup-anchor tray-popup-anchor"
+						style={{
+							zoom: scale,
+							// Tuck the card behind the pill like Add App so the seam reads
+							// as attached, instead of hovering above the dock.
+							bottom: popupBottom,
+							left: trayPopupLayout.left,
+							width: trayPopupWidth
+						}}
+					>
+						<motion.div
+							ref={trayPopupRef}
+							id="dock-tray-popup"
+							className="add-app-popup tray-popup"
+							role="dialog"
+							aria-label={t("dock.tray.title")}
+							tabIndex={-1}
+							style={{
+								transformOrigin: "bottom right",
+								maxHeight: Math.max(100, window.innerHeight / scale - popupBottom - 46)
+							}}
+							initial={{ opacity: 0, scaleY: 0 }}
+							animate={{ opacity: 1, scaleY: 1 }}
+							exit={{ opacity: 0, scaleY: 0, transition: { duration: 0.16, ease: "easeIn" } }}
+							transition={{
+								opacity: { duration: 0.15 },
+								scaleY: { type: "spring", stiffness: 300, damping: 28, mass: 0.9 }
+							}}
+							onClick={(event) => event.stopPropagation()}
+						>
+							<div
+								className="tray-popup-grid"
+								style={{ gridTemplateColumns: `repeat(${trayColumns}, minmax(0, 1fr))` }}
+							>
+								{hiddenTrayApps.flatMap((app) =>
+									app.tray_ids.map((trayId, index) => {
+										const name = trayIconLabel(app, index);
+										const fallbackIds = trayInteractionIds(app, trayId);
+										return (
+											<button
+												key={trayId}
+												type="button"
+												className="tray-popup-icon"
+												onMouseEnter={(event) => {
+													const rect = event.currentTarget.getBoundingClientRect();
+													setTrayTooltip({
+														name,
+														left: (rect.left + rect.width / 2) / scale,
+														top: rect.top / scale - 36
+													});
+												}}
+												onMouseLeave={() => setTrayTooltip(null)}
+												onBlur={() => setTrayTooltip(null)}
+												aria-label={
+													app.tray_ids.length > 1
+														? t("dock.tray.iconLabel", { name, index: index + 1 })
+														: name
+												}
+												onClick={() => {
+													closePopup();
+													void activateTrayApp(fallbackIds).catch(showActionError);
+												}}
+												onContextMenu={(event) => {
+													event.preventDefault();
+													event.stopPropagation();
+													void openTrayMenu(fallbackIds);
+												}}
+											>
+												{iconsRef.current[dockIconKey(app, isBrowserHost(app.path))] ? (
+													<img
+														src={iconsRef.current[dockIconKey(app, isBrowserHost(app.path))]}
+														alt=""
+														draggable={false}
+													/>
+												) : (
+													<span className="popup-app-initial">{app.name[0]}</span>
+												)}
+											</button>
+										);
+									})
+								)}
+							</div>
+							{hiddenTrayApps.length === 0 && (
+								<p className="popup-empty" role="status">
+									{t("dock.tray.empty")}
+								</p>
+							)}
+						</motion.div>
+					</div>
+				)}
+			</AnimatePresence>
 
 			<AnimatePresence>
 				{showAddPopup && (

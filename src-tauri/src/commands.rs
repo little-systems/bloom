@@ -36,8 +36,7 @@ pub fn set_dock_keyboard_focus(window: Window, active: bool) -> Result<(), Strin
     }
     let hwnd = window.hwnd().map_err(|e| e.to_string())?;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetWindowLongPtrW, IsWindow, SetForegroundWindow, SetWindowLongPtrW,
-        GWL_EXSTYLE, WS_EX_NOACTIVATE,
+        GetForegroundWindow, IsWindow, SetForegroundWindow, WS_EX_NOACTIVATE,
     };
     if active {
         DOCK_KEYBOARD_FOCUS.store(true, Ordering::Relaxed);
@@ -46,9 +45,8 @@ pub fn set_dock_keyboard_focus(window: Window, active: bool) -> Result<(), Strin
             if foreground != hwnd {
                 DOCK_PREVIOUS_FOREGROUND.store(foreground.0 as isize, Ordering::Relaxed);
             }
-            let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style & !(WS_EX_NOACTIVATE.0 as isize));
         }
+        crate::utils::update_window_ex_style(hwnd, |style| style & !WS_EX_NOACTIVATE.0);
         crate::utils::set_click_through(hwnd, false);
         window.set_focus().map_err(|e| e.to_string())?;
         unsafe {

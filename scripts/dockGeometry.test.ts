@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { dockOverlapSpan, popupInputRect } from "../src/dockGeometry";
+import { dockOverlapSpan, menuInputRect, popupInputRect } from "../src/dockGeometry";
 
 test("smart overlap follows natural content, independently of pill and preview animation", () => {
 	// At 150% Bloom scale the same small window still intersects the expanded
@@ -53,4 +53,28 @@ test("Add App popup follows Bloom zoom and high-resolution layouts", () => {
 			{ x: 0, y: 100.6, width: 1920, height: 440.4 }
 		)
 	).toEqual({ x: 10, y: 101, width: 360, height: 440 });
+});
+
+test("context menu input covers the open submenu", () => {
+	// An unpinned app's menu is short: the submenu grows upward from the
+	// Bloom Options row, so its top item reaches above the menu's own box.
+	const menu = { x: 1000, y: 600, width: 180, height: 192 };
+	expect(menuInputRect(menu, { x: 1173, y: 566, width: 154, height: 151 })).toEqual({
+		x: 1000,
+		y: 566,
+		width: 327,
+		height: 226
+	});
+
+	// At 150% Bloom zoom the submenu reaches past a fixed 160 CSS px allowance.
+	expect(
+		menuInputRect(
+			{ x: 900, y: 500, width: 270, height: 288 },
+			{ x: 1159.5, y: 449.75, width: 231, height: 226.5 }
+		)
+	).toEqual({ x: 900, y: 450, width: 491, height: 338 });
+
+	// A closed or hidden submenu leaves the menu's own box.
+	expect(menuInputRect(menu, null)).toEqual(menu);
+	expect(menuInputRect(menu, { x: 0, y: 0, width: 0, height: 0 })).toEqual(menu);
 });

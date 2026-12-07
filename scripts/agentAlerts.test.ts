@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 import {
 	agentAlertReducer as reduce,
+	agentSessions,
+	shouldHoldSoleUnread,
+	unreadSessions,
 	EMPTY_ALERTS,
 	AGENT_ACTIVITIES,
 	agentActivityWidth,
@@ -9,8 +12,12 @@ import {
 	type AlertState
 } from "../src/agentAlerts";
 
-const alert = (session: string, kind: AgentAlert["kind"] = "ready"): AgentAlert => ({
-	agent: "claude",
+const alert = (
+	session: string,
+	kind: AgentAlert["kind"] = "ready",
+	agent: AgentAlert["agent"] = "claude"
+): AgentAlert => ({
+	agent,
 	project: "bloom",
 	session,
 	kind
@@ -19,20 +26,26 @@ const receive = (
 	state: AlertState,
 	session: string,
 	kind: AgentAlert["kind"] = "ready",
-	now = 1000
-) => reduce(state, { type: "receive", alert: alert(session, kind), now });
+	now = 1000,
+	agent: AgentAlert["agent"] = "claude"
+) => reduce(state, { type: "receive", alert: alert(session, kind, agent), now });
 
-test("attention takes priority while all other sessions remain queued", () => {
+test("attention takes priority while ready sessions stay available", () => {
 	let state = receive(EMPTY_ALERTS, "ready");
 	state = receive(state, "approval", "attention");
 	state = reduce(state, { type: "present", now: 1001 });
 	expect(state.active?.session).toBe("approval");
 	state = reduce(state, { type: "finish" });
 	expect(state.entries.find((e) => e.session === "approval")?.shown).toBe(true);
+	expect(state.entries.find((e) => e.session === "approval")?.unread).toBe(true);
 	state = reduce(state, { type: "present", now: 1002 });
 	expect(state.active?.session).toBe("ready");
 	state = reduce(state, { type: "finish" });
-	expect(state.entries.map((e) => e.session)).toEqual(["approval"]);
+	expect(state.entries.map((e) => e.session).sort()).toEqual(["approval", "ready"]);
+	expect(state.entries.every((e) => e.unread)).toBe(true);
+	// Finished responses are not presented again; they remain in the queue.
+	state = reduce(state, { type: "present", now: 1003 });
+	expect(state.active).toBeNull();
 });
 
 test("a resumed session removes its active alert and attention badge", () => {
@@ -61,11 +74,12 @@ test("duplicate hooks do not requeue alerts and queues stay bounded", () => {
 	expect(state.entries).toHaveLength(12);
 });
 
-test("stale badges expire and replayed badges can be dismissed", () => {
+test("stale badges expire and focused badges can be dismissed", () => {
 	let state = receive(EMPTY_ALERTS, "s1", "attention");
 	state = reduce(state, { type: "present", now: 1001 });
 	state = reduce(state, { type: "finish" });
-	state = reduce(state, { type: "replay", entry: state.entries[0] });
+	state = reduce(state, { type: "focus", entry: state.entries[0] });
+	expect(state.active?.session).toBe("s1");
 	expect(reduce(state, { type: "dismiss", entry: state.entries[0] })).toEqual(EMPTY_ALERTS);
 	expect(reduce(state, { type: "prune", now: 601_000 })).toEqual(EMPTY_ALERTS);
 });
@@ -87,7 +101,38 @@ test("working stays visible beyond ten minutes and tool updates preserve the tim
 	expect(state.active?.kind).toBe("ready");
 	expect(state.active?.started).toBe(1000);
 	state = reduce(state, { type: "finish" });
-	expect(state).toEqual(EMPTY_ALERTS);
+	expect(state.active).toBeNull();
+	expect(state.entries[0].kind).toBe("ready");
+	expect(state.entries[0].shown).toBe(true);
+	expect(state.entries[0].unread).toBe(true);
+	expect(state.entries[0].started).toBe(1000);
+});
+
+test("a finished response stays available until it is focused or expires", () => {
+	let state = receive(EMPTY_ALERTS, "s1", "working", 1000);
+	state = reduce(state, { type: "present", now: 1001 });
+	state = receive(state, "s1", "ready", 2000);
+	state = reduce(state, { type: "finish" });
+	expect(state.entries[0].unread).toBe(true);
+	state = reduce(state, { type: "focus", entry: state.entries[0] });
+	expect(state.active?.session).toBe("s1");
+	expect(state.entries[0].unread).toBe(false);
+	state = reduce(state, { type: "finish" });
+	expect(state.active).toBeNull();
+	expect(state.entries[0].unread).toBe(false);
+	expect(reduce(state, { type: "prune", now: 602_001 })).toEqual(EMPTY_ALERTS);
+});
+
+test("attention remains unread after focusing while a ready response clears", () => {
+	let state = receive(EMPTY_ALERTS, "approval", "attention");
+	state = reduce(state, { type: "present", now: 1001 });
+	state = reduce(state, { type: "finish" });
+	state = reduce(state, { type: "focus", entry: state.entries[0] });
+	expect(state.entries[0].unread).toBe(true);
+	state = receive(state, "ready", "ready", 2000);
+	state = reduce(state, { type: "focus", entry: state.entries.find((e) => e.session === "ready")! });
+	expect(state.entries.find((e) => e.session === "ready")?.unread).toBe(false);
+	expect(state.entries.find((e) => e.session === "approval")?.unread).toBe(true);
 });
 
 test("attention preempts a working session and other work returns after dismissal", () => {
@@ -113,40 +158,94 @@ test("approval resume continues the same elapsed time and the next turn resets i
 	expect(state.entries[0].started).toBe(30_000);
 });
 
+test("a ready response survives its process exiting, while interrupted work is removed", () => {
+	let state = receive(EMPTY_ALERTS, "finished", "ready", 1000);
+	state = receive(state, "finished", "stopped", 3000);
+	expect(state.entries).toHaveLength(1);
+	expect(state.entries[0]).toMatchObject({ kind: "ready", ended: true, unread: true });
+	state = receive(state, "interrupted", "working", 4000);
+	state = receive(state, "interrupted", "stopped", 5000);
+	expect(state.entries.map((e) => e.session)).toEqual(["finished"]);
+});
+
+test("sessions are ordered by urgency and unread sessions can be isolated", () => {
+	let state = receive(EMPTY_ALERTS, "working", "working", 1000);
+	state = receive(state, "ready", "ready", 2000);
+	state = receive(state, "approval", "attention", 3000);
+	state = receive(state, "error", "error", 4000);
+	expect(agentSessions(state.entries).map((e) => e.session)).toEqual([
+		"approval",
+		"error",
+		"ready",
+		"working"
+	]);
+	expect(unreadSessions(state.entries).map((e) => e.session)).toEqual([
+		"approval",
+		"error",
+		"ready"
+	]);
+});
+
+test("a sole unread session holds the pill until it is focused", () => {
+	let state = receive(EMPTY_ALERTS, "s1", "ready");
+	state = reduce(state, { type: "present", now: 1001 });
+	expect(shouldHoldSoleUnread(state.entries, state.active)).toBe(true);
+	state = reduce(state, { type: "focus", entry: state.entries[0] });
+	expect(shouldHoldSoleUnread(state.entries, state.active)).toBe(false);
+
+	let attention = receive(EMPTY_ALERTS, "s1", "attention");
+	attention = reduce(attention, { type: "present", now: 1001 });
+	expect(shouldHoldSoleUnread(attention.entries, attention.active)).toBe(true);
+	attention = reduce(attention, { type: "focus", entry: attention.entries[0] });
+	expect(shouldHoldSoleUnread(attention.entries, attention.active)).toBe(true);
+
+	let two = receive(EMPTY_ALERTS, "s1", "ready");
+	two = receive(two, "s2", "working", 2000);
+	expect(shouldHoldSoleUnread(two.entries, two.active)).toBe(false);
+
+	const historical = {
+		...alert("old"),
+		started: 1,
+		received: 2,
+		shown: true,
+		unread: false,
+		ended: true
+	};
+	const current = {
+		...alert("current"),
+		started: 3,
+		received: 4,
+		shown: false,
+		unread: true
+	};
+	expect(shouldHoldSoleUnread([historical, current], current)).toBe(true);
+});
+
+test("focusing a ready session does not move it in the list", () => {
+	let state = receive(EMPTY_ALERTS, "ready", "ready", 1000);
+	state = receive(state, "work", "working", 2000);
+	expect(agentSessions(state.entries).map((e) => e.session)).toEqual(["ready", "work"]);
+	state = reduce(state, {
+		type: "focus",
+		entry: state.entries.find((entry) => entry.session === "ready")!
+	});
+	expect(state.entries.find((entry) => entry.session === "ready")?.unread).toBe(false);
+	expect(agentSessions(state.entries).map((e) => e.session)).toEqual(["ready", "work"]);
+});
+
 test("elapsed time uses total minutes and never goes negative", () => {
 	expect(formatAgentElapsed(1000, 0)).toBe("0:00");
 	expect(formatAgentElapsed(1000, 66_000)).toBe("1:05");
 	expect(formatAgentElapsed(1000, 3_662_000)).toBe("61:01");
 });
 
-
-test("automatic approval checks stay working and keep the turn duration", () => {
-	let state = receive(EMPTY_ALERTS, "s1", "working", 1000);
-	state = reduce(state, { type: "present", now: 1001 });
-	state = reduce(state, {
-		type: "receive",
-		alert: { ...alert("s1", "working"), activity: "working" },
-		now: 5000
-	});
-	expect(state.active?.kind).toBe("working");
-	expect(state.active?.activity).toBe("working");
-	expect(state.active?.started).toBe(1000);
-	expect(state.entries.some(entry => entry.kind === "attention")).toBe(false);
-	state = receive(state, "s1", "working", 20_000);
-	expect(state.active?.started).toBe(1000);
+test("activity width leaves room for the control and elapsed time", () => {
+	expect(agentActivityWidth(28, 84, 34)).toBe(240);
+	expect(agentActivityWidth(28, 120, 34)).toBe(246);
+	expect(agentActivityWidth(20, 0, 34)).toBe(240);
+	expect(agentActivityWidth(100, 400, 100)).toBe(456);
+	expect(agentActivityWidth(20, 0, 200)).toBe(284);
 });
-
-
-test("activity width groups logo and status with a gap before duration", () => {
-	expect(agentActivityWidth(50, 34)).toBe(224);
-	expect(agentActivityWidth(90, 34)).toBe(224);
-	for (const [status, duration] of [[50, 34], [120, 34], [120, 48]]) {
-		const gap = agentActivityWidth(status, duration) - 32 - 20 - 8 - status - duration;
-		expect(gap).toBeGreaterThanOrEqual(24);
-	}
-	expect(agentActivityWidth(120, 48)).toBe(agentActivityWidth(120, 34) + 14);
-});
-
 
 test("approval labels stay neutral for current and older installed Codex hooks", () => {
 	expect(AGENT_ACTIVITIES.working).toBe("Working");
@@ -156,14 +255,22 @@ test("approval labels stay neutral for current and older installed Codex hooks",
 test("a manual approval pause stays neutral without inventing an attention event", () => {
 	let state = receive(EMPTY_ALERTS, "s1", "working", 1000);
 	state = reduce(state, { type: "present", now: 1001 });
-	state = reduce(state, { type: "receive", alert: { ...alert("s1", "working"), activity: "working" }, now: 5000 });
+	state = reduce(state, {
+		type: "receive",
+		alert: { ...alert("s1", "working"), activity: "working" },
+		now: 5000
+	});
 	state = reduce(state, { type: "prune", now: 65_000 });
 	expect(state.active?.activity).toBe("working");
 	expect(state.active?.started).toBe(1000);
-	expect(state.entries.some(entry => entry.kind === "attention")).toBe(false);
+	expect(state.entries.some((entry) => entry.kind === "attention")).toBe(false);
 	// The hooks cannot observe the accept decision or execution start. The next
 	// event is tool completion, which returns the status to Thinking.
-	state = reduce(state, { type: "receive", alert: { ...alert("s1", "working"), activity: "thinking" }, now: 70_000 });
+	state = reduce(state, {
+		type: "receive",
+		alert: { ...alert("s1", "working"), activity: "thinking" },
+		now: 70_000
+	});
 	expect(state.active?.activity).toBe("thinking");
 	expect(state.active?.started).toBe(1000);
 	state = receive(state, "s1", "ready", 80_000);
@@ -193,5 +300,6 @@ test("a session whose agent exited stops holding the notch after another finishe
 	expect(state.active).toBeNull();
 	state = reduce(state, { type: "present", now: 7001 });
 	expect(state.active).toBeNull();
-	expect(state.entries).toHaveLength(0);
+	// The live session's ready result is retained for review.
+	expect(state.entries.map((e) => e.session)).toEqual(["live"]);
 });

@@ -7,6 +7,7 @@ import {
 	EyeOff,
 	Circle,
 	Layers,
+	ChevronUp,
 	Columns2,
 	Maximize2,
 	Keyboard,
@@ -113,6 +114,8 @@ interface DockTabProps {
 	dockPreviewEnabled: boolean;
 	toggleDockPreview: () => void;
 	dockShowBackgroundApps: boolean;
+	dockShowHiddenIcons: boolean;
+	toggleDockShowHiddenIcons: () => void;
 	toggleDockShowBackgroundApps: () => void;
 	dockIconOnly: boolean;
 	toggleDockIconOnly: () => void;
@@ -151,6 +154,8 @@ export function DockTab({
 	dockPreviewEnabled,
 	toggleDockPreview,
 	dockShowBackgroundApps,
+	dockShowHiddenIcons,
+	toggleDockShowHiddenIcons,
 	toggleDockShowBackgroundApps,
 	dockIconOnly,
 	toggleDockIconOnly,
@@ -275,6 +280,22 @@ export function DockTab({
 									aria-label={t("ui.dockTab.showBackgroundApps")}
 									checked={dockShowBackgroundApps}
 									onChange={toggleDockShowBackgroundApps}
+								/>
+								<span className="slider"></span>
+							</label>
+						</SettingRow>
+
+						<SettingRow
+							icon={ChevronUp}
+							label={t("settings.dock.showHiddenIcons")}
+							desc={t("settings.dock.showHiddenIconsDesc")}
+						>
+							<label className="toggle-switch">
+								<input
+									type="checkbox"
+									aria-label={t("settings.dock.showHiddenIcons")}
+									checked={dockShowHiddenIcons}
+									onChange={toggleDockShowHiddenIcons}
 								/>
 								<span className="slider"></span>
 							</label>
