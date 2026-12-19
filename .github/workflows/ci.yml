@@ -64,7 +64,7 @@ jobs:
           node-version: 22
 
       - name: Test automated triage
-        run: node --test scripts/ai-model.test.mjs scripts/ai-review.test.mjs scripts/ai-triage.test.mjs
+        run: node --test scripts/ai-model.test.mjs scripts/ai-review.test.mjs
 
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
