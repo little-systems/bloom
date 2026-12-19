@@ -1392,6 +1392,85 @@ pub(crate) fn shell_app_name(aumid: &str) -> Option<String> {
 /// Resolves the icon of a shell application id (Store/UWP/packaged PWA) through
 /// `shell:AppsFolder`. `SHGetFileInfoW` cannot handle these; `IShellItemImageFactory` can.
 fn icon_from_aumid(aumid: &str) -> Option<String> {
+    let id = aumid.trim().trim_start_matches("shell:AppsFolder\\");
+    if id.is_empty() {
+        return None;
+    }
+    shell_item_icon(&format!("shell:AppsFolder\\{}", id), false)
+}
+
+/// Width and height of the area of a 32-bit bitmap that has any opacity, or
+/// `None` when the bitmap can't be read or is fully transparent.
+unsafe fn opaque_extent(hbitmap: windows::Win32::Graphics::Gdi::HBITMAP) -> Option<(i32, i32)> {
+    use windows::Win32::Graphics::Gdi::{
+        CreateCompatibleDC, DeleteDC, GetDIBits, GetObjectW, BITMAP, BITMAPINFO, BITMAPINFOHEADER,
+        BI_RGB, DIB_RGB_COLORS,
+    };
+
+    let mut bitmap = BITMAP::default();
+    if GetObjectW(
+        hbitmap.into(),
+        std::mem::size_of::<BITMAP>() as i32,
+        Some(&mut bitmap as *mut BITMAP as *mut _),
+    ) == 0
+    {
+        return None;
+    }
+    let (width, height) = (bitmap.bmWidth, bitmap.bmHeight.abs());
+    if width <= 0 || height <= 0 {
+        return None;
+    }
+
+    let mut info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width,
+            biHeight: -height,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut pixels = vec![0u8; (width * height * 4) as usize];
+    let dc = CreateCompatibleDC(None);
+    let rows = GetDIBits(
+        dc,
+        hbitmap,
+        0,
+        height as u32,
+        Some(pixels.as_mut_ptr() as *mut _),
+        &mut info,
+        DIB_RGB_COLORS,
+    );
+    let _ = DeleteDC(dc);
+    if rows == 0 {
+        return None;
+    }
+
+    let (mut left, mut top, mut right, mut bottom) = (width, height, -1, -1);
+    for y in 0..height {
+        for x in 0..width {
+            if pixels[((y * width + x) * 4 + 3) as usize] != 0 {
+                left = left.min(x);
+                right = right.max(x);
+                top = top.min(y);
+                bottom = bottom.max(y);
+            }
+        }
+    }
+    if right < 0 {
+        return None;
+    }
+    Some((right - left + 1, bottom - top + 1))
+}
+
+/// Renders a shell item's icon (an app id or a file path) at 256x256 through
+/// `IShellItemImageFactory`. With `require_large`, a file that only has small
+/// icons returns `None` instead: the shell draws its small icon in the middle
+/// of the 256 px canvas, which would show up as a dot in the dock.
+fn shell_item_icon(parsing_name: &str, require_large: bool) -> Option<String> {
     unsafe {
         use windows::Win32::Foundation::SIZE;
         use windows::Win32::UI::Shell::{
@@ -1399,12 +1478,6 @@ fn icon_from_aumid(aumid: &str) -> Option<String> {
             SIIGBF_ICONONLY,
         };
 
-        let id = aumid.trim().trim_start_matches("shell:AppsFolder\\");
-        if id.is_empty() {
-            return None;
-        }
-
-        let parsing_name = format!("shell:AppsFolder\\{}", id);
         let wide: Vec<u16> = parsing_name
             .encode_utf16()
             .chain(std::iter::once(0))
@@ -1418,6 +1491,10 @@ fn icon_from_aumid(aumid: &str) -> Option<String> {
             .or_else(|_| factory.GetImage(size, SIIGBF_BIGGERSIZEOK))
             .ok()?;
         if hbitmap.0.is_null() {
+            return None;
+        }
+        if require_large && !opaque_extent(hbitmap).is_some_and(|(w, h)| w.max(h) > 128) {
+            let _ = windows::Win32::Graphics::Gdi::DeleteObject(hbitmap.into());
             return None;
         }
 
@@ -1784,6 +1861,11 @@ fn image_size_score(path: &std::path::Path) -> u64 {
 
 static LAST_ICON_SAVE_REQUEST: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 
+/// Icons are cached as 256 px renders. The file name is versioned so caches
+/// from builds that stored 32 px icons are not reused.
+const ICON_CACHE_FILE: &str = "icons_cache_v2.json";
+const LEGACY_ICON_CACHE_FILE: &str = "icons_cache.json";
+
 pub fn schedule_icon_cache_save(app: AppHandle) {
     let now = crate::utils::get_now_ms();
     LAST_ICON_SAVE_REQUEST.store(now, Ordering::Relaxed);
@@ -1793,7 +1875,7 @@ pub fn schedule_icon_cache_save(app: AppHandle) {
         let last = LAST_ICON_SAVE_REQUEST.load(Ordering::Relaxed);
         if now == last || crate::utils::get_now_ms() - last >= 950 {
             if let Ok(dir) = app.path().app_config_dir() {
-                let cache_path = dir.join("icons_cache.json");
+                let cache_path = dir.join(ICON_CACHE_FILE);
                 if let Some(c) = crate::state::ICON_CACHE.get() {
                     let snapshot = if let Ok(lock) = c.lock() {
                         serde_json::to_string(&*lock).unwrap_or_default()
@@ -1818,10 +1900,20 @@ pub async fn get_app_icon(
     path: String,
     name: Option<String>,
     hwnd: Option<isize>,
+    large: Option<bool>,
 ) -> Result<Option<String>, String> {
     let cache_dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    let cache_path = cache_dir.join("icons_cache.json");
+    let cache_path = cache_dir.join(ICON_CACHE_FILE);
     let cache_key = get_cache_key(&path, name.as_deref());
+    // Only the dock asks for 256 px file icons; the tray popup and other lists
+    // keep the shell's 32 px icon, which every app provides. The two are cached
+    // separately because the same exe can show in both.
+    let large = large.unwrap_or(false);
+    let memo_key = if large {
+        format!("{cache_key}|256")
+    } else {
+        cache_key.clone()
+    };
 
     // Strategy 0: Check for custom icon first
     let custom_icons_dir = cache_dir.join("custom_icons");
@@ -1835,6 +1927,8 @@ pub async fn get_app_icon(
     }
 
     let cache = ICON_CACHE.get_or_init(|| {
+        // The pre-v2 cache holds the old 32 px icons; drop it so they are re-extracted.
+        let _ = std::fs::remove_file(cache_dir.join(LEGACY_ICON_CACHE_FILE));
         let mut map = std::collections::HashMap::new();
         if let Ok(content) = std::fs::read_to_string(&cache_path) {
             if let Ok(existing) =
@@ -1848,7 +1942,7 @@ pub async fn get_app_icon(
 
     // Strategy 1: Check persistent in-memory cache
     if let Ok(c) = cache.lock() {
-        if let Some(icon) = c.get(&cache_key) {
+        if let Some(icon) = c.get(&memo_key) {
             return Ok(Some(icon.clone()));
         }
     }
@@ -1904,7 +1998,7 @@ pub async fn get_app_icon(
 
         if let Some(base64) = result {
             if let Ok(mut c) = cache.lock() {
-                c.insert(cache_key.clone(), base64.clone());
+                c.insert(memo_key.clone(), base64.clone());
             }
             schedule_icon_cache_save(app);
             return Ok(Some(base64));
@@ -1979,7 +2073,7 @@ pub async fn get_app_icon(
 
         if let Some(base64) = result {
             if let Ok(mut c) = cache.lock() {
-                c.insert(cache_key.clone(), base64.clone());
+                c.insert(memo_key.clone(), base64.clone());
             }
             schedule_icon_cache_save(app);
             return Ok(Some(base64));
@@ -1988,7 +2082,7 @@ pub async fn get_app_icon(
 
     // Strategy 4: Extract icon from file path
     let path_clone = path.clone();
-    let ck_clone = cache_key.clone();
+    let ck_clone = memo_key.clone();
     let file_icon = tauri::async_runtime::spawn_blocking(move || unsafe {
         use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
         use windows::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON};
@@ -2028,6 +2122,13 @@ pub async fn get_app_icon(
                 if let Some(aumid) = extract_arg(&args, "shell:AppsFolder\\") {
                     icon_data = icon_from_aumid(&aumid);
                 }
+            }
+
+            // A 256 px icon stays sharp when the dock is scaled above 100%;
+            // SHGetFileInfoW's large icon is only 32x32 and stays as the fallback,
+            // also for exes that have no icon larger than that.
+            if large && icon_data.is_none() {
+                icon_data = shell_item_icon(&actual_path, true);
             }
 
             if icon_data.is_none() {
@@ -2215,7 +2316,7 @@ pub async fn load_pinned_apps(app: AppHandle) -> Vec<AppInfo> {
 #[tauri::command]
 pub async fn clear_icon_cache(app: AppHandle) -> Result<(), String> {
     let cache_dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    let cache_path = cache_dir.join("icons_cache.json");
+    let cache_path = cache_dir.join(ICON_CACHE_FILE);
     let _ = std::fs::remove_file(&cache_path);
     if let Some(c) = ICON_CACHE.get() {
         if let Ok(mut lock) = c.lock() {
