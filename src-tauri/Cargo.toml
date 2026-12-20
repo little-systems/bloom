@@ -26,6 +26,7 @@ serde_json = "1"
 windows-core = "0.62"
 windows-collections = "0.3"
 windows = { version = "0.62", features = [
+	"Wdk_System_SystemInformation",
 	"Win32_UI_Input_KeyboardAndMouse",
 	"Win32_UI_Shell",
 	"Win32_UI_Shell_Common",

@@ -2966,8 +2966,14 @@ pub fn set_volume(volume: f32) {
     }
 }
 
-/// Full path of a running process, or `None` when it can't be opened.
+/// Full path of a running process. A process this user can't open (one
+/// running elevated or as a service, such as NVIDIA's tray host, #476) is
+/// looked up in the system's process list instead. `None` when neither works.
 pub(crate) unsafe fn process_image_path(pid: u32) -> Option<String> {
+    opened_process_image_path(pid).or_else(|| listed_process_image_path(pid))
+}
+
+unsafe fn opened_process_image_path(pid: u32) -> Option<String> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{
         OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
@@ -2986,6 +2992,109 @@ pub(crate) unsafe fn process_image_path(pid: u32) -> Option<String> {
     let _ = CloseHandle(handle);
     res.ok()?;
     Some(String::from_utf16_lossy(&buf[..size as usize]))
+}
+
+/// A process's image path from the system's process list
+/// (`SystemProcessIdInformation`), which needs no handle to the process. The
+/// kernel names the file by its device (`\Device\HarddiskVolume3\...`);
+/// that is mapped back to a drive letter.
+unsafe fn listed_process_image_path(pid: u32) -> Option<String> {
+    use windows::Wdk::System::SystemInformation::{
+        NtQuerySystemInformation, SYSTEM_INFORMATION_CLASS,
+    };
+
+    #[repr(C)]
+    struct UnicodeString {
+        length: u16,
+        maximum_length: u16,
+        buffer: *mut u16,
+    }
+    #[repr(C)]
+    struct SystemProcessIdInformation {
+        process_id: usize,
+        image_name: UnicodeString,
+    }
+    const SYSTEM_PROCESS_ID_INFORMATION: SYSTEM_INFORMATION_CLASS = SYSTEM_INFORMATION_CLASS(88);
+
+    if pid == 0 {
+        return None;
+    }
+    // The longest path a UNICODE_STRING can hold.
+    let mut buffer = vec![0u16; (u16::MAX / 2) as usize];
+    let mut info = SystemProcessIdInformation {
+        process_id: pid as usize,
+        image_name: UnicodeString {
+            length: 0,
+            maximum_length: (buffer.len() * 2) as u16,
+            buffer: buffer.as_mut_ptr(),
+        },
+    };
+    let status = NtQuerySystemInformation(
+        SYSTEM_PROCESS_ID_INFORMATION,
+        &mut info as *mut SystemProcessIdInformation as *mut std::ffi::c_void,
+        std::mem::size_of::<SystemProcessIdInformation>() as u32,
+        std::ptr::null_mut(),
+    );
+    if status.is_err() || info.image_name.length == 0 {
+        return None;
+    }
+    let nt_path = String::from_utf16_lossy(&buffer[..info.image_name.length as usize / 2]);
+    // Tray polls look up every window, so the drive map is reused briefly.
+    type DriveMap = Vec<(String, String)>;
+    static DEVICES: std::sync::Mutex<Option<(std::time::Instant, DriveMap)>> =
+        std::sync::Mutex::new(None);
+    let mut cached = DEVICES.lock().ok()?;
+    if cached
+        .as_ref()
+        .is_none_or(|(at, _)| at.elapsed() > std::time::Duration::from_secs(10))
+    {
+        *cached = Some((std::time::Instant::now(), dos_devices()));
+    }
+    dos_path_from_device_path(&nt_path, &cached.as_ref()?.1)
+}
+
+/// Each drive letter with the device it maps to (`C:` → `\Device\HarddiskVolume3`).
+unsafe fn dos_devices() -> Vec<(String, String)> {
+    use windows::Win32::Storage::FileSystem::QueryDosDeviceW;
+    let mut devices = Vec::new();
+    let mut target = vec![0u16; 1024];
+    for letter in b'A'..=b'Z' {
+        let drive = format!("{}:", letter as char);
+        let wide: Vec<u16> = drive.encode_utf16().chain(std::iter::once(0)).collect();
+        let len = QueryDosDeviceW(windows::core::PCWSTR(wide.as_ptr()), Some(&mut target));
+        if len == 0 {
+            continue;
+        }
+        // The first of the NUL-separated targets is the current one.
+        let first = target[..len as usize]
+            .split(|&c| c == 0)
+            .next()
+            .unwrap_or_default();
+        if !first.is_empty() {
+            devices.push((drive, String::from_utf16_lossy(first)));
+        }
+    }
+    devices
+}
+
+/// A kernel device path as a Win32 path, given the drive letters' devices.
+/// Network paths (`\Device\Mup\server\share`) become UNC paths.
+fn dos_path_from_device_path(nt_path: &str, devices: &[(String, String)]) -> Option<String> {
+    let starts_with = |path: &str, prefix: &str| {
+        path.as_bytes().get(prefix.len()) == Some(&b'\\')
+            && path
+                .get(..prefix.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+    };
+    for (drive, device) in devices {
+        if starts_with(nt_path, device) {
+            return Some(format!("{drive}{}", &nt_path[device.len()..]));
+        }
+    }
+    if starts_with(nt_path, "\\Device\\Mup") {
+        return Some(format!("\\{}", &nt_path["\\Device\\Mup".len()..]));
+    }
+    None
 }
 
 /// The name an app goes by in the Start menu, from the installed-apps scan:
@@ -4767,5 +4876,49 @@ mod preview_title_tests {
     fn falls_back_to_the_app_name_for_untitled_windows() {
         assert_eq!(preview_title("", "Microsoft Word"), "Microsoft Word");
         assert_eq!(preview_title("   ", "Microsoft Word"), "Microsoft Word");
+    }
+}
+
+#[cfg(test)]
+mod process_path_tests {
+    use super::{dos_path_from_device_path, listed_process_image_path};
+
+    #[test]
+    fn maps_a_device_path_to_its_drive() {
+        let devices = vec![
+            ("C:".to_string(), r"\Device\HarddiskVolume3".to_string()),
+            ("D:".to_string(), r"\Device\HarddiskVolume12".to_string()),
+        ];
+        assert_eq!(
+            dos_path_from_device_path(
+                r"\Device\HarddiskVolume3\Windows\System32\DriverStore\NVDisplay.Container.exe",
+                &devices
+            ),
+            Some(r"C:\Windows\System32\DriverStore\NVDisplay.Container.exe".into())
+        );
+        // Volume3 must not claim Volume12's paths.
+        assert_eq!(
+            dos_path_from_device_path(r"\Device\HarddiskVolume12\Games\game.exe", &devices),
+            Some(r"D:\Games\game.exe".into())
+        );
+        assert_eq!(
+            dos_path_from_device_path(r"\Device\Mup\server\share\app.exe", &devices),
+            Some(r"\\server\share\app.exe".into())
+        );
+        assert_eq!(
+            dos_path_from_device_path(r"\Device\HarddiskVolume9\ü.exe", &devices),
+            None
+        );
+    }
+
+    #[test]
+    fn finds_a_process_path_without_opening_it() {
+        let own = std::env::current_exe().unwrap();
+        let listed = unsafe { listed_process_image_path(std::process::id()) }.unwrap();
+        assert!(
+            listed.eq_ignore_ascii_case(&own.to_string_lossy()),
+            "{listed} != {}",
+            own.display()
+        );
     }
 }
