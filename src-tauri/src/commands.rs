@@ -1280,6 +1280,13 @@ pub async fn focus_app_windows(app: AppHandle, hwnds: Vec<isize>) {
     .unwrap_or_default();
 }
 
+/// The resolved-icon cache in the config folder. Version 2 dropped icons
+/// resolved before windows' own and relaunch icons took precedence over their
+/// class icon, which had cached helper programs' icons (VSCodium's for
+/// Windhawk) for good.
+const ICON_CACHE_FILE: &str = "icons_cache_v2.json";
+const OLD_ICON_CACHE_FILES: &[&str] = &["icons_cache.json"];
+
 fn get_cache_key(path: &str, name: Option<&str>) -> String {
     let path_lc = path.to_lowercase();
     let name_lc = name.map(|n| n.to_lowercase()).unwrap_or_default();
@@ -1816,7 +1823,7 @@ pub fn schedule_icon_cache_save(app: AppHandle) {
         let last = LAST_ICON_SAVE_REQUEST.load(Ordering::Relaxed);
         if now == last || crate::utils::get_now_ms() - last >= 950 {
             if let Ok(dir) = app.path().app_config_dir() {
-                let cache_path = dir.join("icons_cache.json");
+                let cache_path = dir.join(ICON_CACHE_FILE);
                 if let Some(c) = crate::state::ICON_CACHE.get() {
                     let snapshot = if let Ok(lock) = c.lock() {
                         serde_json::to_string(&*lock).unwrap_or_default()
@@ -1843,7 +1850,7 @@ pub async fn get_app_icon(
     hwnd: Option<isize>,
 ) -> Result<Option<String>, String> {
     let cache_dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    let cache_path = cache_dir.join("icons_cache.json");
+    let cache_path = cache_dir.join(ICON_CACHE_FILE);
     let cache_key = get_cache_key(&path, name.as_deref());
 
     // Strategy 0: Check for custom icon first
@@ -1858,6 +1865,9 @@ pub async fn get_app_icon(
     }
 
     let cache = ICON_CACHE.get_or_init(|| {
+        for old in OLD_ICON_CACHE_FILES {
+            let _ = std::fs::remove_file(cache_dir.join(old));
+        }
         let mut map = std::collections::HashMap::new();
         if let Ok(content) = std::fs::read_to_string(&cache_path) {
             if let Ok(existing) =
@@ -1942,8 +1952,8 @@ pub async fn get_app_icon(
                 CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED,
             };
             use windows::Win32::UI::WindowsAndMessaging::{
-                GetClassLongPtrW, SendMessageTimeoutW, GCLP_HICON, ICON_BIG, SMTO_ABORTIFHUNG,
-                WM_GETICON,
+                GetClassLongPtrW, SendMessageTimeoutW, GCLP_HICON, ICON_BIG, ICON_SMALL2,
+                SMTO_ABORTIFHUNG, WM_GETICON,
             };
 
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -1960,32 +1970,41 @@ pub async fn get_app_icon(
 
             let h_hwnd = HWND(h as *mut _);
 
-            let mut h_icon = windows::Win32::UI::WindowsAndMessaging::HICON(GetClassLongPtrW(
-                h_hwnd, GCLP_HICON,
-            )
-                as *mut _);
-            if h_icon.is_invalid() {
-                h_icon = windows::Win32::UI::WindowsAndMessaging::HICON(GetClassLongPtrW(
-                    h_hwnd,
-                    windows::Win32::UI::WindowsAndMessaging::GCL_HICON,
-                )
-                    as *mut _);
+            // The icon the window names for the taskbar comes first: apps whose
+            // window belongs to a helper process (Windhawk runs in VSCodium.exe)
+            // set it to their own icon, while the window class carries the
+            // helper's.
+            if let Some(icon) = crate::utils::get_window_relaunch_icon(h_hwnd)
+                .and_then(|location| crate::utils::icon_location_to_base64(&location))
+            {
+                CoUninitialize();
+                return Some(icon);
             }
 
-            if h_icon.is_invalid() {
+            // Then the order the taskbar uses: the window's own icon, which apps
+            // set per window, before the generic icon of its window class.
+            let window_icon = |kind: u32| {
                 let mut res = 0usize;
                 let _ = SendMessageTimeoutW(
                     h_hwnd,
                     WM_GETICON,
-                    windows::Win32::Foundation::WPARAM(ICON_BIG as usize),
+                    windows::Win32::Foundation::WPARAM(kind as usize),
                     windows::Win32::Foundation::LPARAM(0),
                     SMTO_ABORTIFHUNG,
                     250,
                     Some(&mut res),
                 );
-                if res != 0 {
-                    h_icon = windows::Win32::UI::WindowsAndMessaging::HICON(res as *mut _);
-                }
+                windows::Win32::UI::WindowsAndMessaging::HICON(res as *mut _)
+            };
+            let mut h_icon = window_icon(ICON_BIG);
+            if h_icon.is_invalid() {
+                h_icon = windows::Win32::UI::WindowsAndMessaging::HICON(GetClassLongPtrW(
+                    h_hwnd, GCLP_HICON,
+                )
+                    as *mut _);
+            }
+            if h_icon.is_invalid() {
+                h_icon = window_icon(ICON_SMALL2);
             }
 
             let res = if !h_icon.is_invalid() {
@@ -2234,7 +2253,7 @@ pub async fn load_pinned_apps(app: AppHandle, raw: Option<bool>) -> Vec<AppInfo>
 #[tauri::command]
 pub async fn clear_icon_cache(app: AppHandle) -> Result<(), String> {
     let cache_dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    let cache_path = cache_dir.join("icons_cache.json");
+    let cache_path = cache_dir.join(ICON_CACHE_FILE);
     let _ = std::fs::remove_file(&cache_path);
     if let Some(c) = ICON_CACHE.get() {
         if let Ok(mut lock) = c.lock() {

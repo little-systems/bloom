@@ -6020,6 +6020,11 @@ pub unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> B
                         crate::utils::get_window_relaunch_command(hwnd)
                             .and_then(|command| crate::utils::relaunch_executable(&command))
                             .filter(|exe| !exe.eq_ignore_ascii_case(&path))
+                            // Without a relaunch command, a helper program
+                            // joins the app installed in a folder above it,
+                            // as Start launches that app (Riot Client's window
+                            // runs Riot Client.exe below RiotClientServices.exe).
+                            .or_else(|| crate::utils::installed_owner_of(&path))
                     } else {
                         None
                     };
