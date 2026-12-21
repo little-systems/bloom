@@ -2201,15 +2201,64 @@ pub async fn load_pinned_apps(app: AppHandle, raw: Option<bool>) -> Vec<AppInfo>
         .app_config_dir()
         .unwrap_or_default()
         .join("pinned_apps.json");
-    if let Ok(content) = std::fs::read_to_string(&path) {
-        if let Ok(apps) = serde_json::from_str::<Vec<AppInfo>>(&content) {
-            return if raw == Some(true) {
-                apps
-            } else {
-                refresh_pinned_apps(apps).await.unwrap_or_default()
-            };
+    let apps = match std::fs::read_to_string(&path) {
+        Ok(content) => serde_json::from_str::<Vec<AppInfo>>(&content).ok(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            taskbar_pins_for_new_user(&app, &path).await
         }
+        Err(_) => None,
+    };
+    if let Some(apps) = apps {
+        return if raw == Some(true) {
+            apps
+        } else {
+            refresh_pinned_apps(apps).await.unwrap_or_default()
+        };
     }
+    default_pinned_apps()
+}
+
+/// A new installation's dock starts with the apps pinned to the taskbar,
+/// saved once so later taskbar changes don't move it. Existing installations
+/// keep the dock they had, and a taskbar with no readable pins gets the
+/// default dock.
+async fn taskbar_pins_for_new_user(
+    app: &AppHandle,
+    path: &std::path::Path,
+) -> Option<Vec<AppInfo>> {
+    if crate::onboarding::get_onboarding_completed(app.clone()).unwrap_or(true) {
+        return None;
+    }
+    let pins = tauri::async_runtime::spawn_blocking(|| unsafe {
+        use windows::Win32::System::Com::{
+            CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED,
+        };
+        let initialized = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let pins = crate::taskbar_pins::read();
+        if initialized {
+            CoUninitialize();
+        }
+        pins
+    })
+    .await
+    .ok()
+    .filter(|pins| !pins.is_empty())?;
+
+    let _guard = PINNED_FILE_LOCK.lock().ok()?;
+    // The dock and the settings preview can both get here first.
+    if let Ok(content) = std::fs::read_to_string(path) {
+        return serde_json::from_str(&content).ok();
+    }
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let content = serde_json::to_string(&pins).ok()?;
+    crate::utils::atomic_write_file(path, content.as_bytes()).ok()?;
+    crate::diagnostics::record("dock", &format!("source=taskbar-pins count={}", pins.len()));
+    Some(pins)
+}
+
+fn default_pinned_apps() -> Vec<AppInfo> {
     vec![
         AppInfo {
             name: "File Explorer".into(),

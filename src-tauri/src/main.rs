@@ -16,6 +16,7 @@ mod shelf;
 mod shelf_preview;
 mod state;
 mod system;
+mod taskbar_pins;
 mod tray;
 mod types;
 mod updater;
