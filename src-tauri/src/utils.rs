@@ -224,6 +224,36 @@ fn parse_marker_secondaries(
         .collect()
 }
 
+/// Puts the user's own taskbar auto-hide setting back while Bloom has the
+/// taskbar hidden, without showing it. Windows is about to end the session
+/// (sign-out, restart, shutdown): it ends Bloom and its watchdog without
+/// letting either restore anything, and Explorer keeps the auto-hide Bloom
+/// set, so the next session would start with it (#218).
+pub fn restore_taskbar_auto_hide_setting() {
+    if !crate::state::NATIVE_TASKBAR_HIDDEN.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let original = ORIGINAL_TASKBAR_STATE.load(std::sync::atomic::Ordering::Relaxed);
+    if original == -1 {
+        return;
+    }
+    unsafe {
+        use windows::Win32::UI::Shell::{SHAppBarMessage, ABM_SETSTATE, APPBARDATA};
+        use windows::Win32::UI::WindowsAndMessaging::FindWindowA;
+        let tray_class = windows::core::PCSTR(c"Shell_TrayWnd".as_ptr() as *const u8);
+        let Ok(tray_hwnd) = FindWindowA(tray_class, windows::core::PCSTR::null()) else {
+            return;
+        };
+        let mut abd = APPBARDATA {
+            cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+            hWnd: tray_hwnd,
+            lParam: windows::Win32::Foundation::LPARAM(original as isize),
+            ..Default::default()
+        };
+        SHAppBarMessage(ABM_SETSTATE, &mut abd);
+    }
+}
+
 /// Restores the native taskbar after a previous session died with it hidden.
 /// The state saved in the marker becomes the original to restore; without it,
 /// the current state would be captured instead, and that is Bloom's own
@@ -365,7 +395,10 @@ pub fn set_taskbar_visibility(visible: bool, always_on_top: bool) -> bool {
 
         // Startup retries and display/AppBar handlers can still try to hide the
         // taskbar after shutdown restored it, leaving the user without one.
-        if !visible && crate::state::SHUTTING_DOWN.load(std::sync::atomic::Ordering::Relaxed) {
+        if !visible
+            && (crate::state::SHUTTING_DOWN.load(std::sync::atomic::Ordering::Relaxed)
+                || crate::state::SESSION_ENDING.load(std::sync::atomic::Ordering::Relaxed))
+        {
             return false;
         }
 
