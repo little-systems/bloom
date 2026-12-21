@@ -236,25 +236,30 @@ fn shortcut_pin(system: &dyn PinSystem, path: &str, name: String) -> Option<AppI
     Some(pin)
 }
 
-/// Bloom itself, its settings entry and repeats don't become pins; the
-/// settings entry is added after the taskbar's apps.
-pub(crate) fn dock_pins(pins: Vec<AppInfo>, bloom_exe: &str) -> Vec<AppInfo> {
-    let mut dock: Vec<AppInfo> = Vec::new();
+/// Leaves out Bloom itself and repeats, keeping the order.
+fn without_bloom_or_repeats(pins: Vec<AppInfo>, bloom_exe: &str) -> Vec<AppInfo> {
+    let mut kept: Vec<AppInfo> = Vec::new();
     for pin in pins {
         let is_bloom = pin.path.eq_ignore_ascii_case(bloom_exe)
             || pin
                 .executable
                 .as_deref()
                 .is_some_and(|exe| exe.eq_ignore_ascii_case("bloom.exe"));
-        if is_bloom
-            || dock
+        if !is_bloom
+            && !kept
                 .iter()
-                .any(|kept| kept.path.eq_ignore_ascii_case(&pin.path))
+                .any(|app| app.path.eq_ignore_ascii_case(&pin.path))
         {
-            continue;
+            kept.push(pin);
         }
-        dock.push(pin);
     }
+    kept
+}
+
+/// Bloom itself, its settings entry and repeats don't become pins; the
+/// settings entry is added after the taskbar's apps.
+pub(crate) fn dock_pins(pins: Vec<AppInfo>, bloom_exe: &str) -> Vec<AppInfo> {
+    let mut dock = without_bloom_or_repeats(pins, bloom_exe);
     if dock.is_empty() {
         return dock;
     }
@@ -481,6 +486,37 @@ mod system {
         shortcuts.sort_by_key(|(_, name)| name.to_lowercase());
         shortcuts
     }
+}
+
+/// The pins for apps dropped on the dock (programs, shortcuts, apps dragged
+/// from Start), in the order dropped. Files that aren't apps, and apps that no
+/// longer lead anywhere, are left out. Needs COM on the calling thread.
+pub(crate) fn pins_for_dropped(
+    shortcut_folder: &std::path::Path,
+    items: &[crate::dock_drop::DraggedItem],
+) -> Vec<AppInfo> {
+    let system = system::Windows {
+        shortcut_folder: shortcut_folder.to_path_buf(),
+    };
+    let pins = items
+        .iter()
+        .filter(|item| crate::dock_drop::is_app_item(&item.path))
+        .filter_map(|item| {
+            let name = Some(item.name.trim())
+                .filter(|name| !name.is_empty())
+                .map(str::to_string)
+                .or_else(|| {
+                    std::path::Path::new(&item.path)
+                        .file_stem()
+                        .map(|stem| stem.to_string_lossy().into_owned())
+                })?;
+            pin_for(&system, &item.path, &name)
+        })
+        .collect();
+    let bloom_exe = std::env::current_exe()
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    without_bloom_or_repeats(pins, &bloom_exe)
 }
 
 /// The dock pins for the apps pinned to the taskbar, or an empty list when
