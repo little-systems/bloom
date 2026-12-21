@@ -78,6 +78,10 @@ pub(crate) trait PinSystem {
     /// The program a Squirrel `Update.exe --processStart <exe>` shortcut runs.
     fn squirrel_program(&self, update_exe: &str, program: &str) -> Option<String>;
     fn windows_folder(&self) -> String;
+    /// A copy of a taskbar shortcut in Bloom's own folder, so the pin keeps
+    /// working after the app is unpinned from the taskbar, which deletes the
+    /// original.
+    fn keep_shortcut(&self, path: &str) -> Option<String>;
 }
 
 fn file_name(path: &str) -> Option<String> {
@@ -220,12 +224,16 @@ fn shortcut_pin(system: &dyn PinSystem, path: &str, name: String) -> Option<AppI
     if let Some(id) = app_id {
         return Some(packaged(name, id));
     }
-    // Otherwise the shortcut itself keeps the arguments.
-    system.is_file(&target).then(|| {
-        let mut pin = program(name, path.to_string());
-        pin.executable = Some(target_name).filter(|n| !n.is_empty());
-        pin
-    })
+    // Otherwise a copy of the shortcut keeps the arguments.
+    if !system.is_file(&target) {
+        return None;
+    }
+    let mut pin = program(name, system.keep_shortcut(path)?);
+    // A shortcut that opens a folder in Explorer would otherwise claim every
+    // Explorer window, as the add-app list's shortcuts would.
+    pin.executable =
+        Some(target_name).filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case("explorer.exe"));
+    Some(pin)
 }
 
 /// Bloom itself, its settings entry and repeats don't become pins; the
@@ -272,7 +280,9 @@ mod system {
         IShellItem, IShellLinkW, SHCreateItemFromParsingName, ShellLink,
     };
 
-    pub(super) struct Windows;
+    pub(super) struct Windows {
+        pub shortcut_folder: std::path::PathBuf,
+    }
 
     fn wide(text: &str) -> Vec<u16> {
         text.encode_utf16().chain(std::iter::once(0)).collect()
@@ -351,6 +361,29 @@ mod system {
 
         fn windows_folder(&self) -> String {
             std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into())
+        }
+
+        fn keep_shortcut(&self, path: &str) -> Option<String> {
+            let source = std::path::Path::new(path);
+            let stem = source.file_stem()?.to_string_lossy().into_owned();
+            std::fs::create_dir_all(&self.shortcut_folder).ok()?;
+            let contents = std::fs::read(source).ok()?;
+            // Two pins can share a name ("Tool" in two folders).
+            for number in 1..100 {
+                let file = if number == 1 {
+                    format!("{stem}.lnk")
+                } else {
+                    format!("{stem} ({number}).lnk")
+                };
+                let copy = self.shortcut_folder.join(file);
+                match std::fs::read(&copy) {
+                    Ok(existing) if existing == contents => {}
+                    Ok(_) => continue,
+                    Err(_) => std::fs::write(&copy, &contents).ok()?,
+                }
+                return Some(copy.to_string_lossy().into_owned());
+            }
+            None
         }
     }
 
@@ -452,13 +485,16 @@ mod system {
 
 /// The dock pins for the apps pinned to the taskbar, or an empty list when
 /// none can be read. Needs COM on the calling thread.
-pub(crate) fn read() -> Vec<AppInfo> {
+pub(crate) fn read(shortcut_folder: &std::path::Path) -> Vec<AppInfo> {
+    let system = system::Windows {
+        shortcut_folder: shortcut_folder.to_path_buf(),
+    };
     let entries = system::favorites()
         .filter(|entries| !entries.is_empty())
         .unwrap_or_else(system::pinned_shortcuts);
     let pins = entries
         .iter()
-        .filter_map(|(parsing_name, name)| pin_for(&system::Windows, parsing_name, name))
+        .filter_map(|(parsing_name, name)| pin_for(&system, parsing_name, name))
         .collect();
     let bloom_exe = std::env::current_exe()
         .map(|path| path.to_string_lossy().into_owned())
@@ -508,6 +544,9 @@ mod tests {
         }
         fn windows_folder(&self) -> String {
             "C:\\Windows".into()
+        }
+        fn keep_shortcut(&self, path: &str) -> Option<String> {
+            Some(path.replace("C:\\Pins\\", "C:\\Bloom\\pinned shortcuts\\"))
         }
     }
 
@@ -685,8 +724,21 @@ mod tests {
             (target, "--profile work", None),
         );
         let pin = pin_for(&system, "C:\\Pins\\Tool (work).lnk", "Tool (work)").unwrap();
-        assert_eq!(pin.path, "C:\\Pins\\Tool (work).lnk");
+        assert_eq!(pin.path, "C:\\Bloom\\pinned shortcuts\\Tool (work).lnk");
         assert_eq!(pin.executable.as_deref(), Some("tool.exe"));
+    }
+
+    #[test]
+    fn a_folder_shortcut_does_not_claim_explorer_windows() {
+        let mut system = FakeSystem::default();
+        system.files.push("C:\\Windows\\explorer.exe");
+        system.shortcuts.insert(
+            "C:\\Pins\\Projects.lnk",
+            ("C:\\Windows\\explorer.exe", "C:\\Projects", None),
+        );
+        let pin = pin_for(&system, "C:\\Pins\\Projects.lnk", "Projects").unwrap();
+        assert_eq!(pin.path, "C:\\Bloom\\pinned shortcuts\\Projects.lnk");
+        assert_eq!(pin.executable, None);
     }
 
     #[test]
@@ -741,8 +793,59 @@ mod tests {
         for (parsing_name, name) in system::favorites().unwrap_or_default() {
             println!("favorite: {name} = {parsing_name}");
         }
-        for pin in read() {
+        let kept = std::env::temp_dir().join("bloom-pinned-shortcuts");
+        for pin in read(&kept) {
             println!("pin: {} | {} | {:?}", pin.name, pin.path, pin.executable);
+        }
+    }
+
+    /// Shows the pin each shortcut in `BLOOM_PIN_SAMPLES` (a folder, searched
+    /// two levels deep) would become, for checking real shortcuts:
+    /// `cargo test pins_for_sample_shortcuts -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn pins_for_sample_shortcuts() {
+        use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        }
+        let system = system::Windows {
+            shortcut_folder: std::env::temp_dir().join("bloom-pinned-shortcuts"),
+        };
+        let folders = std::env::var("BLOOM_PIN_SAMPLES").unwrap_or_default();
+        let mut shortcuts = Vec::new();
+        for folder in folders.split(';').filter(|folder| !folder.is_empty()) {
+            let mut pending = vec![(std::path::PathBuf::from(folder), 0)];
+            while let Some((folder, depth)) = pending.pop() {
+                for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+                    let path = entry.path();
+                    if path.is_dir() && depth < 2 {
+                        pending.push((path, depth + 1));
+                    } else if path
+                        .extension()
+                        .is_some_and(|extension| extension.eq_ignore_ascii_case("lnk"))
+                    {
+                        shortcuts.push(path);
+                    }
+                }
+            }
+        }
+        for path in shortcuts {
+            let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+            let parsing_name = path.to_string_lossy();
+            match pin_for(&system, &parsing_name, &name) {
+                Some(pin) => println!("pin: {name} => {} | {:?}", pin.path, pin.executable),
+                None => println!("skipped: {name}"),
+            }
+        }
+        for id in std::env::var("BLOOM_PIN_APP_IDS")
+            .unwrap_or_default()
+            .split(';')
+        {
+            if !id.is_empty() {
+                let pin = pin_for(&system, id, "app");
+                println!("app id: {id} => {:?}", pin.map(|pin| pin.path));
+            }
         }
     }
 }

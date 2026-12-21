@@ -2229,12 +2229,13 @@ async fn taskbar_pins_for_new_user(
     if crate::onboarding::get_onboarding_completed(app.clone()).unwrap_or(true) {
         return None;
     }
-    let pins = tauri::async_runtime::spawn_blocking(|| unsafe {
+    let shortcut_folder = path.with_file_name("pinned shortcuts");
+    let pins = tauri::async_runtime::spawn_blocking(move || unsafe {
         use windows::Win32::System::Com::{
             CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED,
         };
         let initialized = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
-        let pins = crate::taskbar_pins::read();
+        let pins = crate::taskbar_pins::read(&shortcut_folder);
         if initialized {
             CoUninitialize();
         }
