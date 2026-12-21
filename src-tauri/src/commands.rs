@@ -2162,6 +2162,14 @@ fn web_app_id_for_pin(path: &str, name: &str, installed: &[AppInfo]) -> Option<S
 /// scan emits `installed-apps-updated`, then saves the corrected list. Names
 /// that differ from the file name are kept as they are.
 fn refresh_pinned_names(mut apps: Vec<AppInfo>) -> Vec<AppInfo> {
+    // A Windows program that only starts a Store app (notepad.exe on
+    // Windows 11) is pinned as that app, so its window matches the pin.
+    for app in &mut apps {
+        if let Some(id) = crate::utils::packaged_app_for_program(&app.path) {
+            app.path = id;
+            app.executable = None;
+        }
+    }
     // A web app pinned from its running window was saved as its browser
     // (chrome.exe), so it launched the browser and showed its icon; it gets
     // the installed web app's id instead.

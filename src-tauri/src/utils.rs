@@ -2588,3 +2588,164 @@ mod tests {
         );
     }
 }
+
+/// The AppUserModelID in an app execution alias's reparse data
+/// (`IO_REPARSE_TAG_APPEXECLINK`): after the tag, sizes and a version come
+/// NUL-terminated UTF-16 strings, the package, the app id and the target.
+pub(crate) fn app_execution_alias_id(data: &[u8]) -> Option<String> {
+    const IO_REPARSE_TAG_APPEXECLINK: u32 = 0x8000_001B;
+    let tag = u32::from_le_bytes(data.get(0..4)?.try_into().ok()?);
+    if tag != IO_REPARSE_TAG_APPEXECLINK {
+        return None;
+    }
+    let units: Vec<u16> = data
+        .get(12..)?
+        .chunks_exact(2)
+        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .collect();
+    let id = units.split(|&unit| unit == 0).nth(1)?;
+    Some(String::from_utf16_lossy(id)).filter(|id| id.contains('!'))
+}
+
+/// The Store app a Windows program hands off to, for pins of the program.
+/// On Windows 11, `notepad.exe`, `mspaint.exe` and `SnippingTool.exe` start
+/// the Store app named by the app execution alias of the same name in
+/// `%LOCALAPPDATA%\Microsoft\WindowsApps`, and `calc.exe` starts Calculator.
+/// Their windows belong to the Store app, so a pin of the program never
+/// matched them and the dock showed the app twice. Only programs named bare
+/// or in the Windows folder count, so a real program that shares an alias's
+/// name (python.exe) keeps its pin.
+pub(crate) fn packaged_app_for_program(path: &str) -> Option<String> {
+    let path = path.trim().trim_matches('"');
+    let file = std::path::Path::new(path).file_name()?.to_str()?;
+    if !file.to_ascii_lowercase().ends_with(".exe") {
+        return None;
+    }
+    if path.contains('\\') {
+        let windows = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+        if !path
+            .to_ascii_lowercase()
+            .starts_with(&format!("{}\\", windows.to_ascii_lowercase()))
+        {
+            return None;
+        }
+    }
+    let alias = std::env::var("LOCALAPPDATA").ok().map(|local| {
+        std::path::Path::new(&local)
+            .join("Microsoft\\WindowsApps")
+            .join(file)
+    })?;
+    if let Some(id) = read_reparse_point(&alias)
+        .as_deref()
+        .and_then(app_execution_alias_id)
+    {
+        return Some(id);
+    }
+    // Calculator's stub has no alias.
+    const CALCULATOR: &str = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App";
+    if file.eq_ignore_ascii_case("calc.exe") && packaged_app_installed(CALCULATOR) {
+        return Some(CALCULATOR.into());
+    }
+    None
+}
+
+fn packaged_app_installed(app_id: &str) -> bool {
+    let Some(family) = app_id.split('!').next() else {
+        return false;
+    };
+    let Ok(local) = std::env::var("LOCALAPPDATA") else {
+        return false;
+    };
+    // Every installed package has its data folder here.
+    std::path::Path::new(&local)
+        .join("Packages")
+        .join(family)
+        .is_dir()
+}
+
+fn read_reparse_point(path: &std::path::Path) -> Option<Vec<u8>> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+        OPEN_EXISTING,
+    };
+    use windows::Win32::System::IO::DeviceIoControl;
+    const FSCTL_GET_REPARSE_POINT: u32 = 0x0009_00A8;
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    unsafe {
+        let handle = CreateFileW(
+            windows::core::PCWSTR(wide.as_ptr()),
+            0,
+            FILE_SHARE_READ,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+            None,
+        )
+        .ok()?;
+        let mut buffer = vec![0u8; 16 * 1024];
+        let mut returned = 0u32;
+        let result = DeviceIoControl(
+            handle,
+            FSCTL_GET_REPARSE_POINT,
+            None,
+            0,
+            Some(buffer.as_mut_ptr() as _),
+            buffer.len() as u32,
+            Some(&mut returned),
+            None,
+        );
+        let _ = CloseHandle(handle);
+        result.ok()?;
+        buffer.truncate(returned as usize);
+        Some(buffer)
+    }
+}
+
+#[cfg(test)]
+mod app_execution_alias_tests {
+    use super::app_execution_alias_id;
+
+    fn alias(tag: u32, strings: &[&str]) -> Vec<u8> {
+        let mut data = tag.to_le_bytes().to_vec();
+        data.extend([0u8; 4]); // data length and reserved
+        data.extend(3u32.to_le_bytes()); // version
+        for text in strings {
+            for unit in text.encode_utf16().chain(Some(0)) {
+                data.extend(unit.to_le_bytes());
+            }
+        }
+        data
+    }
+
+    #[test]
+    fn reads_the_app_id_of_an_alias() {
+        let data = alias(
+            0x8000_001B,
+            &[
+                "Microsoft.WindowsNotepad_8wekyb3d8bbwe",
+                "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App",
+                "C:\\Program Files\\WindowsApps\\Notepad\\Notepad.exe",
+                "0",
+            ],
+        );
+        assert_eq!(
+            app_execution_alias_id(&data).as_deref(),
+            Some("Microsoft.WindowsNotepad_8wekyb3d8bbwe!App")
+        );
+    }
+
+    #[test]
+    fn ignores_other_reparse_points_and_damaged_data() {
+        assert_eq!(
+            app_execution_alias_id(&alias(0xA000_000C, &["a", "b!c"])),
+            None
+        );
+        assert_eq!(
+            app_execution_alias_id(&alias(0x8000_001B, &["only one"])),
+            None
+        );
+        assert_eq!(app_execution_alias_id(&[0x1B, 0, 0]), None);
+    }
+}

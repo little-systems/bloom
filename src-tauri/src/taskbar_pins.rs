@@ -259,7 +259,7 @@ fn without_bloom_or_repeats(pins: Vec<AppInfo>, bloom_exe: &str) -> Vec<AppInfo>
 /// Bloom itself, its settings entry and repeats don't become pins; the
 /// settings entry is added after the taskbar's apps.
 pub(crate) fn dock_pins(pins: Vec<AppInfo>, bloom_exe: &str) -> Vec<AppInfo> {
-    let mut dock = without_bloom_or_repeats(pins, bloom_exe);
+    let mut dock = without_bloom_or_repeats(as_store_apps(pins), bloom_exe);
     if dock.is_empty() {
         return dock;
     }
@@ -516,7 +516,19 @@ pub(crate) fn pins_for_dropped(
     let bloom_exe = std::env::current_exe()
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_default();
-    without_bloom_or_repeats(pins, &bloom_exe)
+    without_bloom_or_repeats(as_store_apps(pins), &bloom_exe)
+}
+
+/// Pins of Windows programs that only start a Store app become that app
+/// (see `packaged_app_for_program`).
+fn as_store_apps(mut pins: Vec<AppInfo>) -> Vec<AppInfo> {
+    for pin in &mut pins {
+        if let Some(id) = crate::utils::packaged_app_for_program(&pin.path) {
+            pin.path = id;
+            pin.executable = None;
+        }
+    }
+    pins
 }
 
 /// The dock pins for the apps pinned to the taskbar, or an empty list when
