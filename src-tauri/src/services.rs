@@ -6360,6 +6360,35 @@ unsafe extern "system" fn display_monitor_proc(
     }
 
     match msg {
+        // Windows asks before ending the session, and Explorer may save its
+        // settings before Bloom hears that the session really ends, so the
+        // user's own auto-hide setting goes back now.
+        WM_QUERYENDSESSION => {
+            // Bloom's taskbar watchers would otherwise hide it again at once.
+            SESSION_ENDING.store(true, Ordering::Relaxed);
+            crate::utils::restore_taskbar_auto_hide_setting();
+            LRESULT(1)
+        }
+        WM_ENDSESSION => {
+            if wparam.0 != 0 && NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed) {
+                // The session ends: leave the taskbar as the user had it, the
+                // way quitting does.
+                crate::diagnostics::record("shutdown", "source=session-end");
+                SHUTTING_DOWN.store(true, Ordering::Relaxed);
+                if let Some(app_handle) = DISPLAY_MONITOR_HANDLE.get() {
+                    crate::commands::release_appbars(app_handle);
+                }
+                set_taskbar_visibility(true, true);
+                NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
+            } else if wparam.0 == 0 {
+                SESSION_ENDING.store(false, Ordering::Relaxed);
+                if NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed) {
+                    // Another app cancelled it: hide the taskbar as before.
+                    set_taskbar_visibility(false, false);
+                }
+            }
+            LRESULT(0)
+        }
         WM_DISPLAYCHANGE => {
             let now = get_now_ms();
             let last = LAST_DISPLAY_CHANGE_MS.load(Ordering::Relaxed);
