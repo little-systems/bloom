@@ -42,8 +42,48 @@ const PROP_CONNECTED: &str = "System.Devices.Aep.IsConnected";
 const PROP_CONTAINER: &str = "System.Devices.Aep.ContainerId";
 /// The battery level Windows shows in Settings, on the device's PnP nodes.
 const PROP_BATTERY: &str = "{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2";
+const PROP_PRESENT: &str = "System.Devices.Present";
+const PROP_HAS_PROBLEM: &str = "System.Devices.DeviceHasProblem";
 /// How long Windows waits for the user to answer a pairing prompt.
 const PAIRING_ANSWER_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Where a battery level comes from, best first. A phone reports its level
+/// more than once: over Low Energy as an exact percentage, and over
+/// hands-free as a 0-5 signal, so only in steps of 20%.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum BatterySource {
+    LowEnergy,
+    Classic,
+    HandsFree,
+}
+
+/// Sent to the frontend as the bare percentage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BatteryReading {
+    source: BatterySource,
+    level: u8,
+}
+
+impl Serialize for BatteryReading {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u8(self.level)
+    }
+}
+
+/// The reading from the better source; `a` when they're equally good.
+fn better_reading(a: Option<BatteryReading>, b: Option<BatteryReading>) -> Option<BatteryReading> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(if b.source < a.source { b } else { a }),
+        (a, b) => a.or(b),
+    }
+}
+
+/// Which of a device's Bluetooth links are up.
+#[derive(Clone, Copy, Default)]
+struct Links {
+    classic: bool,
+    low_energy: bool,
+}
 
 #[derive(Clone, Serialize)]
 pub struct BtDevice {
@@ -57,7 +97,7 @@ pub struct BtDevice {
     pub form: Option<&'static str>,
     pub connected: bool,
     /// Percent, when the device reports it.
-    pub battery: Option<u8>,
+    pub battery: Option<BatteryReading>,
     /// Bloom can connect and disconnect it (headphones and speakers).
     pub can_connect: bool,
 }
@@ -69,7 +109,7 @@ pub struct BtConnectionEvent {
     pub kind: &'static str,
     pub form: Option<&'static str>,
     pub connected: bool,
-    pub battery: Option<u8>,
+    pub battery: Option<BatteryReading>,
 }
 
 fn connection_changes(before: &[BtDevice], after: &[BtDevice]) -> Vec<BtConnectionEvent> {
@@ -235,12 +275,69 @@ fn device_kind(id: &HSTRING) -> &'static str {
     device_type(id).0
 }
 
-fn battery_level(container: &GUID) -> Option<u8> {
-    let aqs = HSTRING::from(format!("System.Devices.ContainerId:=\"{{{container:?}}}\""));
-    find_all(&aqs, &[PROP_BATTERY], DeviceInformationKind::Device)
+/// Where a battery level on a PnP node comes from, by its instance id.
+fn battery_source(instance_id: &str) -> BatterySource {
+    let id = instance_id.to_ascii_uppercase();
+    if id.starts_with("BTHLE") {
+        return BatterySource::LowEnergy;
+    }
+    // The hands-free and headset profiles' service classes, each with its
+    // gateway (the phone's side).
+    const HANDS_FREE: [&str; 5] = [
+        "{0000111E-",
+        "{0000111F-",
+        "{00001108-",
+        "{00001112-",
+        "{00001131-",
+    ];
+    if id.starts_with("BTHHFENUM") || HANDS_FREE.iter().any(|service| id.contains(service)) {
+        return BatterySource::HandsFree;
+    }
+    BatterySource::Classic
+}
+
+struct BatteryNode {
+    instance_id: String,
+    level: u8,
+    /// Present and working, so not disabled or left from an old pairing.
+    live: bool,
+}
+
+/// The best battery level among a device's PnP nodes. Windows keeps a node's
+/// last level when its link drops or the node is disabled or gone, so those
+/// don't count.
+fn best_battery(nodes: &[BatteryNode], links: Links) -> Option<BatteryReading> {
+    nodes
         .iter()
-        .find_map(|info| prop::<u8>(info, PROP_BATTERY))
-        .filter(|level| *level <= 100)
+        .filter(|node| node.live && node.level <= 100)
+        .map(|node| BatteryReading {
+            source: battery_source(&node.instance_id),
+            level: node.level,
+        })
+        .filter(|reading| match reading.source {
+            BatterySource::LowEnergy => links.low_energy,
+            BatterySource::Classic | BatterySource::HandsFree => links.classic,
+        })
+        .fold(None, |best, reading| better_reading(best, Some(reading)))
+}
+
+fn battery_nodes(container: &GUID) -> Vec<BatteryNode> {
+    let aqs = HSTRING::from(format!("System.Devices.ContainerId:=\"{{{container:?}}}\""));
+    find_all(
+        &aqs,
+        &[PROP_BATTERY, PROP_PRESENT, PROP_HAS_PROBLEM],
+        DeviceInformationKind::Device,
+    )
+    .iter()
+    .filter_map(|info| {
+        Some(BatteryNode {
+            instance_id: info.Id().ok()?.to_string(),
+            level: prop::<u8>(info, PROP_BATTERY)?,
+            live: prop::<bool>(info, PROP_PRESENT).unwrap_or(true)
+                && !prop::<bool>(info, PROP_HAS_PROBLEM).unwrap_or(false),
+        })
+    })
+    .collect()
 }
 
 fn selectors(paired: bool) -> Vec<HSTRING> {
@@ -336,12 +433,37 @@ fn send_oneshot(filter_id: &str, connect: bool) -> windows::core::Result<()> {
 /// Paired devices' containers, from the last listing, for connect requests.
 static CONTAINERS: Mutex<Option<HashMap<String, GUID>>> = Mutex::new(None);
 
+/// Windows can file a device's classic and LE links under different
+/// containers (phones do this), so entries with the same name are one device.
+fn merge_same_name(devices: Vec<BtDevice>) -> Vec<BtDevice> {
+    let mut merged: Vec<BtDevice> = Vec::with_capacity(devices.len());
+    for device in devices {
+        match merged.iter_mut().find(|d| d.name == device.name) {
+            Some(existing) => {
+                existing.connected |= device.connected;
+                existing.can_connect |= device.can_connect;
+                existing.battery = better_reading(existing.battery, device.battery);
+                existing.form = existing.form.or(device.form);
+                // Keep the entry whose type is known, as it's the one Windows
+                // describes fully.
+                if existing.kind == "other" && device.kind != "other" {
+                    existing.id = device.id;
+                    existing.kind = device.kind;
+                }
+            }
+            None => merged.push(device),
+        }
+    }
+    merged
+}
+
 fn list_sync() -> Vec<BtDevice> {
     com_init();
     let audio = audio_filters();
     let mut by_container: HashMap<GUID, BtDevice> = HashMap::new();
     let mut unknown_container = Vec::new();
     let mut containers = HashMap::new();
+    let mut links: HashMap<GUID, Links> = HashMap::new();
 
     for selector in selectors(true) {
         for info in find_all(
@@ -368,6 +490,12 @@ fn list_sync() -> Vec<BtDevice> {
                 // keep one entry, connected if either link is.
                 Some(container) => {
                     containers.insert(device.id.clone(), container);
+                    let links = links.entry(container).or_default();
+                    if device.id.starts_with("BluetoothLE#") {
+                        links.low_energy |= device.connected;
+                    } else {
+                        links.classic |= device.connected;
+                    }
                     by_container
                         .entry(container)
                         .and_modify(|existing| {
@@ -384,11 +512,14 @@ fn list_sync() -> Vec<BtDevice> {
         }
     }
 
-    let devices: Vec<BtDevice> = by_container
+    let mut devices: Vec<BtDevice> = by_container
         .into_iter()
         .map(|(container, mut device)| {
             device.battery = if device.connected {
-                battery_level(&container)
+                best_battery(
+                    &battery_nodes(&container),
+                    links.get(&container).copied().unwrap_or_default(),
+                )
             } else {
                 None
             };
@@ -397,27 +528,9 @@ fn list_sync() -> Vec<BtDevice> {
         .chain(unknown_container)
         .filter(|d| !d.name.is_empty())
         .collect();
-    // Windows can file a device's classic and LE links under different
-    // containers (phones do this), so entries with the same name are one device.
-    let mut merged: Vec<BtDevice> = Vec::with_capacity(devices.len());
-    for device in devices {
-        match merged.iter_mut().find(|d| d.name == device.name) {
-            Some(existing) => {
-                existing.connected |= device.connected;
-                existing.can_connect |= device.can_connect;
-                existing.battery = existing.battery.or(device.battery);
-                existing.form = existing.form.or(device.form);
-                // Keep the entry whose type is known, as it's the one Windows
-                // describes fully.
-                if existing.kind == "other" && device.kind != "other" {
-                    existing.id = device.id;
-                    existing.kind = device.kind;
-                }
-            }
-            None => merged.push(device),
-        }
-    }
-    let mut devices = merged;
+    // The map's order is random; a fixed one keeps the merge the same each time.
+    devices.sort_by(|a, b| a.id.cmp(&b.id));
+    let mut devices = merge_same_name(devices);
     devices.sort_by(|a, b| {
         b.connected
             .cmp(&a.connected)
@@ -490,12 +603,12 @@ fn emit<S: Serialize + Clone>(event: &str, payload: S) {
 #[derive(Clone, Serialize)]
 pub struct BtBatteryEvent {
     pub id: String,
-    pub battery: u8,
+    pub battery: BatteryReading,
 }
 
 /// The battery level of a connected device, found by id or, as its id can
 /// switch between its classic and LE endpoints, by name.
-fn connected_battery(devices: &[BtDevice], id: &str, name: &str) -> Option<u8> {
+fn connected_battery(devices: &[BtDevice], id: &str, name: &str) -> Option<BatteryReading> {
     devices
         .iter()
         .find(|d| d.id == id)
@@ -504,16 +617,29 @@ fn connected_battery(devices: &[BtDevice], id: &str, name: &str) -> Option<u8> {
         .and_then(|d| d.battery)
 }
 
+/// Whether a later reading can replace `known`: there is none yet, or it's
+/// the hands-free one, which can arrive before the exact level.
+fn can_improve(known: Option<BatteryReading>) -> bool {
+    known.is_none_or(|reading| reading.source == BatterySource::HandsFree)
+}
+
 /// Windows often reports a device's battery a moment after it connects, so
-/// a connection reported without one is checked again shortly after, and
-/// the level sent as `bluetooth-battery` once it's known.
-fn follow_up_battery(id: String, name: String) {
+/// a connection reported without one, or with only the hands-free one, is
+/// checked again shortly after, and the level sent as `bluetooth-battery`
+/// once a better one is known.
+fn follow_up_battery(id: String, name: String, mut known: Option<BatteryReading>) {
     std::thread::spawn(move || {
         com_init();
         for wait in [1500, 2000] {
             std::thread::sleep(Duration::from_millis(wait));
-            if let Some(battery) = connected_battery(&list_sync(), &id, &name) {
+            let found = connected_battery(&list_sync(), &id, &name);
+            let best = better_reading(known, found);
+            if let Some(battery) = best.filter(|_| best != known) {
+                let id = id.clone();
                 emit("bluetooth-battery", BtBatteryEvent { id, battery });
+                known = best;
+            }
+            if !can_improve(known) {
                 return;
             }
         }
@@ -669,12 +795,13 @@ pub fn setup_bluetooth_notifications(app: AppHandle) {
                 let current = list_sync();
                 if started.elapsed() >= Duration::from_secs(5) {
                     for change in connection_changes(&previous, &current) {
-                        let needs_battery = change.connected && change.battery.is_none();
+                        let battery = change.battery;
+                        let needs_battery = change.connected && can_improve(battery);
                         let earbuds = change.connected && change.kind == "audio";
                         let (id, name) = (change.id.clone(), change.name.clone());
                         emit("bluetooth-connection", change);
                         if needs_battery {
-                            follow_up_battery(id.clone(), name.clone());
+                            follow_up_battery(id.clone(), name.clone(), battery);
                         }
                         if earbuds {
                             follow_up_buds(id, name);
@@ -940,6 +1067,138 @@ pub async fn bluetooth_unpair(id: String) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    fn reading(source: BatterySource, level: u8) -> Option<BatteryReading> {
+        Some(BatteryReading { source, level })
+    }
+
+    fn node(instance_id: &str, level: u8, live: bool) -> BatteryNode {
+        BatteryNode {
+            instance_id: instance_id.into(),
+            level,
+            live,
+        }
+    }
+
+    const HANDS_FREE_NODE: &str = r"BTHENUM\{0000111F-0000-1000-8000-00805F9B34FB}_VID&0001004C_PID&7A0C\7&1E98AE4D&0&3E781D8557F0_C00000000";
+    const LE_NODE: &str = r"BTHLE\DEV_3E781D8557F0\7&2A4E8B1&0&3E781D8557F0";
+    const BOTH: Links = Links {
+        classic: true,
+        low_energy: true,
+    };
+
+    #[test]
+    fn prefers_the_exact_battery_level_in_any_order() {
+        let mut nodes = vec![node(HANDS_FREE_NODE, 40, true), node(LE_NODE, 23, true)];
+        assert_eq!(
+            best_battery(&nodes, BOTH),
+            reading(BatterySource::LowEnergy, 23)
+        );
+        nodes.reverse();
+        assert_eq!(
+            best_battery(&nodes, BOTH),
+            reading(BatterySource::LowEnergy, 23)
+        );
+        // Headphones that only report over hands-free still show it.
+        assert_eq!(
+            best_battery(&[node(HANDS_FREE_NODE, 70, true)], BOTH),
+            reading(BatterySource::HandsFree, 70)
+        );
+    }
+
+    #[test]
+    fn ignores_battery_levels_windows_only_remembers() {
+        // Disabled, or left from an old pairing.
+        assert_eq!(
+            best_battery(&[node(HANDS_FREE_NODE, 40, false)], BOTH),
+            None
+        );
+        assert_eq!(best_battery(&[node(LE_NODE, 255, true)], BOTH), None);
+        // The LE link is down, so its level is the last one it had.
+        let nodes = [node(LE_NODE, 90, true), node(HANDS_FREE_NODE, 40, true)];
+        let classic_only = Links {
+            classic: true,
+            low_energy: false,
+        };
+        assert_eq!(
+            best_battery(&nodes, classic_only),
+            reading(BatterySource::HandsFree, 40)
+        );
+    }
+
+    #[test]
+    fn recognizes_battery_sources() {
+        use BatterySource::*;
+        for (id, source) in [
+            (LE_NODE, LowEnergy),
+            (
+                r"BTHLEDevice\{0000180f-0000-1000-8000-00805f9b34fb}_x\8&1",
+                LowEnergy,
+            ),
+            (HANDS_FREE_NODE, HandsFree),
+            (r"BTHHFENUM\BTHHFPAUDIO\8&1&0&97", HandsFree),
+            (r"BTHENUM\DEV_3E781D8557F0\7&1E98AE4D&0", Classic),
+        ] {
+            assert_eq!(battery_source(id), source, "{id}");
+        }
+    }
+
+    #[test]
+    fn merges_a_phones_links_to_the_exact_level() {
+        let phone = |id: &str, source, level| BtDevice {
+            name: "iPhone".into(),
+            battery: reading(source, level),
+            ..sample_device(id, true)
+        };
+        let classic = phone("Bluetooth#1", BatterySource::HandsFree, 40);
+        let le = phone("BluetoothLE#1", BatterySource::LowEnergy, 23);
+        for devices in [vec![classic.clone(), le.clone()], vec![le, classic]] {
+            let merged = merge_same_name(devices);
+            assert_eq!(merged.len(), 1);
+            assert_eq!(merged[0].battery, reading(BatterySource::LowEnergy, 23));
+        }
+    }
+
+    #[test]
+    fn a_battery_reading_is_sent_as_a_number() {
+        let device = sample_device("a", true);
+        assert_eq!(serde_json::to_value(device).unwrap()["battery"], 72);
+    }
+
+    #[test]
+    fn only_a_missing_or_hands_free_level_is_followed_up() {
+        assert!(can_improve(None));
+        assert!(can_improve(reading(BatterySource::HandsFree, 40)));
+        assert!(!can_improve(reading(BatterySource::LowEnergy, 23)));
+    }
+
+    /// Prints the nodes behind each paired device's battery level:
+    /// cargo test --bin bloom prints_battery_nodes -- --ignored --nocapture
+    /// Set BLOOM_TEST_CONTAINER to a container id to read just that one.
+    #[test]
+    #[ignore = "reads this PC's devices"]
+    fn prints_battery_nodes() {
+        com_init();
+        let containers: Vec<GUID> = match std::env::var("BLOOM_TEST_CONTAINER") {
+            Ok(id) => vec![GUID::try_from(id.as_str()).unwrap()],
+            Err(_) => {
+                list_sync();
+                let cache = CONTAINERS.lock().unwrap();
+                cache.iter().flat_map(|c| c.values().copied()).collect()
+            }
+        };
+        for container in containers {
+            for node in battery_nodes(&container) {
+                println!(
+                    "{:?} {}% live={} {}",
+                    battery_source(&node.instance_id),
+                    node.level,
+                    node.live,
+                    node.instance_id
+                );
+            }
+        }
+    }
+
     fn sample_device(id: &str, connected: bool) -> BtDevice {
         BtDevice {
             id: id.into(),
@@ -947,7 +1206,7 @@ mod tests {
             kind: "audio",
             form: None,
             connected,
-            battery: Some(72),
+            battery: reading(BatterySource::Classic, 72),
             can_connect: true,
         }
     }
@@ -964,7 +1223,7 @@ mod tests {
         assert_eq!(changes.len(), 1);
         assert_eq!(changes[0].id, "a");
         assert!(changes[0].connected);
-        assert_eq!(changes[0].battery, Some(72));
+        assert_eq!(changes[0].battery, reading(BatterySource::Classic, 72));
 
         let changes = connection_changes(&after, &before);
         assert_eq!(changes.len(), 1);
@@ -1003,15 +1262,18 @@ mod tests {
     fn finds_a_connected_device_battery_by_id_or_name() {
         let mut le = sample_device("le-id", true);
         le.name = "Headphones".into();
-        le.battery = Some(64);
+        le.battery = reading(BatterySource::LowEnergy, 64);
         let mut off = sample_device("off", false);
-        off.battery = Some(10);
+        off.battery = reading(BatterySource::Classic, 10);
         let devices = [le, off];
-        assert_eq!(connected_battery(&devices, "le-id", "x"), Some(64));
+        assert_eq!(
+            connected_battery(&devices, "le-id", "x"),
+            reading(BatterySource::LowEnergy, 64)
+        );
         // The id moved to the other endpoint: found by name.
         assert_eq!(
             connected_battery(&devices, "classic-id", "Headphones"),
-            Some(64)
+            reading(BatterySource::LowEnergy, 64)
         );
         // Disconnected or unknown devices report nothing.
         assert_eq!(connected_battery(&devices, "off", "off"), None);
