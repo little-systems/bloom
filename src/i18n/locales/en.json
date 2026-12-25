@@ -306,6 +306,9 @@
 			"brightness": "Brightness",
 			"sound": "Sound",
 			"soundStatus": "Output & input",
+			"power": "Power",
+			"powerStatus": "Restart or shut down",
+			"buttonLockPc": "Lock PC",
 			"buttonDoNotDisturb": "Do Not Disturb",
 			"buttonEnergySaver": "Energy Saver",
 			"buttonNightLight": "Night light",
@@ -423,7 +426,8 @@
 			"copiedToClipboard": "Copied to clipboard",
 			"fileNoLongerExistsRemovedFromShelf": "File no longer exists — removed from shelf",
 			"couldnTOpenTheFile": "Couldn't open the file",
-			"soundDevices": "Sound output and input"
+			"soundDevices": "Sound output and input",
+			"powerOptions": "Power options"
 		},
 		"bluetoothPanel": {
 			"type": "Type ",
@@ -466,6 +470,23 @@
 			"noOutputs": "No output devices",
 			"noInputs": "No input devices",
 			"moreSoundSettings": "More sound settings"
+		},
+		"powerPanel": {
+			"title": "Power",
+			"actions": "System",
+			"lock": "Lock",
+			"lockDesc": "Lock the screen",
+			"sleep": "Sleep",
+			"sleepDesc": "Put the PC to sleep",
+			"restart": "Restart",
+			"restartDesc": "Close everything and restart",
+			"shutDown": "Shut down",
+			"shutDownDesc": "Close everything and turn off the PC",
+			"restartTitle": "Restart this PC?",
+			"shutDownTitle": "Shut down this PC?",
+			"warning": "All apps will close and unsaved work may be lost.",
+			"failed": "Couldn't complete this action",
+			"morePowerSettings": "More power settings"
 		},
 		"calendar": {
 			"calendarPageUpAndPageDownChangeMonthHoldShift": "Calendar. Page Up and Page Down change month; hold Shift to change year. Home returns to today.",

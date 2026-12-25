@@ -2,9 +2,10 @@ import {
 	Wifi,
 	Bluetooth,
 	Speaker,
+	Power,
 	PanelBottom,
 	PanelTop,
-	Moon,
+	BellOff,
 	BatteryCharging,
 	LayoutGrid,
 	Bell,
@@ -14,6 +15,7 @@ import {
 	Contrast,
 	MicOff,
 	Coffee,
+	Lock,
 	Volume2,
 	SunMedium,
 	type LucideIcon
@@ -35,6 +37,7 @@ export const COMMAND_CENTER_TILE_META: Record<CommandCenterTileId, CommandCenter
 	wifi: { labelKey: "notch.commandCenter.wifi", icon: Wifi },
 	bluetooth: { labelKey: "notch.commandCenter.bluetooth", icon: Bluetooth },
 	sound: { labelKey: "notch.commandCenter.sound", icon: Speaker },
+	power: { labelKey: "notch.commandCenter.power", icon: Power },
 	"dock-mode": { labelKey: "notch.commandCenter.dockMode", icon: PanelBottom },
 	"notch-mode": { labelKey: "notch.commandCenter.notchMode", icon: PanelTop }
 };
@@ -42,7 +45,7 @@ export const COMMAND_CENTER_TILE_META: Record<CommandCenterTileId, CommandCenter
 export const COMMAND_CENTER_BUTTON_META: Record<CommandCenterButtonId, CommandCenterItemMeta> = {
 	"do-not-disturb": {
 		labelKey: "notch.commandCenter.buttonDoNotDisturb",
-		icon: Moon
+		icon: BellOff
 	},
 	"energy-saver": {
 		labelKey: "notch.commandCenter.buttonEnergySaver",
@@ -79,6 +82,10 @@ export const COMMAND_CENTER_BUTTON_META: Record<CommandCenterButtonId, CommandCe
 	"keep-awake": {
 		labelKey: "notch.commandCenter.buttonKeepAwake",
 		icon: Coffee
+	},
+	"lock-pc": {
+		labelKey: "notch.commandCenter.buttonLockPc",
+		icon: Lock
 	}
 };
 

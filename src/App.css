@@ -2059,8 +2059,9 @@ img {
 }
 
 .cc-pill-icon-wrapper svg {
-	width: 12px;
-	height: 12px;
+	width: 14px;
+	height: 14px;
+	flex: none;
 }
 
 .cc-pill-info {
@@ -2195,6 +2196,12 @@ img {
 	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.7));
 }
 
+.cc-circular-btn svg {
+	width: 16px;
+	height: 16px;
+	flex: none;
+}
+
 /* Classic Sliders Area */
 .cc-classic-sliders-area {
 	display: flex;
@@ -2224,9 +2231,10 @@ img {
 }
 
 .cc-classic-slider-label svg {
-	opacity: 0.7;
-	width: 12px;
-	height: 12px;
+	opacity: 0.75;
+	width: 14px;
+	height: 14px;
+	flex: none;
 }
 
 .cc-classic-slider-track {
@@ -2273,13 +2281,6 @@ img {
 
 .cc-classic-slider-row:hover .cc-classic-percentage {
 	color: var(--bloom-text, rgba(255, 255, 255, 0.85));
-}
-
-.cc-classic-slider-row .cc-slider-more {
-	width: 16px;
-	height: 16px;
-	margin-left: 0;
-	flex: none;
 }
 
 .cc-classic-input {

@@ -199,7 +199,7 @@ function SortableItem({
 					{...attributes}
 					{...listeners}
 				>
-					<Icon size={12} strokeWidth={2} aria-hidden="true" />
+					<Icon size={14} strokeWidth={2} aria-hidden="true" />
 					<span className="cce-tile-label">{name}</span>
 				</div>
 				{removeButton}
@@ -242,7 +242,7 @@ function SortableItem({
 				{...listeners}
 			>
 				<span className="cce-slider-label">
-					<Icon size={12} strokeWidth={2} aria-hidden="true" />
+					<Icon size={14} strokeWidth={2} aria-hidden="true" />
 					<span className="cce-slider-name">{name}</span>
 				</span>
 				<span className="cce-slider-track" aria-hidden="true">
@@ -416,7 +416,7 @@ function LibraryView({
 								onClick={() => handleAdd(itemId)}
 							>
 								<span className="cce-library-icon">
-									<Icon size={13} strokeWidth={2} aria-hidden="true" />
+									<Icon size={14} strokeWidth={2} aria-hidden="true" />
 								</span>
 								<span className="cce-library-name">{name}</span>
 								<Plus size={13} strokeWidth={2} className="cce-library-plus" aria-hidden="true" />
@@ -475,10 +475,18 @@ export function CommandCenterEditor({ config, onChange, onDone }: CommandCenterE
 				/>
 			) : (
 				<CssZoomContext.Provider value={zoom}>
-					<div className="cce-header">
+					<div className="cce-header cce-header--edit">
 						<span className="cce-title">{t("notch.commandCenter.editCommandCenter")}</span>
 						<button type="button" className="cce-done" onClick={onDone}>
 							{t("notch.commandCenter.done")}
+						</button>
+						<button
+							type="button"
+							className="cce-reset"
+							disabled={isDefaultCommandCenterConfig(config)}
+							onClick={() => onChange(defaultCommandCenterConfig())}
+						>
+							{t("notch.commandCenter.resetToDefault")}
 						</button>
 					</div>
 					<DndContext
@@ -499,16 +507,6 @@ export function CommandCenterEditor({ config, onChange, onDone }: CommandCenterE
 							))}
 						</div>
 					</DndContext>
-					<div className="cce-footer">
-						<button
-							type="button"
-							className="cce-reset"
-							disabled={isDefaultCommandCenterConfig(config)}
-							onClick={() => onChange(defaultCommandCenterConfig())}
-						>
-							{t("notch.commandCenter.resetToDefault")}
-						</button>
-					</div>
 				</CssZoomContext.Provider>
 			)}
 		</div>

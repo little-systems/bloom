@@ -391,6 +391,9 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `notch.commandCenter.brightness` | Brightness |
 | `notch.commandCenter.sound` | Sound |
 | `notch.commandCenter.soundStatus` | Output &amp; input |
+| `notch.commandCenter.power` | Power |
+| `notch.commandCenter.powerStatus` | Restart or shut down |
+| `notch.commandCenter.buttonLockPc` | Lock PC |
 | `notch.commandCenter.buttonDoNotDisturb` | Do Not Disturb |
 | `notch.commandCenter.buttonEnergySaver` | Energy Saver |
 | `notch.commandCenter.buttonNightLight` | Night light |
@@ -518,6 +521,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.app.fileNoLongerExistsRemovedFromShelf` | File no longer exists — removed from shelf |
 | `ui.app.couldnTOpenTheFile` | Couldn't open the file |
 | `ui.app.soundDevices` | Sound output and input |
+| `ui.app.powerOptions` | Power options |
 
 ## Bluetooth panel
 
@@ -566,6 +570,26 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.soundPanel.noOutputs` | No output devices |
 | `ui.soundPanel.noInputs` | No input devices |
 | `ui.soundPanel.moreSoundSettings` | More sound settings |
+
+## Power Panel
+
+| Reference key | English text |
+| --- | --- |
+| `ui.powerPanel.title` | Power |
+| `ui.powerPanel.actions` | System |
+| `ui.powerPanel.lock` | Lock |
+| `ui.powerPanel.lockDesc` | Lock the screen |
+| `ui.powerPanel.sleep` | Sleep |
+| `ui.powerPanel.sleepDesc` | Put the PC to sleep |
+| `ui.powerPanel.restart` | Restart |
+| `ui.powerPanel.restartDesc` | Close everything and restart |
+| `ui.powerPanel.shutDown` | Shut down |
+| `ui.powerPanel.shutDownDesc` | Close everything and turn off the PC |
+| `ui.powerPanel.restartTitle` | Restart this PC? |
+| `ui.powerPanel.shutDownTitle` | Shut down this PC? |
+| `ui.powerPanel.warning` | All apps will close and unsaved work may be lost. |
+| `ui.powerPanel.failed` | Couldn't complete this action |
+| `ui.powerPanel.morePowerSettings` | More power settings |
 
 ## Calendar and timer
 

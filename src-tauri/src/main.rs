@@ -20,6 +20,7 @@ mod shelf;
 mod shelf_preview;
 mod state;
 mod system;
+mod system_power;
 mod taskbar_pins;
 mod tray;
 mod types;
@@ -156,6 +157,7 @@ fn main() {
             change_notch_mode,
             sync_appbar,
             open_app,
+            system_power::system_power_action,
             launch_new_instance,
             update_dock_rect,
             update_notch_rect,

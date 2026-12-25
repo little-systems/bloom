@@ -12,6 +12,7 @@ export const COMMAND_CENTER_TILES = [
 	"wifi",
 	"bluetooth",
 	"sound",
+	"power",
 	"dock-mode",
 	"notch-mode"
 ] as const;
@@ -27,7 +28,8 @@ export const COMMAND_CENTER_BUTTONS = [
 	"night-light",
 	"dark-mode",
 	"mic-mute",
-	"keep-awake"
+	"keep-awake",
+	"lock-pc"
 ] as const;
 export type CommandCenterButtonId = (typeof COMMAND_CENTER_BUTTONS)[number];
 
