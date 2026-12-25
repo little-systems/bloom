@@ -2033,10 +2033,9 @@ img {
 }
 
 .cc-pills-grid--compact > .cc-pill-tile {
-	flex-basis: calc((100% - 16px) / 3);
 	height: 30px;
-	padding: 4px 6px;
-	gap: 5px;
+	padding: 4px 8px;
+	gap: 6px;
 }
 
 .cc-pills-grid--compact .cc-pill-icon-wrapper {
@@ -2188,17 +2187,52 @@ img {
 
 /* Circular Actions Row */
 .cc-circular-actions-row {
+	--cc-bubble: 42px;
+	--cc-bubble-gap: 20px;
 	display: flex;
 	justify-content: center;
 	align-items: center;
-	gap: 12px;
+	gap: var(--cc-bubble-gap);
 	width: 100%;
+	padding: 0 2px;
+	box-sizing: border-box;
 	flex-wrap: nowrap;
 }
 
+/* Six bubbles fill the row; fewer stay centred with optimised size/gaps. */
+.cc-circular-actions-row[data-count="6"] {
+	--cc-bubble: 42px;
+	justify-content: space-between;
+	gap: 0;
+}
+
+.cc-circular-actions-row[data-count="5"] {
+	--cc-bubble: 46px;
+	--cc-bubble-gap: 20px;
+}
+
+.cc-circular-actions-row[data-count="4"] {
+	--cc-bubble: 48px;
+	--cc-bubble-gap: 24px;
+}
+
+.cc-circular-actions-row[data-count="3"] {
+	--cc-bubble: 48px;
+	--cc-bubble-gap: 28px;
+}
+
+.cc-circular-actions-row[data-count="2"] {
+	--cc-bubble: 48px;
+	--cc-bubble-gap: 28px;
+}
+
+.cc-circular-actions-row[data-count="1"] {
+	--cc-bubble: 48px;
+}
+
 .cc-circular-btn {
-	width: 32px;
-	height: 32px;
+	width: var(--cc-bubble, 42px);
+	height: var(--cc-bubble, 42px);
 	border-radius: 50%;
 	background: var(--bloom-group-bg, rgba(255, 255, 255, 0.04));
 	border: 1px solid var(--bloom-border, rgba(255, 255, 255, 0.02));
@@ -2243,8 +2277,8 @@ img {
 }
 
 .cc-circular-btn svg {
-	width: 16px;
-	height: 16px;
+	width: 20px;
+	height: 20px;
 	flex: none;
 }
 

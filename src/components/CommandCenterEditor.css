@@ -376,7 +376,7 @@
 
 .cce-card {
 	position: relative;
-	padding: 5px 8px;
+	padding: 3px 8px;
 	border-radius: 16px;
 	background: var(--cce-card-bg);
 	border: 1px solid var(--cce-card-border);
@@ -400,17 +400,16 @@
 }
 
 .cce-tiles--compact {
-	gap: 6px;
+	gap: 7px;
 }
 
 .cce-tiles--compact > .cce-tile-item {
-	flex-basis: calc((100% - 12px) / 3);
 	height: 30px;
 }
 
 .cce-tiles--compact .cce-tile-drag {
-	gap: 5px;
-	padding: 0 8px;
+	gap: 6px;
+	padding: 0 9px;
 }
 
 .cce-tiles--compact .cce-tile-drag > svg {
@@ -453,20 +452,57 @@
 	text-overflow: ellipsis;
 }
 
-/* ── Buttons: wrapping row of circles ── */
+/* ── Buttons: filling row of circles, sized by count ── */
 .cce-buttons {
+	--cce-bubble: 42px;
+	--cce-bubble-gap: 18px;
 	display: flex;
-	flex-wrap: wrap;
+	flex-wrap: nowrap;
 	align-items: center;
 	justify-content: center;
-	gap: 9px;
+	gap: var(--cce-bubble-gap);
+}
+
+.cce-buttons[data-count="6"] {
+	--cce-bubble: 42px;
+	justify-content: space-between;
+	gap: 0;
+}
+
+.cce-buttons[data-count="5"] {
+	--cce-bubble: 46px;
+	--cce-bubble-gap: 20px;
+}
+
+.cce-buttons[data-count="4"] {
+	--cce-bubble: 48px;
+	--cce-bubble-gap: 24px;
+}
+
+.cce-buttons[data-count="3"] {
+	--cce-bubble: 48px;
+	--cce-bubble-gap: 28px;
+}
+
+.cce-buttons[data-count="2"] {
+	--cce-bubble: 48px;
+	--cce-bubble-gap: 28px;
+}
+
+.cce-buttons[data-count="1"] {
+	--cce-bubble: 48px;
 }
 
 .cce-button-item {
 	position: relative;
 	flex: none;
-	width: 34px;
-	height: 34px;
+	width: var(--cce-bubble, 42px);
+	height: var(--cce-bubble, 42px);
+}
+
+.cce-button-drag > svg {
+	width: 20px;
+	height: 20px;
 }
 
 .cce-button-drag {
@@ -739,8 +775,8 @@
 
 .cce-add-button {
 	flex: none;
-	width: 34px;
-	height: 34px;
+	width: 42px;
+	height: 42px;
 	padding: 0;
 	border-radius: 50%;
 }

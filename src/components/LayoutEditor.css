@@ -354,7 +354,7 @@
 	cursor: default;
 }
 
-/* Tiles: two centred columns, or three compact columns for 5–6 tiles */
+/* Tiles: two centred columns; 5–6 tiles stack a shorter third row */
 .lae-cc-tiles {
 	display: flex;
 	flex-wrap: wrap;
@@ -368,17 +368,13 @@
 }
 
 .lae-cc-tiles.is-compact {
-	gap: 6px;
-}
-
-.lae-cc-tiles.is-compact > .lae-item {
-	flex-basis: calc((100% - 12px) / 3);
+	gap: 7px;
 }
 
 .lae-cc-tiles.is-compact .lae-cc-tile {
 	height: 30px;
-	padding: 0 7px;
-	gap: 5px;
+	padding: 0 8px;
+	gap: 6px;
 }
 
 .lae-cc-tiles.is-compact .lae-cc-tile > svg {
@@ -430,19 +426,51 @@
 	text-overflow: ellipsis;
 }
 
-/* Buttons: centred row of round buttons */
+/* Buttons: filling row of round buttons, sized by count */
 .lae-cc-buttons {
+	--lae-bubble: 42px;
+	--lae-bubble-gap: 18px;
 	display: flex;
-	flex-wrap: wrap;
+	flex-wrap: nowrap;
 	align-items: center;
 	justify-content: center;
-	gap: 8px;
+	gap: var(--lae-bubble-gap);
+}
+
+.lae-cc-buttons[data-count="6"] {
+	--lae-bubble: 42px;
+	justify-content: space-between;
+	gap: 0;
+}
+
+.lae-cc-buttons[data-count="5"] {
+	--lae-bubble: 46px;
+	--lae-bubble-gap: 20px;
+}
+
+.lae-cc-buttons[data-count="4"] {
+	--lae-bubble: 48px;
+	--lae-bubble-gap: 24px;
+}
+
+.lae-cc-buttons[data-count="3"] {
+	--lae-bubble: 48px;
+	--lae-bubble-gap: 28px;
+}
+
+.lae-cc-buttons[data-count="2"] {
+	--lae-bubble: 48px;
+	--lae-bubble-gap: 28px;
+}
+
+.lae-cc-buttons[data-count="1"] {
+	--lae-bubble: 48px;
 }
 
 .lae-cc-button-item {
 	flex: none;
-	width: 34px;
-	height: 34px;
+	width: var(--lae-bubble, 42px);
+	height: var(--lae-bubble, 42px);
 }
 
 .lae-cc-button {
@@ -467,8 +495,8 @@
 
 .lae-cc-button svg {
 	flex: none;
-	width: 16px;
-	height: 16px;
+	width: 20px;
+	height: 20px;
 	opacity: 0.88;
 }
 
@@ -581,8 +609,8 @@
 
 .lae-empty-add--button {
 	flex: none;
-	width: 34px;
-	height: 34px;
+	width: 42px;
+	height: 42px;
 	padding: 0;
 	border-radius: 50%;
 }

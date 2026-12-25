@@ -245,7 +245,7 @@ function CommandCenterSectionBlock({
 	} else if (section === "buttons") {
 		content = (
 			<SortableContext items={ids} strategy={rectSortingStrategy}>
-				<div className="lae-cc-buttons">
+				<div className="lae-cc-buttons" data-count={items.length}>
 					{items.map((itemId) => (
 						<SortableCommandCenterItem
 							key={itemId}

@@ -4709,7 +4709,10 @@ function App() {
 													</div>
 												)}
 												{commandCenterConfig.buttons.length > 0 && (
-													<div className="cc-circular-actions-row">
+													<div
+														className="cc-circular-actions-row"
+														data-count={commandCenterConfig.buttons.length}
+													>
 														{commandCenterConfig.buttons.map(renderCommandButton)}
 													</div>
 												)}

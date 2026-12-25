@@ -321,7 +321,7 @@ function SectionBlock({
 						)}
 					</div>
 				) : section === "buttons" ? (
-					<div className="cce-buttons">
+					<div className="cce-buttons" data-count={items.length}>
 						<SortableContext items={ids} strategy={rectSortingStrategy}>
 							{items.map((itemId) => (
 								<SortableItem
