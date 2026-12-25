@@ -10,6 +10,7 @@ mod dock_drop;
 mod dock_extras;
 mod i18n;
 mod jack;
+mod media_session;
 mod onboarding;
 mod services;
 mod settings_window;

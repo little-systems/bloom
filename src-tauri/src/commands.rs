@@ -3067,112 +3067,109 @@ pub fn media_seek(position_ms: f64) {
     }
 }
 
+/// Brings the player behind the media session Bloom displays to the front.
+///
+/// The target is the session the media worker selected and published in
+/// `SELECTED_MEDIA_SOURCE`, never Windows' own current session, which can be a
+/// different app. Only an existing window is activated; no process is started.
+/// Returns whether a window was activated.
 #[tauri::command]
-pub fn open_media_source_app() {
-    unsafe {
-        use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
-        use windows::Win32::Foundation::{HWND, LPARAM};
-        use windows::Win32::System::Threading::OpenProcess;
-        use windows::Win32::UI::WindowsAndMessaging::{
-            EnumWindows, FindWindowW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-            SetForegroundWindow, ShowWindow, SW_RESTORE,
-        };
+pub async fn open_media_source_app() -> bool {
+    let aumid = SELECTED_MEDIA_SOURCE.lock().ok().and_then(|id| id.clone());
+    let Some(aumid) = aumid.filter(|id| !id.trim().is_empty()) else {
+        return false;
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        // Reading a window's AppUserModelID goes through the shell property
+        // store, which needs COM on this pooled thread. The guard balances only
+        // the initialization it made itself.
+        let _com = crate::battery::ComGuard::new();
+        unsafe { activate_source_window(&aumid) }
+    })
+    .await
+    .unwrap_or(false)
+}
 
-        let mgr = match GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
-            .and_then(|op| op.join())
-        {
-            Ok(m) => m,
-            Err(_) => return,
-        };
-        let session = match mgr.GetCurrentSession() {
-            Ok(s) => s,
-            Err(_) => return,
-        };
-        let app_id = match session.SourceAppUserModelId() {
-            Ok(id) => id.to_string(),
-            Err(_) => return,
-        };
-        if app_id.is_empty() {
-            return;
-        }
+/// Finds a top-level window of the app with this AppUserModelID and activates
+/// it. A window whose own or process AUMID matches (packaged and Store apps,
+/// including those hosted by ApplicationFrameHost) wins over a window of a
+/// process whose executable name matches (unpackaged apps like `Spotify.exe`).
+unsafe fn activate_source_window(aumid: &str) -> bool {
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        BringWindowToTop, GetWindow, GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic,
+        IsWindowVisible, SetForegroundWindow, ShowWindow, GW_OWNER, SW_RESTORE,
+    };
 
-        // First try: FindWindow with the AppUserModelId directly (works for UWP)
-        let h_app_id = windows::core::HSTRING::from(&app_id);
-        if let Ok(hwnd) = FindWindowW(None, windows::core::PCWSTR(h_app_id.as_ptr())) {
-            if !hwnd.is_invalid() {
-                if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
-                    let _ = ShowWindow(hwnd, SW_RESTORE);
-                }
-                let _ = SetForegroundWindow(hwnd);
-                return;
-            }
-        }
-
-        // Second try: find window by process name extracted from app_id
-        let process_name = app_id.split('.').next().unwrap_or(&app_id).to_lowercase();
-
-        struct EnumData {
-            process_name: String,
-            found_hwnd: Option<HWND>,
-        }
-
-        unsafe extern "system" fn enum_callback(hwnd: HWND, lparam: LPARAM) -> windows::core::BOOL {
-            let data = &mut *(lparam.0 as *mut EnumData);
-            if !IsWindowVisible(hwnd).as_bool() {
-                return windows::core::BOOL(1);
-            }
-            let mut pid = 0u32;
-            GetWindowThreadProcessId(hwnd, Some(&mut pid));
-            if pid == 0 {
-                return windows::core::BOOL(1);
-            }
-
-            if let Ok(proc) = OpenProcess(
-                windows::Win32::System::Threading::PROCESS_QUERY_LIMITED_INFORMATION,
-                false,
-                pid,
-            ) {
-                let mut buf = [0u16; 260];
-                let mut size = buf.len() as u32;
-                let ok = windows::Win32::System::Threading::QueryFullProcessImageNameW(
-                    proc,
-                    windows::Win32::System::Threading::PROCESS_NAME_FORMAT(0),
-                    windows::core::PWSTR(buf.as_mut_ptr()),
-                    &mut size,
-                );
-                let _ = windows::Win32::Foundation::CloseHandle(proc);
-                if ok.is_ok() {
-                    let path = String::from_utf16_lossy(&buf[..size as usize]);
-                    let file_name = path
-                        .rsplit('\\')
-                        .next()
-                        .unwrap_or("")
-                        .to_lowercase()
-                        .replace(".exe", "");
-                    if file_name == data.process_name {
-                        data.found_hwnd = Some(hwnd);
-                        return windows::core::BOOL(0);
-                    }
-                }
-            }
-            windows::core::BOOL(1)
-        }
-
-        let mut data = EnumData {
-            process_name,
-            found_hwnd: None,
-        };
-        let callback: unsafe extern "system" fn(HWND, LPARAM) -> windows::core::BOOL =
-            enum_callback;
-        let _ = EnumWindows(Some(callback), LPARAM(&mut data as *mut EnumData as isize));
-
-        if let Some(hwnd) = data.found_hwnd {
-            if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
-                let _ = ShowWindow(hwnd, SW_RESTORE);
-            }
-            let _ = SetForegroundWindow(hwnd);
-        }
+    struct Search {
+        aumid: String,
+        stem: Option<String>,
+        by_aumid: Option<HWND>,
+        by_stem: Option<HWND>,
     }
+
+    unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> windows::core::BOOL {
+        let search = &mut *(lparam.0 as *mut Search);
+        let owned = GetWindow(hwnd, GW_OWNER)
+            .map(|owner| !owner.is_invalid())
+            .unwrap_or(false);
+        if !IsWindowVisible(hwnd).as_bool() || owned || GetWindowTextLengthW(hwnd) == 0 {
+            return windows::core::BOOL(1);
+        }
+        let matches = |id: &str| crate::media_session::aumid_matches(id, &search.aumid);
+        if get_window_app_user_model_id(hwnd).is_some_and(|id| matches(&id)) {
+            search.by_aumid = Some(hwnd);
+            return windows::core::BOOL(0);
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == 0 {
+            return windows::core::BOOL(1);
+        }
+        if let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+            let process_id = process_app_user_model_id(process);
+            let _ = windows::Win32::Foundation::CloseHandle(process);
+            if process_id.is_some_and(|id| matches(&id)) {
+                search.by_aumid = Some(hwnd);
+                return windows::core::BOOL(0);
+            }
+        }
+        if search.by_stem.is_none() {
+            if let Some(stem) = &search.stem {
+                let exe = process_image_path(pid).and_then(|path| {
+                    std::path::Path::new(&path)
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().to_lowercase())
+                });
+                if exe.as_ref() == Some(stem) {
+                    search.by_stem = Some(hwnd);
+                }
+            }
+        }
+        windows::core::BOOL(1)
+    }
+
+    let mut search = Search {
+        aumid: aumid.to_string(),
+        stem: crate::media_session::process_stem_for_aumid(aumid),
+        by_aumid: None,
+        by_stem: None,
+    };
+    let callback: unsafe extern "system" fn(HWND, LPARAM) -> windows::core::BOOL = visit;
+    let _ = EnumWindows(Some(callback), LPARAM(&mut search as *mut Search as isize));
+
+    let Some(hwnd) = search.by_aumid.or(search.by_stem) else {
+        return false;
+    };
+    if IsIconic(hwnd).as_bool() {
+        let _ = ShowWindow(hwnd, SW_RESTORE);
+    }
+    if SetForegroundWindow(hwnd).as_bool() {
+        return true;
+    }
+    // Windows may refuse foreground activation; raise the window and retry once.
+    let _ = BringWindowToTop(hwnd);
+    SetForegroundWindow(hwnd).as_bool()
 }
 
 #[tauri::command]
