@@ -93,8 +93,7 @@ import {
 	SunMoon,
 	Contrast,
 	MicOff,
-	Coffee,
-	Pencil
+	Coffee
 } from "lucide-react";
 
 /**
@@ -787,6 +786,13 @@ function App() {
 		parseCommandCenterConfig(localStorage.getItem(COMMAND_CENTER_CONFIG_KEY))
 	);
 	const [editingCommandCenter, setEditingCommandCenter] = useState(false);
+	const commandCenterPressRef = useRef<{
+		timer: number;
+		pointerId: number;
+		x: number;
+		y: number;
+	} | null>(null);
+	const commandCenterSuppressClickRef = useRef(false);
 
 	const [windowLabel, setWindowLabel] = useState<string>("");
 	useEffect(() => {
@@ -3079,9 +3085,7 @@ function App() {
 		(e: React.MouseEvent) => {
 			const target = e.target as HTMLElement;
 			if (
-				target.closest(
-					".cc-pill-tile, .cc-circular-btn, .cc-classic-slider-row, .cc-edit-btn, button, input"
-				)
+				target.closest(".cc-pill-tile, .cc-circular-btn, .cc-classic-slider-row, button, input")
 			) {
 				return;
 			}
@@ -3092,12 +3096,82 @@ function App() {
 		[startEditingCommandCenter]
 	);
 
+	// Press-and-hold on a tile/button (or empty panel space) opens the editor,
+	// like customizing a phone home screen. Sliders keep pointer-down for
+	// dragging their thumb.
+	const cancelCommandCenterLongPress = useCallback(() => {
+		const press = commandCenterPressRef.current;
+		if (!press) return;
+		window.clearTimeout(press.timer);
+		commandCenterPressRef.current = null;
+	}, []);
+
+	const handleCommandCenterPointerDown = useCallback(
+		(e: React.PointerEvent<HTMLDivElement>) => {
+			if (editingCommandCenter || e.button !== 0) return;
+			const target = e.target as HTMLElement;
+			// Sliders use pointer-down to drag their thumb; their labels still
+			// start a hold like any other control.
+			if (target.closest("input, .cc-classic-slider-track")) return;
+			cancelCommandCenterLongPress();
+			const timer = window.setTimeout(() => {
+				commandCenterPressRef.current = null;
+				commandCenterSuppressClickRef.current = true;
+				startEditingCommandCenter();
+				window.setTimeout(() => {
+					commandCenterSuppressClickRef.current = false;
+				}, 700);
+			}, 550);
+			commandCenterPressRef.current = {
+				timer,
+				pointerId: e.pointerId,
+				x: e.clientX,
+				y: e.clientY
+			};
+		},
+		[cancelCommandCenterLongPress, editingCommandCenter, startEditingCommandCenter]
+	);
+
+	const handleCommandCenterPointerMove = useCallback(
+		(e: React.PointerEvent<HTMLDivElement>) => {
+			const press = commandCenterPressRef.current;
+			if (!press || press.pointerId !== e.pointerId) return;
+			if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > 8) {
+				cancelCommandCenterLongPress();
+			}
+		},
+		[cancelCommandCenterLongPress]
+	);
+
+	const handleCommandCenterPointerEnd = useCallback(
+		(e: React.PointerEvent<HTMLDivElement>) => {
+			const press = commandCenterPressRef.current;
+			if (press && press.pointerId === e.pointerId) cancelCommandCenterLongPress();
+		},
+		[cancelCommandCenterLongPress]
+	);
+
+	const handleCommandCenterClickCapture = useCallback(
+		(e: React.MouseEvent<HTMLDivElement>) => {
+			if (!commandCenterSuppressClickRef.current) return;
+			commandCenterSuppressClickRef.current = false;
+			e.stopPropagation();
+			e.preventDefault();
+		},
+		[]
+	);
+
 	useEffect(() => {
 		if (bloomMode !== "command-center" && editingCommandCenter) {
 			setEditingCommandCenter(false);
 			setNotchPinned(false);
 		}
-	}, [bloomMode, editingCommandCenter, setNotchPinned]);
+		if (bloomMode !== "command-center" || editingCommandCenter) {
+			cancelCommandCenterLongPress();
+		}
+	}, [bloomMode, editingCommandCenter, setNotchPinned, cancelCommandCenterLongPress]);
+
+	useEffect(() => () => cancelCommandCenterLongPress(), [cancelCommandCenterLongPress]);
 
 	useEffect(() => {
 		if (!editingCommandCenter) return;
@@ -4571,27 +4645,18 @@ function App() {
 											key="command-center-panel"
 											className="command-center-content-minimal"
 											onClick={(e) => e.stopPropagation()}
+											onClickCapture={handleCommandCenterClickCapture}
 											onContextMenu={handleCommandCenterContextMenu}
+											onPointerDown={handleCommandCenterPointerDown}
+											onPointerMove={handleCommandCenterPointerMove}
+											onPointerUp={handleCommandCenterPointerEnd}
+											onPointerCancel={handleCommandCenterPointerEnd}
+											onPointerLeave={handleCommandCenterPointerEnd}
 											initial={{ opacity: 0 }}
 											animate={{ opacity: 1 }}
 											exit={{ opacity: 0, filter: "blur(4px)", transition: { duration: 0.1 } }}
 											transition={{ type: "spring", stiffness: 400, damping: 30 }}
 										>
-											<div className="cc-toolbar">
-												<button
-													type="button"
-													className="cc-edit-btn"
-													aria-label={t("notch.commandCenter.editCommandCenter")}
-													title={t("notch.commandCenter.editCommandCenter")}
-													onClick={(e) => {
-														e.stopPropagation();
-														startEditingCommandCenter();
-													}}
-												>
-													<Pencil size={10} strokeWidth={2.5} />
-													<span>{t("notch.commandCenter.edit")}</span>
-												</button>
-											</div>
 											<div className="cc-sections">
 												{commandCenterConfig.tiles.length > 0 && (
 													<div className="cc-pills-grid">

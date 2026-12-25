@@ -43,7 +43,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | --- | --- |
 | `settings.commandCenter.title` | Command Center layout |
 | `settings.commandCenter.desc` | Choose, reorder and remove tiles, buttons and sliders |
-| `settings.commandCenter.inNotchHint` | Tip: you can also edit the Command Center directly from the notch. |
+| `settings.commandCenter.inNotchHint` | Press and hold a tile or button in the notch's Command Center to edit it there. |
 | `settings.commandCenter.tiles` | Tiles |
 | `settings.commandCenter.buttons` | Buttons |
 | `settings.commandCenter.sliders` | Sliders |
@@ -403,7 +403,6 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `notch.commandCenter.keepAwake` | Keep awake: {{state}} |
 | `notch.commandCenter.unavailable` | Unavailable on this PC |
 | `notch.commandCenter.nightLightHint` | Turn on Night light once in Windows Settings |
-| `notch.commandCenter.edit` | Edit |
 | `notch.commandCenter.editCommandCenter` | Edit Command Center |
 | `notch.commandCenter.done` | Done |
 | `notch.commandCenter.resetToDefault` | Reset to default |
@@ -420,7 +419,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `notch.commandCenter.libraryEmpty` | Everything is already added |
 | `notch.commandCenter.maxReached` | Maximum {{max}} reached — remove one first |
 | `notch.commandCenter.empty` | No controls on the Command Center yet |
-| `notch.commandCenter.emptyHint` | Tap Edit to add some |
+| `notch.commandCenter.emptyHint` | Press and hold to edit and add controls |
 
 ## Notch → System
 

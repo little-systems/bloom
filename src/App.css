@@ -1554,57 +1554,14 @@ img {
 	height: calc(100% - 36px);
 	box-sizing: border-box;
 	z-index: 2;
-	padding: 8px 14px 12px 14px;
+	padding: 12px 14px 12px 14px;
 	display: flex;
 	flex-direction: column;
 	justify-content: flex-start;
 	align-items: stretch;
-	gap: 6px;
 	color: var(--bloom-text, white);
 	border-radius: 0 0 18px 18px;
 	overflow: hidden;
-}
-
-.cc-toolbar {
-	display: flex;
-	align-items: center;
-	justify-content: flex-end;
-	height: 20px;
-	flex: none;
-}
-
-.cc-edit-btn {
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-	height: 20px;
-	padding: 0 8px;
-	border: none;
-	border-radius: 999px;
-	background: var(--bloom-group-bg, rgba(255, 255, 255, 0.05));
-	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.55));
-	font: inherit;
-	font-size: 9.5px;
-	font-weight: 600;
-	cursor: pointer;
-	transition:
-		background 0.15s ease,
-		color 0.15s ease;
-}
-
-.cc-edit-btn:hover {
-	background: var(--bloom-border, rgba(255, 255, 255, 0.1));
-	color: var(--bloom-text, white);
-}
-
-.cc-edit-btn:focus-visible {
-	outline: 2px solid var(--bloom-text, white);
-	outline-offset: 2px;
-}
-
-.cc-edit-btn svg {
-	width: 10px;
-	height: 10px;
 }
 
 .cc-sections {

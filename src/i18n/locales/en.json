@@ -22,7 +22,7 @@
 		"commandCenter": {
 			"title": "Command Center layout",
 			"desc": "Choose, reorder and remove tiles, buttons and sliders",
-			"inNotchHint": "Tip: you can also edit the Command Center directly from the notch.",
+			"inNotchHint": "Press and hold a tile or button in the notch's Command Center to edit it there.",
 			"tiles": "Tiles",
 			"buttons": "Buttons",
 			"sliders": "Sliders",
@@ -318,7 +318,6 @@
 			"keepAwake": "Keep awake: {{state}}",
 			"unavailable": "Unavailable on this PC",
 			"nightLightHint": "Turn on Night light once in Windows Settings",
-			"edit": "Edit",
 			"editCommandCenter": "Edit Command Center",
 			"done": "Done",
 			"resetToDefault": "Reset to default",
@@ -335,7 +334,7 @@
 			"libraryEmpty": "Everything is already added",
 			"maxReached": "Maximum {{max}} reached — remove one first",
 			"empty": "No controls on the Command Center yet",
-			"emptyHint": "Tap Edit to add some"
+			"emptyHint": "Press and hold to edit and add controls"
 		},
 		"system": {
 			"title": "System",

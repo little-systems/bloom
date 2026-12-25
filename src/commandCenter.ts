@@ -49,6 +49,8 @@ export const COMMAND_CENTER_SECTIONS: readonly CommandCenterSection[] = [
 
 // Capacities that fit the Command Center without clipping: tiles grow in
 // two-column rows, the round buttons fit one row, and two sliders stack.
+// The Edit entry is a press-and-hold gesture, so the default 4/6/2 layout
+// keeps the original 375×230 footprint.
 export const MAX_COMMAND_CENTER_TILES = 8;
 export const MAX_COMMAND_CENTER_BUTTONS = 8;
 export const MAX_COMMAND_CENTER_SLIDERS = 2;
@@ -178,10 +180,8 @@ export const COMMAND_CENTER_EDIT_WIDTH = 480;
 export const COMMAND_CENTER_EDIT_HEIGHT = 380;
 
 const CC_TOP_STRIP = 36;
-const CC_PAD_TOP = 8;
+const CC_PAD_TOP = 12;
 const CC_PAD_BOTTOM = 12;
-const CC_TOOLBAR = 20;
-const CC_HEADER_GAP = 6;
 const CC_SECTION_GAP = 8;
 const CC_TILE_ROW = 34;
 const CC_TILE_GAP = 10;
@@ -205,7 +205,7 @@ export function commandCenterHeight(config: CommandCenterConfig): number {
 			config.sliders.length * CC_SLIDER_ROW + (config.sliders.length - 1) * CC_SLIDER_GAP
 		);
 	}
-	const base = CC_TOP_STRIP + CC_PAD_TOP + CC_TOOLBAR + CC_HEADER_GAP + CC_PAD_BOTTOM;
+	const base = CC_TOP_STRIP + CC_PAD_TOP + CC_PAD_BOTTOM;
 	if (sections.length === 0) return base + CC_EMPTY_HEIGHT;
 	return (
 		base +
