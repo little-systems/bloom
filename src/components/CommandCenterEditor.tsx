@@ -24,7 +24,8 @@ import {
 	verticalListSortingStrategy
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ChevronLeft, Plus, X } from "lucide-react";
+import { useReducedMotion } from "framer-motion";
+import { Check, ChevronLeft, Plus, X } from "lucide-react";
 import {
 	COMMAND_CENTER_BUTTONS,
 	COMMAND_CENTER_SECTIONS,
@@ -149,6 +150,7 @@ function SortableItem({
 	onRemove: (itemId: string) => void;
 }) {
 	const { t } = useTranslation();
+	const reducedMotion = useReducedMotion();
 	const meta = commandCenterItemMeta(section, itemId);
 	const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
 		id: dndId(section, itemId)
@@ -166,13 +168,14 @@ function SortableItem({
 		transform: CSS.Transform.toString(
 			transform && { ...transform, x: transform.x / zoom, y: transform.y / zoom }
 		),
-		transition
+		transition: reducedMotion ? "none" : transition
 	};
+	const dragClassName = isDragging ? " cce-dragging" : "";
 
 	const removeButton = (
 		<button
 			type="button"
-			className={`cce-remove${section === "buttons" ? " cce-remove--badge" : ""}`}
+			className="cce-remove"
 			aria-label={removeLabel}
 			title={removeLabel}
 			onPointerDown={(event) => event.stopPropagation()}
@@ -181,17 +184,13 @@ function SortableItem({
 				onRemove(itemId);
 			}}
 		>
-			<X size={10} aria-hidden="true" />
+			<X size={10} strokeWidth={2.6} aria-hidden="true" />
 		</button>
 	);
 
 	if (section === "tiles") {
 		return (
-			<div
-				ref={setNodeRef}
-				style={style}
-				className={`cce-tile-item${isDragging ? " cce-dragging" : ""}`}
-			>
+			<div ref={setNodeRef} style={style} className={`cce-tile-item${dragClassName}`}>
 				<div
 					className="cce-drag-area cce-tile-drag"
 					title={moveLabel}
@@ -209,11 +208,7 @@ function SortableItem({
 
 	if (section === "buttons") {
 		return (
-			<div
-				ref={setNodeRef}
-				style={style}
-				className={`cce-button-item${isDragging ? " cce-dragging" : ""}`}
-			>
+			<div ref={setNodeRef} style={style} className={`cce-button-item${dragClassName}`}>
 				<div
 					className="cce-drag-area cce-button-drag"
 					title={moveLabel}
@@ -229,11 +224,7 @@ function SortableItem({
 	}
 
 	return (
-		<div
-			ref={setNodeRef}
-			style={style}
-			className={`cce-slider-item${isDragging ? " cce-dragging" : ""}`}
-		>
+		<div ref={setNodeRef} style={style} className={`cce-slider-item${dragClassName}`}>
 			<div
 				className="cce-drag-area cce-slider-drag"
 				title={moveLabel}
@@ -254,7 +245,7 @@ function SortableItem({
 	);
 }
 
-/* ── Section: title + sortable layout + add placeholder ── */
+/* ── Section: caption row + grouped card with sortable layout ── */
 function SectionBlock({
 	section,
 	config,
@@ -271,6 +262,7 @@ function SectionBlock({
 	const ids = items.map((itemId) => dndId(section, itemId));
 	const max = maxForSection(section);
 	const atCapacity = items.length >= max;
+	const isEmpty = items.length === 0;
 	const addLabel = t(SECTION_ADD_KEYS[section]);
 	const maxLabel = t("notch.commandCenter.maxReached", { max: String(max) });
 
@@ -280,79 +272,104 @@ function SectionBlock({
 
 	return (
 		<section className="cce-section">
-			<h3 className="cce-section-title">{t(SECTION_TITLE_KEYS[section])}</h3>
-			{section === "tiles" ? (
-				<div className="cce-tiles">
-					<SortableContext items={ids} strategy={rectSortingStrategy}>
-						{items.map((itemId) => (
-							<SortableItem
-								key={itemId}
-								section={section}
-								itemId={itemId}
-								onRemove={handleRemove}
-							/>
-						))}
-					</SortableContext>
+			<div className="cce-section-head">
+				<h3 className="cce-section-title">{t(SECTION_TITLE_KEYS[section])}</h3>
+				<span className="cce-count">
+					{items.length}/{max}
+				</span>
+				{!isEmpty && (
 					<button
 						type="button"
-						className="cce-add cce-add-tile"
+						className="cce-add-icon"
 						disabled={atCapacity}
 						aria-label={atCapacity ? maxLabel : addLabel}
 						title={atCapacity ? maxLabel : addLabel}
 						onClick={onOpenLibrary}
 					>
-						<Plus size={12} strokeWidth={2.2} aria-hidden="true" />
-						<span>{addLabel}</span>
+						<Plus size={11} strokeWidth={2.5} aria-hidden="true" />
 					</button>
-				</div>
-			) : section === "buttons" ? (
-				<div className="cce-buttons">
-					<SortableContext items={ids} strategy={rectSortingStrategy}>
-						{items.map((itemId) => (
-							<SortableItem
-								key={itemId}
-								section={section}
-								itemId={itemId}
-								onRemove={handleRemove}
-							/>
-						))}
-					</SortableContext>
-					<button
-						type="button"
-						className="cce-add cce-add-button"
-						disabled={atCapacity}
-						aria-label={atCapacity ? maxLabel : addLabel}
-						title={atCapacity ? maxLabel : addLabel}
-						onClick={onOpenLibrary}
-					>
-						<Plus size={15} strokeWidth={2} aria-hidden="true" />
-					</button>
-				</div>
-			) : (
-				<div className="cce-sliders">
-					<SortableContext items={ids} strategy={verticalListSortingStrategy}>
-						{items.map((itemId) => (
-							<SortableItem
-								key={itemId}
-								section={section}
-								itemId={itemId}
-								onRemove={handleRemove}
-							/>
-						))}
-					</SortableContext>
-					<button
-						type="button"
-						className="cce-add cce-add-slider"
-						disabled={atCapacity}
-						aria-label={atCapacity ? maxLabel : addLabel}
-						title={atCapacity ? maxLabel : addLabel}
-						onClick={onOpenLibrary}
-					>
-						<Plus size={12} strokeWidth={2.2} aria-hidden="true" />
-						<span>{addLabel}</span>
-					</button>
-				</div>
-			)}
+				)}
+			</div>
+			<div className="cce-card">
+				{section === "tiles" ? (
+					<div className="cce-tiles">
+						<SortableContext items={ids} strategy={rectSortingStrategy}>
+							{items.map((itemId) => (
+								<SortableItem
+									key={itemId}
+									section={section}
+									itemId={itemId}
+									onRemove={handleRemove}
+								/>
+							))}
+						</SortableContext>
+						{isEmpty && (
+							<button
+								type="button"
+								className="cce-add cce-add-tile"
+								disabled={atCapacity}
+								aria-label={atCapacity ? maxLabel : addLabel}
+								title={atCapacity ? maxLabel : addLabel}
+								onClick={onOpenLibrary}
+							>
+								<Plus size={12} strokeWidth={2.2} aria-hidden="true" />
+								<span>{addLabel}</span>
+							</button>
+						)}
+					</div>
+				) : section === "buttons" ? (
+					<div className="cce-buttons">
+						<SortableContext items={ids} strategy={rectSortingStrategy}>
+							{items.map((itemId) => (
+								<SortableItem
+									key={itemId}
+									section={section}
+									itemId={itemId}
+									onRemove={handleRemove}
+								/>
+							))}
+						</SortableContext>
+						{isEmpty && (
+							<button
+								type="button"
+								className="cce-add cce-add-button"
+								disabled={atCapacity}
+								aria-label={atCapacity ? maxLabel : addLabel}
+								title={atCapacity ? maxLabel : addLabel}
+								onClick={onOpenLibrary}
+							>
+								<Plus size={15} strokeWidth={2} aria-hidden="true" />
+							</button>
+						)}
+					</div>
+				) : (
+					<div className="cce-sliders">
+						<SortableContext items={ids} strategy={verticalListSortingStrategy}>
+							{items.map((itemId) => (
+								<SortableItem
+									key={itemId}
+									section={section}
+									itemId={itemId}
+									onRemove={handleRemove}
+								/>
+							))}
+						</SortableContext>
+						{isEmpty && (
+							<button
+								type="button"
+								className="cce-add cce-add-slider"
+								disabled={atCapacity}
+								aria-label={atCapacity ? maxLabel : addLabel}
+								title={atCapacity ? maxLabel : addLabel}
+								onClick={onOpenLibrary}
+							>
+								<Plus size={12} strokeWidth={2.2} aria-hidden="true" />
+								<span>{addLabel}</span>
+							</button>
+						)}
+					</div>
+				)}
+			</div>
 		</section>
 	);
 }
@@ -383,8 +400,8 @@ function LibraryView({
 	};
 
 	return (
-		<>
-			<div className="cce-header">
+		<div className="cce-view">
+			<div className="cce-header cce-header--library">
 				<button
 					type="button"
 					className="cce-back"
@@ -392,42 +409,54 @@ function LibraryView({
 					title={backLabel}
 					onClick={onBack}
 				>
-					<ChevronLeft size={15} aria-hidden="true" />
+					<ChevronLeft size={16} strokeWidth={2.2} aria-hidden="true" />
 				</button>
 				<span className="cce-title">{t(SECTION_ADD_KEYS[section])}</span>
+				<span className="cce-count">
+					{currentIds.length}/{max}
+				</span>
 			</div>
 			<div className="cce-library">
 				{atCapacity && <div className="cce-note">{maxLabel}</div>}
 				{available.length > 0 ? (
-					available.map((itemId) => {
-						const meta = commandCenterItemMeta(section, itemId);
-						if (!meta) return null;
-						const Icon = meta.icon;
-						const name = t(meta.labelKey);
-						const addItemLabel = t("notch.commandCenter.addItem", { name });
-						return (
-							<button
-								key={itemId}
-								type="button"
-								className="cce-library-row"
-								disabled={atCapacity}
-								aria-label={addItemLabel}
-								title={atCapacity ? maxLabel : addItemLabel}
-								onClick={() => handleAdd(itemId)}
-							>
-								<span className="cce-library-icon">
-									<Icon size={14} strokeWidth={2} aria-hidden="true" />
-								</span>
-								<span className="cce-library-name">{name}</span>
-								<Plus size={13} strokeWidth={2} className="cce-library-plus" aria-hidden="true" />
-							</button>
-						);
-					})
+					<div className="cce-library-group">
+						{available.map((itemId) => {
+							const meta = commandCenterItemMeta(section, itemId);
+							if (!meta) return null;
+							const Icon = meta.icon;
+							const name = t(meta.labelKey);
+							const addItemLabel = t("notch.commandCenter.addItem", { name });
+							return (
+								<button
+									key={itemId}
+									type="button"
+									className="cce-library-row"
+									disabled={atCapacity}
+									aria-label={addItemLabel}
+									title={atCapacity ? maxLabel : addItemLabel}
+									onClick={() => handleAdd(itemId)}
+								>
+									<span className="cce-library-icon">
+										<Icon size={15} strokeWidth={2} aria-hidden="true" />
+									</span>
+									<span className="cce-library-name">{name}</span>
+									<span className="cce-library-plus" aria-hidden="true">
+										<Plus size={12} strokeWidth={2.2} />
+									</span>
+								</button>
+							);
+						})}
+					</div>
 				) : (
-					<div className="cce-library-empty">{t("notch.commandCenter.libraryEmpty")}</div>
+					<div className="cce-library-empty">
+						<span className="cce-library-empty-icon" aria-hidden="true">
+							<Check size={16} strokeWidth={2.2} />
+						</span>
+						<span>{t("notch.commandCenter.libraryEmpty")}</span>
+					</div>
 				)}
 			</div>
-		</>
+		</div>
 	);
 }
 
@@ -475,38 +504,42 @@ export function CommandCenterEditor({ config, onChange, onDone }: CommandCenterE
 				/>
 			) : (
 				<CssZoomContext.Provider value={zoom}>
-					<div className="cce-header cce-header--edit">
-						<span className="cce-title">{t("notch.commandCenter.editCommandCenter")}</span>
-						<button type="button" className="cce-done" onClick={onDone}>
-							{t("notch.commandCenter.done")}
-						</button>
-						<button
-							type="button"
-							className="cce-reset"
-							disabled={isDefaultCommandCenterConfig(config)}
-							onClick={() => onChange(defaultCommandCenterConfig())}
-						>
-							{t("notch.commandCenter.resetToDefault")}
-						</button>
-					</div>
-					<DndContext
-						sensors={sensors}
-						collisionDetection={closestCenter}
-						onDragStart={handleDragStart}
-						onDragEnd={handleDragEnd}
-					>
-						<div className="cce-body">
-							{COMMAND_CENTER_SECTIONS.map((section) => (
-								<SectionBlock
-									key={section}
-									section={section}
-									config={config}
-									onChange={onChange}
-									onOpenLibrary={() => setLibrarySection(section)}
-								/>
-							))}
+					<div className="cce-view cce-view--canvas">
+						<div className="cce-header">
+							<span className="cce-title">{t("notch.commandCenter.editCommandCenter")}</span>
+							<div className="cce-actions">
+								<button
+									type="button"
+									className="cce-reset"
+									disabled={isDefaultCommandCenterConfig(config)}
+									onClick={() => onChange(defaultCommandCenterConfig())}
+								>
+									{t("notch.commandCenter.resetToDefault")}
+								</button>
+								<button type="button" className="cce-done" onClick={onDone}>
+									{t("notch.commandCenter.done")}
+								</button>
+							</div>
 						</div>
-					</DndContext>
+						<DndContext
+							sensors={sensors}
+							collisionDetection={closestCenter}
+							onDragStart={handleDragStart}
+							onDragEnd={handleDragEnd}
+						>
+							<div className="cce-body">
+								{COMMAND_CENTER_SECTIONS.map((section) => (
+									<SectionBlock
+										key={section}
+										section={section}
+										config={config}
+										onChange={onChange}
+										onOpenLibrary={() => setLibrarySection(section)}
+									/>
+								))}
+							</div>
+						</DndContext>
+					</div>
 				</CssZoomContext.Provider>
 			)}
 		</div>

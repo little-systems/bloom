@@ -37,6 +37,38 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `common.mediaLayout.classic` | Classic |
 | `common.mediaLayout.compact` | Compact |
 
+## Settings → Layout
+
+| Reference key | English text |
+| --- | --- |
+| `settings.layout.commandCenterTitle` | Customize Command Center |
+| `settings.layout.statusWidgetsTitle` | Customize status widgets |
+| `settings.layout.statusWidgets` | Status widgets |
+| `settings.layout.customize` | Customize |
+| `settings.layout.back` | Back |
+| `settings.layout.done` | Done |
+| `settings.layout.reset` | Reset to default |
+| `settings.layout.libraryTitle` | Add to Command Center |
+| `settings.layout.libraryWidgetsTitle` | Add widgets |
+| `settings.layout.allPlaced` | Everything is already added |
+| `settings.layout.maxReached` | Maximum {{max}} reached — remove one first |
+| `settings.layout.maxPerSide` | Up to 2 per side — remove one first |
+| `settings.layout.addItem` | Add {{name}} |
+| `settings.layout.removeItem` | Remove {{name}} |
+| `settings.layout.dragItem` | Drag {{name}} to reorder |
+| `settings.layout.tilesCount_one` | {{count}} tile |
+| `settings.layout.tilesCount_other` | {{count}} tiles |
+| `settings.layout.buttonsCount_one` | {{count}} button |
+| `settings.layout.buttonsCount_other` | {{count}} buttons |
+| `settings.layout.slidersCount_one` | {{count}} slider |
+| `settings.layout.slidersCount_other` | {{count}} sliders |
+| `settings.layout.left` | Left |
+| `settings.layout.right` | Right |
+| `settings.layout.none` | None |
+| `settings.layout.addTile` | Add tile |
+| `settings.layout.addButton` | Add button |
+| `settings.layout.addSlider` | Add slider |
+
 ## Settings → Command Center
 
 | Reference key | English text |

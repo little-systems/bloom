@@ -750,6 +750,7 @@ function App() {
 		y: number;
 	} | null>(null);
 	const commandCenterSuppressClickRef = useRef(false);
+	const editDoneGraceRef = useRef<number | null>(null);
 
 	const [windowLabel, setWindowLabel] = useState<string>("");
 	useEffect(() => {
@@ -3036,13 +3037,26 @@ function App() {
 	}, []);
 
 	const startEditingCommandCenter = useCallback(() => {
+		if (editDoneGraceRef.current !== null) {
+			window.clearTimeout(editDoneGraceRef.current);
+			editDoneGraceRef.current = null;
+		}
 		setEditingCommandCenter(true);
 		setNotchPinned(true);
 	}, [setNotchPinned]);
 
 	const finishEditingCommandCenter = useCallback(() => {
 		setEditingCommandCenter(false);
-		setNotchPinned(false);
+		// Done is at the right of the wider editor: once the notch shrinks the
+		// pointer can end up outside it. Stay pinned through the shrink, then
+		// ignore that one leave so the Command Center stays open; normal
+		// hover-to-close resumes after the pointer re-enters.
+		if (editDoneGraceRef.current !== null) window.clearTimeout(editDoneGraceRef.current);
+		editDoneGraceRef.current = window.setTimeout(() => {
+			editDoneGraceRef.current = null;
+			releaseDeferredRef.current = false;
+			setNotchPinned(false);
+		}, 420);
 	}, [setNotchPinned]);
 
 	const handleCommandCenterContextMenu = useCallback(
@@ -3130,12 +3144,27 @@ function App() {
 			setEditingCommandCenter(false);
 			setNotchPinned(false);
 		}
+		if (bloomMode !== "command-center" && editDoneGraceRef.current !== null) {
+			window.clearTimeout(editDoneGraceRef.current);
+			editDoneGraceRef.current = null;
+			releaseDeferredRef.current = false;
+			setNotchPinned(false);
+		}
 		if (bloomMode !== "command-center" || editingCommandCenter) {
 			cancelCommandCenterLongPress();
 		}
 	}, [bloomMode, editingCommandCenter, setNotchPinned, cancelCommandCenterLongPress]);
 
-	useEffect(() => () => cancelCommandCenterLongPress(), [cancelCommandCenterLongPress]);
+	useEffect(
+		() => () => {
+			cancelCommandCenterLongPress();
+			if (editDoneGraceRef.current !== null) {
+				window.clearTimeout(editDoneGraceRef.current);
+				editDoneGraceRef.current = null;
+			}
+		},
+		[cancelCommandCenterLongPress]
+	);
 
 	useEffect(() => {
 		if (!editingCommandCenter) return;
