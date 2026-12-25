@@ -19,6 +19,22 @@
 		}
 	},
 	"settings": {
+		"commandCenter": {
+			"title": "Command Center layout",
+			"desc": "Choose, reorder and remove tiles, buttons and sliders",
+			"inNotchHint": "Tip: you can also edit the Command Center directly from the notch.",
+			"tiles": "Tiles",
+			"buttons": "Buttons",
+			"sliders": "Sliders",
+			"available": "Available to add",
+			"empty": "Drop items here",
+			"addItem": "Add {{name}}",
+			"removeItem": "Remove {{name}}",
+			"moveEarlier": "Move {{name}} earlier",
+			"moveLater": "Move {{name}} later",
+			"reset": "Reset to default",
+			"maxReached": "Maximum {{max}} reached"
+		},
 		"title": "Settings",
 		"closeTitle": "Close Settings",
 		"tabs": {
@@ -287,7 +303,39 @@
 			"bloomSettings": "Bloom Settings",
 			"restartBloom": "Restart Bloom",
 			"volume": "Volume",
-			"brightness": "Brightness"
+			"brightness": "Brightness",
+			"sound": "Sound",
+			"soundStatus": "Output & input",
+			"buttonDoNotDisturb": "Do Not Disturb",
+			"buttonEnergySaver": "Energy Saver",
+			"buttonNightLight": "Night light",
+			"buttonDarkMode": "Dark mode",
+			"buttonMicMute": "Mute microphone",
+			"buttonKeepAwake": "Keep awake",
+			"nightLight": "Night light: {{state}}",
+			"darkMode": "Dark mode: {{state}}",
+			"micMute": "Mute microphone: {{state}}",
+			"keepAwake": "Keep awake: {{state}}",
+			"unavailable": "Unavailable on this PC",
+			"nightLightHint": "Turn on Night light once in Windows Settings",
+			"edit": "Edit",
+			"editCommandCenter": "Edit Command Center",
+			"done": "Done",
+			"resetToDefault": "Reset to default",
+			"tilesSection": "Tiles",
+			"buttonsSection": "Buttons",
+			"slidersSection": "Sliders",
+			"addTile": "Add tile",
+			"addButton": "Add button",
+			"addSlider": "Add slider",
+			"back": "Back",
+			"addItem": "Add {{name}}",
+			"removeItem": "Remove {{name}}",
+			"moveItem": "Drag {{name}} to move",
+			"libraryEmpty": "Everything is already added",
+			"maxReached": "Maximum {{max}} reached — remove one first",
+			"empty": "No controls on the Command Center yet",
+			"emptyHint": "Tap Edit to add some"
 		},
 		"system": {
 			"title": "System",
@@ -375,7 +423,8 @@
 			"shelfIsFullAddedRoomOfValue2Items": "Shelf is full — added {{room}} of {{value2}} items",
 			"copiedToClipboard": "Copied to clipboard",
 			"fileNoLongerExistsRemovedFromShelf": "File no longer exists — removed from shelf",
-			"couldnTOpenTheFile": "Couldn't open the file"
+			"couldnTOpenTheFile": "Couldn't open the file",
+			"soundDevices": "Sound output and input"
 		},
 		"bluetoothPanel": {
 			"type": "Type ",
@@ -408,6 +457,16 @@
 			"disconnecting": "Disconnecting…",
 			"connecting": "Connecting…",
 			"connectedValue1": "Connected · {{value1}}%"
+		},
+		"soundPanel": {
+			"title": "Sound",
+			"output": "Output",
+			"input": "Input",
+			"inUse": "In use",
+			"couldNotSwitch": "Couldn't switch to this device",
+			"noOutputs": "No output devices",
+			"noInputs": "No input devices",
+			"moreSoundSettings": "More sound settings"
 		},
 		"calendar": {
 			"calendarPageUpAndPageDownChangeMonthHoldShift": "Calendar. Page Up and Page Down change month; hold Shift to change year. Home returns to today.",

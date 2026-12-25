@@ -37,6 +37,24 @@ import { EdgeSurface } from "./components/EdgeSurface";
 import { ShelfTypeIcon } from "./components/ShelfTypeIcon";
 import { WifiPanel } from "./components/WifiPanel";
 import { BluetoothPanel } from "./components/BluetoothPanel";
+import { SoundPanel } from "./components/SoundPanel";
+import { CommandCenterEditor } from "./components/CommandCenterEditor";
+import {
+	COMMAND_CENTER_CONFIG_KEY,
+	COMMAND_CENTER_EDIT_HEIGHT,
+	COMMAND_CENTER_EDIT_WIDTH,
+	COMMAND_CENTER_WIDTH,
+	commandCenterHeight,
+	isCommandCenterEmpty,
+	isCommandToggle,
+	parseCommandCenterConfig,
+	serializeCommandCenterConfig,
+	type CommandCenterButtonId,
+	type CommandCenterConfig,
+	type CommandCenterSliderId,
+	type CommandCenterTileId
+} from "./commandCenter";
+import { useCommandToggles } from "./hooks/useCommandToggles";
 import { DeviceArt, DeviceArtDefs } from "./devices/DeviceArt";
 import { deviceArtFor } from "./devices/deviceArtFor";
 import { deviceLookFor } from "./devices/deviceLooks";
@@ -70,7 +88,13 @@ import {
 	Volume2,
 	SunDim,
 	SunMedium,
-	Sun
+	Sun,
+	Speaker,
+	SunMoon,
+	Contrast,
+	MicOff,
+	Coffee,
+	Pencil
 } from "lucide-react";
 
 /**
@@ -90,7 +114,6 @@ const asNotchPanel = (value: unknown): NotchPanel | null =>
 
 // The Connected devices panel grows with its list between these heights;
 // the maximum is the size the panel had before it grew to fit.
-const COMMAND_CENTER_WIDTH = 375;
 const SYSTEM_PANEL_WIDTH = 360;
 const SYSTEM_PANEL_HEIGHT = 236;
 const DEVICES_MIN_HEIGHT = 150;
@@ -460,6 +483,7 @@ type BloomMode =
 	| "shelf"
 	| "wifi"
 	| "bluetooth"
+	| "sound"
 	| "devices"
 	| "system"
 	| "device";
@@ -759,6 +783,10 @@ function App() {
 		left: ["weather"],
 		right: ["battery"]
 	});
+	const [commandCenterConfig, setCommandCenterConfig] = useState<CommandCenterConfig>(() =>
+		parseCommandCenterConfig(localStorage.getItem(COMMAND_CENTER_CONFIG_KEY))
+	);
+	const [editingCommandCenter, setEditingCommandCenter] = useState(false);
 
 	const [windowLabel, setWindowLabel] = useState<string>("");
 	useEffect(() => {
@@ -1281,6 +1309,8 @@ function App() {
 						}
 					} catch {}
 				}
+				const commandCenterVal = getVal(COMMAND_CENTER_CONFIG_KEY);
+				if (commandCenterVal) setCommandCenterConfig(parseCommandCenterConfig(commandCenterVal));
 			})
 			.catch((error) => {
 				console.error(error);
@@ -1361,6 +1391,8 @@ function App() {
 					}
 				} catch {}
 			},
+			[COMMAND_CENTER_CONFIG_KEY]: (value) =>
+				setCommandCenterConfig(parseCommandCenterConfig(value)),
 			"bloom-show-update-indicator": (value) => setShowUpdateIndicator(String(value) === "true"),
 			"bloom-time-format-24h": setTimeFormat24h,
 			"bloom-language": {
@@ -1729,6 +1761,7 @@ function App() {
 			prev === "shelf" ||
 			prev === "wifi" ||
 			prev === "bluetooth" ||
+			prev === "sound" ||
 			prev === "devices" ||
 			prev === "system"
 				? restingModeRef.current
@@ -1968,6 +2001,7 @@ function App() {
 
 	const lastScrollTime = useRef(0);
 	const handleWheel = (e: React.WheelEvent) => {
+		if (editingCommandCenter) return;
 		const target = e.target as HTMLElement;
 		if (
 			target.closest(".calendar-container") ||
@@ -2657,6 +2691,11 @@ function App() {
 		return () => clearInterval(interval);
 	}, [bloomMode, refreshWifiStatus]);
 
+	const { states: commandToggleStates, toggle: toggleCommandButton } = useCommandToggles(
+		commandCenterConfig.buttons,
+		bloomMode === "command-center" && !editingCommandCenter
+	);
+
 	// Poll system metrics for status widgets
 	useEffect(() => {
 		const fetchMetrics = () => {
@@ -3010,6 +3049,65 @@ function App() {
 		setBloomMode("bluetooth");
 	}, []);
 
+	const openSoundView = useCallback((e: React.MouseEvent) => {
+		e.preventDefault();
+		e.stopPropagation();
+		setBloomMode("sound");
+	}, []);
+
+	const updateCommandCenterConfig = useCallback((next: CommandCenterConfig) => {
+		const normalized = parseCommandCenterConfig(next);
+		setCommandCenterConfig(normalized);
+		const value = serializeCommandCenterConfig(normalized);
+		try {
+			localStorage.setItem(COMMAND_CENTER_CONFIG_KEY, value);
+		} catch {}
+		invoke("save_setting", { key: COMMAND_CENTER_CONFIG_KEY, value }).catch(console.error);
+	}, []);
+
+	const startEditingCommandCenter = useCallback(() => {
+		setEditingCommandCenter(true);
+		setNotchPinned(true);
+	}, [setNotchPinned]);
+
+	const finishEditingCommandCenter = useCallback(() => {
+		setEditingCommandCenter(false);
+		setNotchPinned(false);
+	}, [setNotchPinned]);
+
+	const handleCommandCenterContextMenu = useCallback(
+		(e: React.MouseEvent) => {
+			const target = e.target as HTMLElement;
+			if (
+				target.closest(
+					".cc-pill-tile, .cc-circular-btn, .cc-classic-slider-row, .cc-edit-btn, button, input"
+				)
+			) {
+				return;
+			}
+			e.preventDefault();
+			e.stopPropagation();
+			startEditingCommandCenter();
+		},
+		[startEditingCommandCenter]
+	);
+
+	useEffect(() => {
+		if (bloomMode !== "command-center" && editingCommandCenter) {
+			setEditingCommandCenter(false);
+			setNotchPinned(false);
+		}
+	}, [bloomMode, editingCommandCenter, setNotchPinned]);
+
+	useEffect(() => {
+		if (!editingCommandCenter) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key === "Escape") finishEditingCommandCenter();
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [editingCommandCenter, finishEditingCommandCenter]);
+
 	const toggleCalendarMode = (e: React.MouseEvent) => {
 		e.stopPropagation();
 		if (isTimerFinished) {
@@ -3204,6 +3302,372 @@ function App() {
 	// The 24-hour clock is ~16px narrower than the 12-hour one.
 	const clock24hTrim = timeFormat24h ? 16 : 0;
 
+	const onOffLabel = (on: boolean) =>
+		on ? t("notch.commandCenter.on") : t("notch.commandCenter.off");
+
+	const renderCommandTile = (id: CommandCenterTileId) => {
+		switch (id) {
+			case "wifi":
+				return (
+					<div
+						key={id}
+						className={`cc-pill-tile ${wifiEnabled ? "active" : ""}`}
+						onClick={(e) => {
+							e.stopPropagation();
+							toggleWifi();
+						}}
+						onContextMenu={handleWifiRightClick}
+						title={t("ui.app.leftClickToToggleRightClickForNetworks")}
+					>
+						<div className="cc-pill-icon-wrapper">
+							<WifiIcon enabled={wifiEnabled} connected={wifiConnected} />
+						</div>
+						<div className="cc-pill-info">
+							<span className="cc-pill-title">{t("notch.commandCenter.wifi")}</span>
+							<span className="cc-pill-status">
+								{wifiStatus === null
+									? "…"
+									: !wifiEnabled
+										? t("notch.commandCenter.off")
+										: wifiConnected
+											? (wifiStatus?.ssid ?? t("notch.commandCenter.connected"))
+											: t("notch.commandCenter.notConnected")}
+							</span>
+						</div>
+						<button
+							className="cc-pill-more"
+							aria-label={t("ui.app.wiFiNetworks")}
+							title={t("ui.app.wiFiNetworks")}
+							onClick={(e) => {
+								e.stopPropagation();
+								setBloomMode("wifi");
+							}}
+						>
+							<ChevronRight />
+						</button>
+					</div>
+				);
+			case "dock-mode":
+				return (
+					<div
+						key={id}
+						className={`cc-pill-tile ${dockMode === "fixed" ? "active" : ""}`}
+						onClick={toggleDockModeSetting}
+						title={t("notch.commandCenter.cycleDockMode", {
+							fixed: t("common.behavior.fixed"),
+							smart: t("common.behavior.smart"),
+							peek: t("common.behavior.peek")
+						})}
+					>
+						<div className="cc-pill-icon-wrapper">
+							<DockIcon />
+						</div>
+						<div className="cc-pill-info">
+							<span className="cc-pill-title">{t("notch.commandCenter.dockMode")}</span>
+							<span className="cc-pill-status">
+								{dockMode === "fixed"
+									? t("common.behavior.fixed")
+									: dockMode === "smart"
+										? t("common.behavior.smart")
+										: t("common.behavior.peek")}
+							</span>
+						</div>
+					</div>
+				);
+			case "bluetooth":
+				return (
+					<div
+						key={id}
+						className={`cc-pill-tile ${bluetoothEnabled ? "active" : ""}`}
+						onClick={(e) => {
+							e.stopPropagation();
+							toggleBluetooth();
+						}}
+						onContextMenu={handleBluetoothRightClick}
+						title={t("ui.app.leftClickToToggleRightClickForDevices")}
+					>
+						<div className="cc-pill-icon-wrapper">
+							<BluetoothIcon />
+						</div>
+						<div className="cc-pill-info">
+							<span className="cc-pill-title">{t("notch.commandCenter.bluetooth")}</span>
+							<span className="cc-pill-status">
+								{!bluetoothEnabled
+									? t("notch.commandCenter.off")
+									: btConnectedNames.length === 1
+										? btConnectedNames[0]
+										: btConnectedNames.length > 1
+											? tCount("ui.app.connectedCount", btConnectedNames.length)
+											: t("notch.commandCenter.on")}
+							</span>
+						</div>
+						<button
+							className="cc-pill-more"
+							aria-label={t("ui.app.bluetoothDevices")}
+							title={t("ui.app.bluetoothDevices")}
+							onClick={(e) => {
+								e.stopPropagation();
+								setBloomMode("bluetooth");
+							}}
+						>
+							<ChevronRight />
+						</button>
+					</div>
+				);
+			case "sound":
+				return (
+					<div
+						key={id}
+						className="cc-pill-tile"
+						onClick={(e) => {
+							e.stopPropagation();
+							setBloomMode("sound");
+						}}
+						onContextMenu={openSoundView}
+						title={t("ui.app.soundDevices")}
+					>
+						<div className="cc-pill-icon-wrapper">
+							<Speaker size={12} strokeWidth={2.4} />
+						</div>
+						<div className="cc-pill-info">
+							<span className="cc-pill-title">{t("notch.commandCenter.sound")}</span>
+							<span className="cc-pill-status">{t("notch.commandCenter.soundStatus")}</span>
+						</div>
+						<button
+							className="cc-pill-more"
+							aria-label={t("ui.app.soundDevices")}
+							title={t("ui.app.soundDevices")}
+							onClick={(e) => {
+								e.stopPropagation();
+								setBloomMode("sound");
+							}}
+						>
+							<ChevronRight />
+						</button>
+					</div>
+				);
+			case "notch-mode":
+				return (
+					<div
+						key={id}
+						className={`cc-pill-tile ${notchMode === "fixed" ? "active" : ""}`}
+						onClick={toggleNotchModeSetting}
+						title={t("notch.commandCenter.cycleNotchMode", {
+							fixed: t("common.behavior.fixed"),
+							smart: t("common.behavior.smart"),
+							peek: t("common.behavior.peek")
+						})}
+					>
+						<div className="cc-pill-icon-wrapper">
+							<NotchIcon />
+						</div>
+						<div className="cc-pill-info">
+							<span className="cc-pill-title">{t("notch.commandCenter.notchMode")}</span>
+							<span className="cc-pill-status">
+								{notchMode === "fixed"
+									? t("common.behavior.fixed")
+									: notchMode === "smart"
+										? t("common.behavior.smart")
+										: t("common.behavior.peek")}
+							</span>
+						</div>
+					</div>
+				);
+		}
+	};
+
+	const renderCommandButton = (id: CommandCenterButtonId) => {
+		const toggle = isCommandToggle(id);
+		const state = toggle ? commandToggleStates[id] : undefined;
+		const unavailable = toggle && state === null;
+		const on = toggle && state === true;
+		const button = (
+			title: string,
+			icon: React.ReactNode,
+			onClick: (e: React.MouseEvent) => void,
+			active = on
+		) => (
+			<button
+				key={id}
+				type="button"
+				className={`cc-circular-btn${active ? " active" : ""}${unavailable ? " unavailable" : ""}`}
+				disabled={unavailable}
+				onClick={(e) => {
+					e.stopPropagation();
+					if (!unavailable) onClick(e);
+				}}
+				title={title}
+				aria-label={title}
+				aria-pressed={toggle && !unavailable ? on : undefined}
+			>
+				{icon}
+			</button>
+		);
+		const toggleTitle = (key: string, extraHint?: string) =>
+			unavailable
+				? (extraHint ?? t("notch.commandCenter.unavailable"))
+				: t(key, { state: onOffLabel(!!on) });
+		switch (id) {
+			case "do-not-disturb":
+				return button(
+					t("ui.app.doNotDisturbOpenWindowsNotificationSettings"),
+					<MoonIcon />,
+					() => {
+						invoke("open_app", { appName: "ms-settings:notifications" }).catch(console.error);
+					},
+					false
+				);
+			case "energy-saver":
+				return button(
+					t("notch.commandCenter.energySaver", { state: onOffLabel(batterySaverEnabled) }),
+					<BatterySaverIcon />,
+					() => void openBatterySaverSettings(),
+					batterySaverEnabled
+				);
+			case "system-tray":
+				return button(t("notch.commandCenter.systemTray"), <TrayIcon />, (e) =>
+					openSystemTray(e)
+				);
+			case "notification-center":
+				return button(
+					t("notch.commandCenter.notificationCenter"),
+					<BellIcon />,
+					() => {
+						invoke("open_notification_center");
+					},
+					false
+				);
+			case "bloom-settings":
+				return button(t("notch.commandCenter.bloomSettings"), <SettingsIcon />, () => {
+					openSettingsWindow();
+				});
+			case "restart-bloom":
+				return button(t("notch.commandCenter.restartBloom"), <ReloadIcon />, () => {
+					invoke("restart_bloom");
+				});
+			case "night-light":
+				return button(
+					toggleTitle("notch.commandCenter.nightLight", t("notch.commandCenter.nightLightHint")),
+					<SunMoon size={16} strokeWidth={2.5} />,
+					() => toggleCommandButton("night-light")
+				);
+			case "dark-mode":
+				return button(
+					toggleTitle("notch.commandCenter.darkMode"),
+					<Contrast size={16} strokeWidth={2.5} />,
+					() => toggleCommandButton("dark-mode")
+				);
+			case "mic-mute":
+				return button(
+					toggleTitle("notch.commandCenter.micMute"),
+					<MicOff size={16} strokeWidth={2.5} />,
+					() => toggleCommandButton("mic-mute")
+				);
+			case "keep-awake":
+				return button(
+					toggleTitle("notch.commandCenter.keepAwake"),
+					<Coffee size={16} strokeWidth={2.5} />,
+					() => toggleCommandButton("keep-awake")
+				);
+		}
+	};
+
+	const renderCommandSlider = (id: CommandCenterSliderId) => {
+		if (id === "volume") {
+			return (
+				<div key={id} className="cc-classic-slider-row" onContextMenu={openSoundView}>
+					<div className="cc-classic-slider-label">
+						<button
+							type="button"
+							className="cc-level-toggle"
+							onClick={toggleVolumeLevel}
+							aria-label={
+								displayVolume > 0 ? t("ui.app.muteVolume") : t("ui.app.restoreVolume")
+							}
+							aria-pressed={displayVolume === 0}
+							title={displayVolume > 0 ? t("ui.app.muteVolume") : t("ui.app.restoreVolume")}
+						>
+							<CommandVolumeIcon />
+						</button>
+						<span>{t("notch.music.volume")}</span>
+					</div>
+					<div className="cc-classic-slider-track">
+						<input
+							type="range"
+							min="0"
+							max="1"
+							step="0.01"
+							aria-label={t("notch.music.volume")}
+							value={displayVolume}
+							onChange={(e) => handleVolumeChange(parseFloat(e.target.value))}
+							onPointerDown={(e) => e.stopPropagation()}
+							onClick={(e) => e.stopPropagation()}
+							className="cc-classic-input"
+						/>
+						<div
+							className="cc-classic-fill"
+							style={{ width: `${displayVolume * 100}%` }}
+						/>
+					</div>
+					<span className="cc-classic-percentage">{Math.round(displayVolume * 100)}%</span>
+					<button
+						type="button"
+						className="cc-pill-more cc-slider-more"
+						aria-label={t("ui.app.soundDevices")}
+						title={t("ui.app.soundDevices")}
+						onClick={(e) => {
+							e.stopPropagation();
+							setBloomMode("sound");
+						}}
+					>
+						<ChevronRight />
+					</button>
+				</div>
+			);
+		}
+		return (
+			<div key={id} className="cc-classic-slider-row">
+				<div className="cc-classic-slider-label">
+					<button
+						type="button"
+						className="cc-level-toggle"
+						onClick={toggleBrightnessLevel}
+						aria-label={
+							currentBrightness > 0
+								? t("ui.app.minimizeBrightness")
+								: t("ui.app.restoreBrightness")
+						}
+						aria-pressed={currentBrightness === 0}
+						title={
+							currentBrightness > 0
+								? t("ui.app.minimizeBrightness")
+								: t("ui.app.restoreBrightness")
+						}
+					>
+						<CommandBrightnessIcon />
+					</button>
+					<span>{t("notch.commandCenter.brightness")}</span>
+				</div>
+				<div className="cc-classic-slider-track">
+					<input
+						type="range"
+						min="0"
+						max="100"
+						step="1"
+						aria-label={t("notch.commandCenter.brightness")}
+						value={currentBrightness}
+						onChange={(e) => handleBrightnessChange(parseInt(e.target.value))}
+						onPointerDown={(e) => e.stopPropagation()}
+						onClick={(e) => e.stopPropagation()}
+						className="cc-classic-input"
+					/>
+					<div className="cc-classic-fill" style={{ width: `${currentBrightness}%` }} />
+				</div>
+				<span className="cc-classic-percentage">{currentBrightness}%</span>
+			</div>
+		);
+	};
+
 	// Calculate width dynamically based on enabled features
 	const getDynamicWidth = () => {
 		if (agentAlert || (agentAlertOnScreen && !isOpen && !deviceAlertOnScreen)) {
@@ -3216,8 +3680,10 @@ function App() {
 		if (bloomMode === "device" && deviceAlert) return 330;
 		if (isCalendarMode) return 480;
 		if (bloomMode === "shelf") return 380;
-		if (bloomMode === "command-center" && isOpen) return COMMAND_CENTER_WIDTH;
-		if (bloomMode === "wifi" || bloomMode === "bluetooth") return COMMAND_CENTER_WIDTH;
+		if (bloomMode === "command-center" && isOpen)
+			return editingCommandCenter ? COMMAND_CENTER_EDIT_WIDTH : COMMAND_CENTER_WIDTH;
+		if (bloomMode === "wifi" || bloomMode === "bluetooth" || bloomMode === "sound")
+			return COMMAND_CENTER_WIDTH;
 		if (bloomMode === "system") return SYSTEM_PANEL_WIDTH;
 		if (bloomMode === "devices") return 350;
 		if (showMusicOnStatusHover) {
@@ -3262,12 +3728,15 @@ function App() {
 			if (shelfItems.length === 0) return 130;
 			return shelfOverflowing ? 190 : 176;
 		}
-		if (bloomMode === "command-center") return isOpen ? 230 : 36;
+		if (bloomMode === "command-center") {
+			if (!isOpen) return 36;
+			return editingCommandCenter ? COMMAND_CENTER_EDIT_HEIGHT : commandCenterHeight(commandCenterConfig);
+		}
 		if (bloomMode === "system") return SYSTEM_PANEL_HEIGHT;
 		if (bloomMode === "devices") {
 			return devicesPanelHeight;
 		}
-		if (bloomMode === "wifi" || bloomMode === "bluetooth") return 300;
+		if (bloomMode === "wifi" || bloomMode === "bluetooth" || bloomMode === "sound") return 300;
 		if (bloomMode === "status") return 36;
 		if (isMusicMode && isOpen) {
 			const hasProgressBar = (mediaInfo.duration_ms ?? 0) > 0;
@@ -3284,7 +3753,10 @@ function App() {
 	// Arrows switch between the two tool panels; wheel/swipe can also open one
 	// directly from the collapsed pill or a live activity.
 	const showPanelArrows =
-		isOpen && asNotchPanel(bloomMode) !== null && NOTCH_PANELS.filter(panelAvailable).length > 1;
+		isOpen &&
+		!editingCommandCenter &&
+		asNotchPanel(bloomMode) !== null &&
+		NOTCH_PANELS.filter(panelAvailable).length > 1;
 
 	// Close compact media player expansions when notch is unhovered or mode changes
 	useEffect(() => {
@@ -4040,6 +4512,21 @@ function App() {
 									)}
 								</AnimatePresence>
 
+								{/* Sound outputs and inputs, opened from the Sound tile or volume row */}
+								<AnimatePresence>
+									{bloomMode === "sound" && (
+										<motion.div
+											key="sound-view"
+											initial={{ opacity: 0 }}
+											animate={{ opacity: 1 }}
+											exit={{ opacity: 0, filter: "blur(4px)", transition: { duration: 0.1 } }}
+											transition={{ type: "spring", stiffness: 400, damping: 30 }}
+										>
+											<SoundPanel onBack={() => setBloomMode("command-center")} />
+										</motion.div>
+									)}
+								</AnimatePresence>
+
 								{/* Connected devices: everything connected, with its battery, by priority */}
 								<AnimatePresence>
 									{bloomMode === "devices" && (
@@ -4076,312 +4563,79 @@ function App() {
 									)}
 								</AnimatePresence>
 
+
 								{/* Command Center Panel */}
 								<AnimatePresence>
-									{bloomMode === "command-center" && (
+									{bloomMode === "command-center" && !editingCommandCenter && (
 										<motion.div
+											key="command-center-panel"
 											className="command-center-content-minimal"
 											onClick={(e) => e.stopPropagation()}
+											onContextMenu={handleCommandCenterContextMenu}
 											initial={{ opacity: 0 }}
 											animate={{ opacity: 1 }}
 											exit={{ opacity: 0, filter: "blur(4px)", transition: { duration: 0.1 } }}
 											transition={{ type: "spring", stiffness: 400, damping: 30 }}
 										>
-											{/* Pills Grid */}
-											<div className="cc-pills-grid">
-												{/* Wi-Fi Pill */}
-												<div
-													className={`cc-pill-tile ${wifiEnabled ? "active" : ""}`}
-													onClick={(e) => {
-														e.stopPropagation();
-														toggleWifi();
-													}}
-													onContextMenu={handleWifiRightClick}
-													title={t("ui.app.leftClickToToggleRightClickForNetworks")}
-												>
-													<div className="cc-pill-icon-wrapper">
-														<WifiIcon enabled={wifiEnabled} connected={wifiConnected} />
-													</div>
-													<div className="cc-pill-info">
-														<span className="cc-pill-title">Wi-Fi</span>
-														<span className="cc-pill-status">
-															{wifiStatus === null
-																? "…"
-																: !wifiEnabled
-																	? t("notch.commandCenter.off")
-																	: wifiConnected
-																		? (wifiStatus?.ssid ?? t("notch.commandCenter.connected"))
-																		: t("notch.commandCenter.notConnected")}
-														</span>
-													</div>
-													<button
-														className="cc-pill-more"
-														aria-label={t("ui.app.wiFiNetworks")}
-														title={t("ui.app.wiFiNetworks")}
-														onClick={(e) => {
-															e.stopPropagation();
-															setBloomMode("wifi");
-														}}
-													>
-														<ChevronRight />
-													</button>
-												</div>
-
-												{/* Dock Mode Pill */}
-												<div
-													className={`cc-pill-tile ${dockMode === "fixed" ? "active" : ""}`}
-													onClick={toggleDockModeSetting}
-													title={t("notch.commandCenter.cycleDockMode", {
-														fixed: t("common.behavior.fixed"),
-														smart: t("common.behavior.smart"),
-														peek: t("common.behavior.peek")
-													})}
-												>
-													<div className="cc-pill-icon-wrapper">
-														<DockIcon />
-													</div>
-													<div className="cc-pill-info">
-														<span className="cc-pill-title">
-															{t("notch.commandCenter.dockMode")}
-														</span>
-														<span className="cc-pill-status">
-															{dockMode === "fixed"
-																? t("common.behavior.fixed")
-																: dockMode === "smart"
-																	? t("common.behavior.smart")
-																	: t("common.behavior.peek")}
-														</span>
-													</div>
-												</div>
-
-												{/* Bluetooth Pill */}
-												<div
-													className={`cc-pill-tile ${bluetoothEnabled ? "active" : ""}`}
-													onClick={(e) => {
-														e.stopPropagation();
-														toggleBluetooth();
-													}}
-													onContextMenu={handleBluetoothRightClick}
-													title={t("ui.app.leftClickToToggleRightClickForDevices")}
-												>
-													<div className="cc-pill-icon-wrapper">
-														<BluetoothIcon />
-													</div>
-													<div className="cc-pill-info">
-														<span className="cc-pill-title">Bluetooth</span>
-														<span className="cc-pill-status">
-															{!bluetoothEnabled
-																? t("notch.commandCenter.off")
-																: btConnectedNames.length === 1
-																	? btConnectedNames[0]
-																	: btConnectedNames.length > 1
-																		? tCount("ui.app.connectedCount", btConnectedNames.length)
-																		: t("notch.commandCenter.on")}
-														</span>
-													</div>
-													<button
-														className="cc-pill-more"
-														aria-label={t("ui.app.bluetoothDevices")}
-														title={t("ui.app.bluetoothDevices")}
-														onClick={(e) => {
-															e.stopPropagation();
-															setBloomMode("bluetooth");
-														}}
-													>
-														<ChevronRight />
-													</button>
-												</div>
-
-												{/* Notch Mode Pill */}
-												<div
-													className={`cc-pill-tile ${notchMode === "fixed" ? "active" : ""}`}
-													onClick={toggleNotchModeSetting}
-													title={t("notch.commandCenter.cycleNotchMode", {
-														fixed: t("common.behavior.fixed"),
-														smart: t("common.behavior.smart"),
-														peek: t("common.behavior.peek")
-													})}
-												>
-													<div className="cc-pill-icon-wrapper">
-														<NotchIcon />
-													</div>
-													<div className="cc-pill-info">
-														<span className="cc-pill-title">
-															{t("notch.commandCenter.notchMode")}
-														</span>
-														<span className="cc-pill-status">
-															{notchMode === "fixed"
-																? t("common.behavior.fixed")
-																: notchMode === "smart"
-																	? t("common.behavior.smart")
-																	: t("common.behavior.peek")}
-														</span>
-													</div>
-												</div>
-											</div>
-
-											{/* Circular Actions Row */}
-											<div className="cc-circular-actions-row">
+											<div className="cc-toolbar">
 												<button
-													className="cc-circular-btn"
+													type="button"
+													className="cc-edit-btn"
+													aria-label={t("notch.commandCenter.editCommandCenter")}
+													title={t("notch.commandCenter.editCommandCenter")}
 													onClick={(e) => {
 														e.stopPropagation();
-														invoke("open_app", { appName: "ms-settings:notifications" }).catch(
-															console.error
-														);
+														startEditingCommandCenter();
 													}}
-													title={t("ui.app.doNotDisturbOpenWindowsNotificationSettings")}
 												>
-													<MoonIcon />
-												</button>
-												<button
-													className={`cc-circular-btn ${batterySaverEnabled ? "active" : ""}`}
-													onClick={(e) => {
-														e.stopPropagation();
-														openBatterySaverSettings();
-													}}
-													title={t("notch.commandCenter.energySaver", {
-														state: batterySaverEnabled
-															? t("notch.commandCenter.on")
-															: t("notch.commandCenter.off")
-													})}
-												>
-													<BatterySaverIcon />
-												</button>
-												<button
-													className="cc-circular-btn"
-													onClick={(e) => {
-														e.stopPropagation();
-														openSystemTray(e);
-													}}
-													title={t("notch.commandCenter.systemTray")}
-												>
-													<TrayIcon />
-												</button>
-												<button
-													className="cc-circular-btn"
-													onClick={(e) => {
-														e.stopPropagation();
-														invoke("open_notification_center");
-													}}
-													title={t("notch.commandCenter.notificationCenter")}
-												>
-													<BellIcon />
-												</button>
-												<button
-													className="cc-circular-btn"
-													onClick={(e) => {
-														e.stopPropagation();
-														openSettingsWindow();
-													}}
-													title={t("notch.commandCenter.bloomSettings")}
-												>
-													<SettingsIcon />
-												</button>
-												<button
-													className="cc-circular-btn"
-													onClick={(e) => {
-														e.stopPropagation();
-														invoke("restart_bloom");
-													}}
-													title={t("notch.commandCenter.restartBloom")}
-												>
-													<ReloadIcon />
+													<Pencil size={10} strokeWidth={2.5} />
+													<span>{t("notch.commandCenter.edit")}</span>
 												</button>
 											</div>
-
-											{/* Classic Sliders Area */}
-											<div className="cc-classic-sliders-area">
-												{/* Volume Slider */}
-												<div className="cc-classic-slider-row">
-													<div className="cc-classic-slider-label">
-														<button
-															type="button"
-															className="cc-level-toggle"
-															onClick={toggleVolumeLevel}
-															aria-label={
-																displayVolume > 0
-																	? t("ui.app.muteVolume")
-																	: t("ui.app.restoreVolume")
-															}
-															aria-pressed={displayVolume === 0}
-															title={
-																displayVolume > 0
-																	? t("ui.app.muteVolume")
-																	: t("ui.app.restoreVolume")
-															}
-														>
-															<CommandVolumeIcon />
-														</button>
-														<span>{t("notch.music.volume")}</span>
+											<div className="cc-sections">
+												{commandCenterConfig.tiles.length > 0 && (
+													<div className="cc-pills-grid">
+														{commandCenterConfig.tiles.map(renderCommandTile)}
 													</div>
-													<div className="cc-classic-slider-track">
-														<input
-															type="range"
-															min="0"
-															max="1"
-															step="0.01"
-															aria-label={t("notch.music.volume")}
-															value={displayVolume}
-															onChange={(e) => handleVolumeChange(parseFloat(e.target.value))}
-															onPointerDown={(e) => e.stopPropagation()}
-															onClick={(e) => e.stopPropagation()}
-															className="cc-classic-input"
-														/>
-														<div
-															className="cc-classic-fill"
-															style={{ width: `${displayVolume * 100}%` }}
-														/>
+												)}
+												{commandCenterConfig.buttons.length > 0 && (
+													<div className="cc-circular-actions-row">
+														{commandCenterConfig.buttons.map(renderCommandButton)}
 													</div>
-													<span className="cc-classic-percentage">
-														{Math.round(displayVolume * 100)}%
-													</span>
-												</div>
-
-												{/* Brightness Slider */}
-												<div className="cc-classic-slider-row">
-													<div className="cc-classic-slider-label">
-														<button
-															type="button"
-															className="cc-level-toggle"
-															onClick={toggleBrightnessLevel}
-															aria-label={
-																currentBrightness > 0
-																	? t("ui.app.minimizeBrightness")
-																	: t("ui.app.restoreBrightness")
-															}
-															aria-pressed={currentBrightness === 0}
-															title={
-																currentBrightness > 0
-																	? t("ui.app.minimizeBrightness")
-																	: t("ui.app.restoreBrightness")
-															}
-														>
-															<CommandBrightnessIcon />
-														</button>
-														<span>{t("notch.commandCenter.brightness")}</span>
+												)}
+												{commandCenterConfig.sliders.length > 0 && (
+													<div className="cc-classic-sliders-area">
+														{commandCenterConfig.sliders.map(renderCommandSlider)}
 													</div>
-													<div className="cc-classic-slider-track">
-														<input
-															type="range"
-															min="0"
-															max="100"
-															step="1"
-															aria-label={t("notch.commandCenter.brightness")}
-															value={currentBrightness}
-															onChange={(e) => handleBrightnessChange(parseInt(e.target.value))}
-															onPointerDown={(e) => e.stopPropagation()}
-															onClick={(e) => e.stopPropagation()}
-															className="cc-classic-input"
-														/>
-														<div
-															className="cc-classic-fill"
-															style={{ width: `${currentBrightness}%` }}
-														/>
+												)}
+												{isCommandCenterEmpty(commandCenterConfig) && (
+													<div className="cc-empty">
+														<span>{t("notch.commandCenter.empty")}</span>
+														<span className="cc-empty-hint">
+															{t("notch.commandCenter.emptyHint")}
+														</span>
 													</div>
-													<span className="cc-classic-percentage">{currentBrightness}%</span>
-												</div>
+												)}
 											</div>
+										</motion.div>
+									)}
+								</AnimatePresence>
+
+								{/* Command Center edit mode */}
+								<AnimatePresence>
+									{bloomMode === "command-center" && editingCommandCenter && (
+										<motion.div
+											key="command-center-edit"
+											initial={{ opacity: 0 }}
+											animate={{ opacity: 1 }}
+											exit={{ opacity: 0, filter: "blur(4px)", transition: { duration: 0.1 } }}
+											transition={{ type: "spring", stiffness: 400, damping: 30 }}
+										>
+											<CommandCenterEditor
+												config={commandCenterConfig}
+												onChange={updateCommandCenterConfig}
+												onDone={finishEditingCommandCenter}
+											/>
 										</motion.div>
 									)}
 								</AnimatePresence>

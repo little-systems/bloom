@@ -37,6 +37,25 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `common.mediaLayout.classic` | Classic |
 | `common.mediaLayout.compact` | Compact |
 
+## Settings → Command Center
+
+| Reference key | English text |
+| --- | --- |
+| `settings.commandCenter.title` | Command Center layout |
+| `settings.commandCenter.desc` | Choose, reorder and remove tiles, buttons and sliders |
+| `settings.commandCenter.inNotchHint` | Tip: you can also edit the Command Center directly from the notch. |
+| `settings.commandCenter.tiles` | Tiles |
+| `settings.commandCenter.buttons` | Buttons |
+| `settings.commandCenter.sliders` | Sliders |
+| `settings.commandCenter.available` | Available to add |
+| `settings.commandCenter.empty` | Drop items here |
+| `settings.commandCenter.addItem` | Add {{name}} |
+| `settings.commandCenter.removeItem` | Remove {{name}} |
+| `settings.commandCenter.moveEarlier` | Move {{name}} earlier |
+| `settings.commandCenter.moveLater` | Move {{name}} later |
+| `settings.commandCenter.reset` | Reset to default |
+| `settings.commandCenter.maxReached` | Maximum {{max}} reached |
+
 ## Settings
 
 | Reference key | English text |
@@ -370,6 +389,38 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `notch.commandCenter.restartBloom` | Restart Bloom |
 | `notch.commandCenter.volume` | Volume |
 | `notch.commandCenter.brightness` | Brightness |
+| `notch.commandCenter.sound` | Sound |
+| `notch.commandCenter.soundStatus` | Output &amp; input |
+| `notch.commandCenter.buttonDoNotDisturb` | Do Not Disturb |
+| `notch.commandCenter.buttonEnergySaver` | Energy Saver |
+| `notch.commandCenter.buttonNightLight` | Night light |
+| `notch.commandCenter.buttonDarkMode` | Dark mode |
+| `notch.commandCenter.buttonMicMute` | Mute microphone |
+| `notch.commandCenter.buttonKeepAwake` | Keep awake |
+| `notch.commandCenter.nightLight` | Night light: {{state}} |
+| `notch.commandCenter.darkMode` | Dark mode: {{state}} |
+| `notch.commandCenter.micMute` | Mute microphone: {{state}} |
+| `notch.commandCenter.keepAwake` | Keep awake: {{state}} |
+| `notch.commandCenter.unavailable` | Unavailable on this PC |
+| `notch.commandCenter.nightLightHint` | Turn on Night light once in Windows Settings |
+| `notch.commandCenter.edit` | Edit |
+| `notch.commandCenter.editCommandCenter` | Edit Command Center |
+| `notch.commandCenter.done` | Done |
+| `notch.commandCenter.resetToDefault` | Reset to default |
+| `notch.commandCenter.tilesSection` | Tiles |
+| `notch.commandCenter.buttonsSection` | Buttons |
+| `notch.commandCenter.slidersSection` | Sliders |
+| `notch.commandCenter.addTile` | Add tile |
+| `notch.commandCenter.addButton` | Add button |
+| `notch.commandCenter.addSlider` | Add slider |
+| `notch.commandCenter.back` | Back |
+| `notch.commandCenter.addItem` | Add {{name}} |
+| `notch.commandCenter.removeItem` | Remove {{name}} |
+| `notch.commandCenter.moveItem` | Drag {{name}} to move |
+| `notch.commandCenter.libraryEmpty` | Everything is already added |
+| `notch.commandCenter.maxReached` | Maximum {{max}} reached — remove one first |
+| `notch.commandCenter.empty` | No controls on the Command Center yet |
+| `notch.commandCenter.emptyHint` | Tap Edit to add some |
 
 ## Notch → System
 
@@ -467,6 +518,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.app.copiedToClipboard` | Copied to clipboard |
 | `ui.app.fileNoLongerExistsRemovedFromShelf` | File no longer exists — removed from shelf |
 | `ui.app.couldnTOpenTheFile` | Couldn't open the file |
+| `ui.app.soundDevices` | Sound output and input |
 
 ## Bluetooth panel
 
@@ -502,6 +554,19 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.bluetoothPanel.disconnecting` | Disconnecting… |
 | `ui.bluetoothPanel.connecting` | Connecting… |
 | `ui.bluetoothPanel.connectedValue1` | Connected · {{value1}}% |
+
+## Sound Panel
+
+| Reference key | English text |
+| --- | --- |
+| `ui.soundPanel.title` | Sound |
+| `ui.soundPanel.output` | Output |
+| `ui.soundPanel.input` | Input |
+| `ui.soundPanel.inUse` | In use |
+| `ui.soundPanel.couldNotSwitch` | Couldn't switch to this device |
+| `ui.soundPanel.noOutputs` | No output devices |
+| `ui.soundPanel.noInputs` | No input devices |
+| `ui.soundPanel.moreSoundSettings` | More sound settings |
 
 ## Calendar and timer
 

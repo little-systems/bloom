@@ -18,6 +18,8 @@ import {
 } from "lucide-react";
 import { SettingRow } from "./SettingRow";
 import { StatusWidgetConfig } from "../components/StatusWidgetConfig";
+import { CommandCenterConfig } from "../components/CommandCenterConfig";
+import type { CommandCenterConfig as CommandCenterLayout } from "../commandCenter";
 import type { WidgetConfig } from "./types";
 import type { NotchPanelChoice } from "./useSettings";
 
@@ -40,6 +42,8 @@ interface NotchTabProps {
 	toggleCalendar: () => void;
 	controlsPanelEnabled: boolean;
 	toggleControlsPanel: () => void;
+	commandCenterConfig: CommandCenterLayout;
+	handleCommandCenterConfigChange: (config: CommandCenterLayout) => void;
 	devicesPanelEnabled: boolean;
 	toggleDevicesPanel: () => void;
 	systemPanelEnabled: boolean;
@@ -94,6 +98,8 @@ export function NotchTab({
 	toggleCalendar,
 	controlsPanelEnabled,
 	toggleControlsPanel,
+	commandCenterConfig,
+	handleCommandCenterConfigChange,
 	devicesPanelEnabled,
 	toggleDevicesPanel,
 	systemPanelEnabled,
@@ -258,6 +264,20 @@ export function NotchTab({
 						<span className="slider"></span>
 					</label>
 				</SettingRow>
+
+				{controlsPanelEnabled && (
+					<details className="settings-disclosure">
+						<summary>
+							{t("settings.commandCenter.title")}
+							<span>{t("settings.commandCenter.desc")}</span>
+						</summary>
+						<p className="command-center-config-hint">{t("settings.commandCenter.inNotchHint")}</p>
+						<CommandCenterConfig
+							value={commandCenterConfig}
+							onChange={handleCommandCenterConfigChange}
+						/>
+					</details>
+				)}
 
 				<SettingRow
 					previewId="system-panel"

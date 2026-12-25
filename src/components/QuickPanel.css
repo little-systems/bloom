@@ -537,3 +537,55 @@
 	font-size: 9.5px;
 	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.5));
 }
+
+/* Sound view: output and input groups scroll together. */
+.qp-scroll {
+	overflow-y: auto;
+	gap: 6px;
+	padding-right: 2px;
+}
+
+.qp-scroll::-webkit-scrollbar {
+	width: 4px;
+}
+
+.qp-scroll::-webkit-scrollbar-track {
+	background: transparent;
+}
+
+.qp-scroll::-webkit-scrollbar-thumb {
+	background: var(--bloom-scrollbar-thumb, rgba(255, 255, 255, 0.1));
+	border-radius: 2px;
+}
+
+.qp-scroll::-webkit-scrollbar-button {
+	display: none;
+}
+
+.qp-group {
+	flex: none;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.qp-group .qp-list {
+	overflow: visible;
+}
+
+.qp-group-title {
+	padding: 0 8px;
+	font-size: 9.5px;
+	font-weight: 600;
+	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.5));
+}
+
+.qp-group-empty {
+	padding: 4px 8px;
+	font-size: 10px;
+	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.55));
+}
+
+.qp-group .qp-row-main:disabled {
+	opacity: 0.6;
+}
