@@ -23,6 +23,7 @@ import {
 	isDefaultCommandCenterConfig,
 	itemsForSection,
 	maxForSection,
+	tilesUseCompactLayout,
 	type CommandCenterButtonId,
 	type CommandCenterConfig,
 	type CommandCenterSection,
@@ -227,7 +228,9 @@ function CommandCenterSectionBlock({
 	} else if (section === "tiles") {
 		content = (
 			<SortableContext items={ids} strategy={rectSortingStrategy}>
-				<div className="lae-cc-tiles">
+				<div
+					className={`lae-cc-tiles${tilesUseCompactLayout(items.length) ? " is-compact" : ""}`}
+				>
 					{items.map((itemId) => (
 						<SortableCommandCenterItem
 							key={itemId}

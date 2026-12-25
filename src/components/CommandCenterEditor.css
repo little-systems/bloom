@@ -385,17 +385,41 @@
 		var(--cce-card-shadow);
 }
 
-/* ── Tiles: two-column grid of pills ── */
+/* ── Tiles: two centred columns, or three compact columns for 5–6 tiles ── */
 .cce-tiles {
-	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
 	gap: 8px;
 }
 
-.cce-tile-item {
-	position: relative;
+.cce-tiles > .cce-tile-item {
+	flex: 0 0 calc(50% - 4px);
 	min-width: 0;
 	height: 34px;
+}
+
+.cce-tiles--compact {
+	gap: 6px;
+}
+
+.cce-tiles--compact > .cce-tile-item {
+	flex-basis: calc((100% - 12px) / 3);
+	height: 30px;
+}
+
+.cce-tiles--compact .cce-tile-drag {
+	gap: 5px;
+	padding: 0 8px;
+}
+
+.cce-tiles--compact .cce-tile-drag > svg {
+	width: 12px;
+	height: 12px;
+}
+
+.cce-tiles--compact .cce-tile-label {
+	font-size: 9px;
 }
 
 .cce-tile-drag {
@@ -434,6 +458,7 @@
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
+	justify-content: center;
 	gap: 9px;
 }
 
@@ -707,7 +732,8 @@
 }
 
 .cce-add-tile {
-	grid-column: 1 / -1;
+	flex: 0 0 100%;
+	width: 100%;
 	height: 34px;
 }
 

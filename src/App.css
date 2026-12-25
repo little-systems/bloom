@@ -2015,11 +2015,56 @@ img {
 
 /* Pills Grid */
 .cc-pills-grid {
-	display: grid;
-	grid-template-columns: 1fr 1fr;
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	align-content: flex-start;
 	gap: 10px;
 	width: 100%;
-	align-content: start;
+}
+
+.cc-pills-grid > .cc-pill-tile {
+	flex: 0 0 calc(50% - 5px);
+	min-width: 0;
+}
+
+.cc-pills-grid--compact {
+	gap: 8px;
+}
+
+.cc-pills-grid--compact > .cc-pill-tile {
+	flex-basis: calc((100% - 16px) / 3);
+	height: 30px;
+	padding: 4px 6px;
+	gap: 5px;
+}
+
+.cc-pills-grid--compact .cc-pill-icon-wrapper {
+	width: 18px;
+	height: 18px;
+}
+
+.cc-pills-grid--compact .cc-pill-icon-wrapper svg {
+	width: 12px;
+	height: 12px;
+}
+
+.cc-pills-grid--compact .cc-pill-title {
+	font-size: 8.5px;
+}
+
+.cc-pills-grid--compact .cc-pill-status {
+	font-size: 6.8px;
+}
+
+.cc-pills-grid--compact .cc-pill-more {
+	width: 14px;
+	height: 14px;
+}
+
+.cc-pills-grid--compact .cc-pill-more svg {
+	width: 10px;
+	height: 10px;
 }
 
 .cc-pill-tile {
@@ -2144,8 +2189,9 @@ img {
 /* Circular Actions Row */
 .cc-circular-actions-row {
 	display: flex;
-	justify-content: space-evenly;
+	justify-content: center;
 	align-items: center;
+	gap: 12px;
 	width: 100%;
 	flex-wrap: nowrap;
 }

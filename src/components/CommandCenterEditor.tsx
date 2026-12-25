@@ -35,6 +35,7 @@ import {
 	isDefaultCommandCenterConfig,
 	itemsForSection,
 	maxForSection,
+	tilesUseCompactLayout,
 	type CommandCenterConfig,
 	type CommandCenterSection
 } from "../commandCenter";
@@ -292,7 +293,9 @@ function SectionBlock({
 			</div>
 			<div className="cce-card">
 				{section === "tiles" ? (
-					<div className="cce-tiles">
+					<div
+						className={`cce-tiles${tilesUseCompactLayout(items.length) ? " cce-tiles--compact" : ""}`}
+					>
 						<SortableContext items={ids} strategy={rectSortingStrategy}>
 							{items.map((itemId) => (
 								<SortableItem
