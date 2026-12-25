@@ -1,5 +1,40 @@
 @import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap");
 
+/* Buttons that open the app playing the media. Reset first so the element
+   rules that follow (album art, track info) keep control of the look. */
+.media-source-btn {
+	appearance: none;
+	display: block;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: none;
+	font: inherit;
+	color: inherit;
+	text-align: left;
+	cursor: pointer;
+	-webkit-tap-highlight-color: transparent;
+}
+
+.media-source-btn:disabled {
+	cursor: default;
+}
+
+.media-source-btn:focus-visible {
+	outline: 2px solid rgba(255, 255, 255, 0.7);
+	outline-offset: 2px;
+}
+
+.track-info-middle.media-source-btn:not(:disabled):hover .premium-title,
+.cmp-track.media-source-btn:not(:disabled):hover .cmp-title {
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+
+.cmp-art.media-source-btn:not(:disabled):hover {
+	filter: brightness(1.12);
+}
+
 html,
 body {
 	margin: 0;

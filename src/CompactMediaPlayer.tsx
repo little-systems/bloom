@@ -43,7 +43,8 @@ interface CompactMediaPlayerProps {
 	nextBack: ReturnType<typeof useAnimation>;
 	onAnimatePrev: () => void;
 	onAnimateNext: () => void;
-	onLayoutChange: (layout: "classic" | "compact") => void;
+	/** Opens the app playing the media. Omitted by previews, which render it inert. */
+	onOpenSource?: () => void;
 }
 
 const MARQUEE_SPEED = 30;
@@ -126,7 +127,7 @@ export function CompactMediaPlayer({
 	nextBack,
 	onAnimatePrev,
 	onAnimateNext,
-	onLayoutChange
+	onOpenSource
 }: CompactMediaPlayerProps) {
 	useTranslation();
 	const seekRef = useRef<HTMLInputElement>(null);
@@ -192,13 +193,16 @@ export function CompactMediaPlayer({
 		<div className="cmp">
 			{/* Row 1: Album art + Title/Artist + Visualizer */}
 			<div className="cmp-row cmp-row-info">
-				<div
-					className="cmp-art"
+				<button
+					type="button"
+					className="cmp-art media-source-btn"
+					disabled={!onOpenSource}
+					aria-label={t("notch.music.openSourceApp")}
+					title={t("notch.music.openSourceApp")}
 					onClick={(e) => {
 						e.stopPropagation();
-						onLayoutChange("classic");
+						onOpenSource?.();
 					}}
-					style={{ cursor: "pointer" }}
 				>
 					<AnimatePresence mode="wait" initial={false}>
 						{albumArtUrl ? (
@@ -225,11 +229,21 @@ export function CompactMediaPlayer({
 							</motion.div>
 						)}
 					</AnimatePresence>
-				</div>
-				<div className="cmp-track">
+				</button>
+				<button
+					type="button"
+					className="cmp-track media-source-btn"
+					disabled={!onOpenSource}
+					aria-label={t("notch.music.openSourceApp")}
+					title={t("notch.music.openSourceApp")}
+					onClick={(e) => {
+						e.stopPropagation();
+						onOpenSource?.();
+					}}
+				>
 					<TitleMarquee title={mediaInfo.title} />
 					<span className="cmp-artist">{mediaInfo.artist}</span>
-				</div>
+				</button>
 				<div className="cmp-visualizer">
 					<Visualizer isPlaying={isPlaying} bars={5} height={16} />
 				</div>

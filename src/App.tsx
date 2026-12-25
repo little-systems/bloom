@@ -21,6 +21,7 @@ import {
 	HeadphonesIcon
 } from "./icons";
 import { CompactMediaPlayer } from "./CompactMediaPlayer";
+import { singleFlight } from "./singleFlight";
 import { useWeather } from "./hooks/useWeather";
 import { useSettingsSync } from "./hooks/useSettingsSync";
 import { t, tCount, resolveLanguage, setLocale, useTranslation, getLocale } from "./i18n";
@@ -2767,6 +2768,20 @@ function App() {
 		}
 	}, []);
 
+	// Brings the app playing the displayed media to the front. The backend
+	// targets the very session shown here; repeat clicks while it runs are ignored.
+	const openMediaSource = useMemo(
+		() =>
+			singleFlight(async () => {
+				try {
+					await invoke("open_media_source_app");
+				} catch (e) {
+					console.error("Failed to open the media source app:", e);
+				}
+			}),
+		[]
+	);
+
 	// Slide-push animation for prev/next buttons
 	const prevFront = useAnimation();
 	const prevBack = useAnimation();
@@ -3486,42 +3501,22 @@ function App() {
 													nextBack={nextBack}
 													onAnimatePrev={animatePrev}
 													onAnimateNext={animateNext}
-													onLayoutChange={(layout) => {
-														setMediaLayout(layout);
-														localStorage.setItem("bloom-media-layout", layout);
-														invoke("save_setting", {
-															key: "bloom-media-layout",
-															value: layout
-														}).catch(console.error);
-														window.dispatchEvent(
-															new CustomEvent("settings-changed", {
-																detail: { key: "media-layout", value: layout }
-															})
-														);
-													}}
+													onOpenSource={openMediaSource}
 												/>
 											) : (
 												<div className="compact-premium-layout">
 													<div className="album-art-section">
-														<motion.div
-															className="premium-album-art"
+														<motion.button
+															type="button"
+															className="premium-album-art media-source-btn"
 															whileHover={{ scale: 1.05 }}
 															whileTap={{ scale: 0.95 }}
+															aria-label={t("notch.music.openSourceApp")}
+															title={t("notch.music.openSourceApp")}
 															onClick={(e) => {
 																e.stopPropagation();
-																setMediaLayout("compact");
-																localStorage.setItem("bloom-media-layout", "compact");
-																invoke("save_setting", {
-																	key: "bloom-media-layout",
-																	value: "compact"
-																}).catch(console.error);
-																window.dispatchEvent(
-																	new CustomEvent("settings-changed", {
-																		detail: { key: "media-layout", value: "compact" }
-																	})
-																);
+																openMediaSource();
 															}}
-															style={{ cursor: "pointer" }}
 														>
 															<AnimatePresence mode="wait" initial={false}>
 																{albumArtUrl ? (
@@ -3548,15 +3543,24 @@ function App() {
 																	</motion.div>
 																)}
 															</AnimatePresence>
-														</motion.div>
+														</motion.button>
 													</div>
 
 													<div className="metadata-controls-section-middle">
 														<div className="track-header-row">
-															<div className="track-info-middle">
+															<button
+																type="button"
+																className="track-info-middle media-source-btn"
+																aria-label={t("notch.music.openSourceApp")}
+																title={t("notch.music.openSourceApp")}
+																onClick={(e) => {
+																	e.stopPropagation();
+																	openMediaSource();
+																}}
+															>
 																<TitleMarquee title={mediaInfo.title} />
 																<span className="premium-artist">{mediaInfo.artist}</span>
-															</div>
+															</button>
 															<div className="header-visualizer-wrap">
 																<div className="header-visualizer">
 																	<Visualizer isPlaying={isPlaying} bars={5} height={18} />
