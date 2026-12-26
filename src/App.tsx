@@ -4703,7 +4703,9 @@ function App() {
 										>
 											<div className="cc-sections">
 												{commandCenterConfig.tiles.length > 0 && (
-													<div className="cc-pills-grid">
+													<div
+														className={`cc-pills-grid${commandCenterConfig.tiles.length % 2 === 1 ? " cc-pills-grid--odd" : ""}`}
+													>
 														{commandCenterConfig.tiles.map(renderCommandTile)}
 													</div>
 												)}

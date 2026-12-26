@@ -2028,6 +2028,11 @@ img {
 	min-width: 0;
 }
 
+/* An odd last tile spans the full row instead of floating in the middle. */
+.cc-pills-grid--odd > .cc-pill-tile:last-child {
+	flex-basis: 100%;
+}
+
 .cc-pill-tile {
 	display: flex;
 	align-items: center;

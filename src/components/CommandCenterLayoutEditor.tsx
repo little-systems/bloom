@@ -227,7 +227,9 @@ function CommandCenterSectionBlock({
 	} else if (section === "tiles") {
 		content = (
 			<SortableContext items={ids} strategy={rectSortingStrategy}>
-				<div className="lae-cc-tiles">
+				<div
+					className={`lae-cc-tiles${items.length % 2 === 1 ? " lae-cc-tiles--odd" : ""}`}
+				>
 					{items.map((itemId) => (
 						<SortableCommandCenterItem
 							key={itemId}

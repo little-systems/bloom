@@ -367,6 +367,11 @@
 	min-width: 0;
 }
 
+/* An odd last tile spans the full row instead of floating in the middle. */
+.lae-cc-tiles--odd > .lae-item:last-child {
+	flex-basis: 100%;
+}
+
 .lae-cc-tile-item > .lae-remove {
 	top: 50%;
 	right: 5px;

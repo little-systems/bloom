@@ -292,7 +292,7 @@ function SectionBlock({
 			</div>
 			<div className="cce-card">
 				{section === "tiles" ? (
-					<div className="cce-tiles">
+					<div className={`cce-tiles${items.length % 2 === 1 ? " cce-tiles--odd" : ""}`}>
 						<SortableContext items={ids} strategy={rectSortingStrategy}>
 							{items.map((itemId) => (
 								<SortableItem

@@ -400,6 +400,11 @@
 	height: 34px;
 }
 
+/* An odd last tile spans the full row instead of floating in the middle. */
+.cce-tiles--odd > .cce-tile-item:last-child {
+	flex-basis: 100%;
+}
+
 .cce-tile-drag {
 	height: 100%;
 	display: flex;
