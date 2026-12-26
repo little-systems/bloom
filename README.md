@@ -15,6 +15,14 @@
 
 https://github.com/user-attachments/assets/fa7f949b-d9c3-4a92-b00d-e1132c0f3ff1
 
+<p align="center">
+  <a href="https://github.com/little-systems/bloom/releases/latest"><strong>Download for Windows</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://bloom.sehaz.space">Website</a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/little-systems/bloom/releases">Release notes</a>
+</p>
+
 ---
 
 Bloom makes your Windows desktop feel alive.
@@ -31,12 +39,17 @@ It's two ideas working as one: **the Island** — a notch at the top of your scr
 
 A small living notch at the top of your screen. Resting, it's just your clock. Hover and it opens up with the little things you check all day. Click and it blooms into the view you left off on; scroll or swipe to drift between them. Width, height, corners and position all move on their own springs, so nothing snaps or cuts.
 
-- **Music** — Album art, playback controls and a visualizer that actually listens. It moves with whatever's playing, and folds down into a compact player when you want to keep the song close without giving up the notch.
 - **Command Center** — Wi-Fi and Bluetooth (with their networks and devices a click deeper), Do Not Disturb, energy saver, dock and notch modes, the system tray and Bloom's settings — plus volume and brightness sliders you can drag without leaving the notch. Click the speaker or sun to tuck it down, click again to bring it back.
 - **Calendar & Timer** — Your month at a glance with a flip-clock focus timer beside it. Pick a preset, hit start, and let the notch keep time while you work.
 - **System** — A quiet, live look at CPU, memory, storage, network and graphics, only while it's open. Turn it on in **Settings → Notch → Panels → System**.
 - **Connected Devices** — Battery and audio details for the things you're wearing or plugged into, and illustrated little hellos when a Bluetooth device, USB drive, webcam or audio gadget connects — even if the notch was hiding.
 - **Live activities & AI agents** — Music, a running timer, your shelf and your coding agents settle in as bubbles beside the notch. Connect Claude Code, Codex or OpenCode and Bloom shows when they're working, when they need you and when they're done.
+
+### Music
+
+<img width="860" alt="Sierra Leone by Frank Ocean playing in the Island: a compact notch with visualizer and album art expands into the full music player" src="docs/screenshots/music.gif" />
+
+The Island becomes your now-playing bar. Album art, track info, play/pause, skip, seek and volume sit right in the notch, with a visualizer that moves with the song. Click the album art to open the full player, or leave it folded as a little visualizer and album art beside the clock. Classic and compact layouts, ambient glow and compact glow are all yours to tune.
 
 ### The Shelf
 
@@ -70,7 +83,7 @@ A taskbar with a pulse. Bloom moves into the taskbar's place on your desktop, so
 <img width="1100" alt="Bloom Settings opened to the About tab, showing the Bloom logo, wordmark and version over a gallery wallpaper" src="docs/screenshots/settings.jpg" />
 
 - **Make it feel like yours** — Dark, Light, a custom color or Adaptive Accent, with opacity, saturation, edge shine and rounded screen corners.
-- **Shape your screens** — Choose which views the notch holds, what sits beside the clock, where the HUDs live and how big everything feels.
+- **Shape your screens** — Choose which views the notch holds, which widgets sit beside the clock (weather, battery, CPU, RAM, disk, network), where the HUDs live and how big everything feels.
 - **A first run that helps** — Setup walks you through the Island, Dock, overlays and preferences with a live preview of your desktop. Replay the tour anytime from **Settings → General**.
 - **Tinker if you want to** — Every option lives in a plain `settings.json`; edits apply live, and Settings can export or import your setup. Keys are documented in [SETTINGS.md](SETTINGS.md).
 - **In your language** — English, Русский, Français, Español, Italiano, Português (Brasil) and Português (Portugal), with English filling in the gaps. Help add more in [TRANSLATING.md](TRANSLATING.md).
@@ -118,14 +131,14 @@ MpCmdRun.exe -SignatureUpdate
 
 ## Get it running
 
-**Download** the latest build from [Releases](https://github.com/SehajveerSingh2005/bloom/releases/latest). Pick `x64` for most PCs, or `arm64` for Windows on ARM (Snapdragon and other ARM64 PCs).
+**Download** the latest build from [Releases](https://github.com/little-systems/bloom/releases/latest). Pick `x64` for most PCs, or `arm64` for Windows on ARM (Snapdragon and other ARM64 PCs).
 
 This repository is the Windows home. Bloom also has native builds for [macOS](https://bloom-for-mac.vercel.app) and [Linux](https://bloom-for-linux.vercel.app).
 
 Or build from source:
 
 ```bash
-git clone https://github.com/SehajveerSingh2005/bloom.git
+git clone https://github.com/little-systems/bloom.git
 cd bloom
 bun install
 bun run tauri dev
