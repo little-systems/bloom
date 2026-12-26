@@ -1358,7 +1358,7 @@ const Dock = memo(function Dock() {
 		}
 	};
 
-	const hideFolderIconDuringMorph = (folderId: string, duration = 280) => {
+	const hideFolderIconDuringMorph = (folderId: string, duration = 210) => {
 		const timers = folderMorphTimersRef.current;
 		const existing = timers.get(folderId);
 		if (existing) clearTimeout(existing);
@@ -1419,7 +1419,7 @@ const Dock = memo(function Dock() {
 		folderOpenedByDragRef.current = !!options?.fromDrag;
 		const previousId = openFolderIdRef.current ?? openFolderId;
 		if (previousId && previousId !== folderId) {
-			hideFolderIconDuringMorph(previousId, 230);
+			hideFolderIconDuringMorph(previousId, 180);
 		}
 		hideFolderIconDuringMorph(folderId);
 		setRenamingFolderId(options?.editing ? folderId : null);
