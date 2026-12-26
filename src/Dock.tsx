@@ -39,6 +39,35 @@ import {
 	type DockDragEvent,
 	type DraggedItem
 } from "./dockDrop";
+import {
+	DOCK_FOLDERS_SETTING,
+	addAppsToFolder as addAppsToFolderLayout,
+	createFolder as createFolderLayout,
+	emptyDockLayout,
+	moveAppToFolder as moveAppToFolderLayout,
+	moveAppToNewFolder as moveAppToNewFolderLayout,
+	newFolderId,
+	orderedPinKeys,
+	parseDockLayout,
+	reconcileDockLayout,
+	remapLayoutKeys,
+	removeAppFromFolder as removeAppFromFolderLayout,
+	renameFolder as renameFolderLayout,
+	reorderFolderItems as reorderFolderItemsLayout,
+	reorderTopTokens,
+	serializeDockLayout,
+	topTokenId,
+	ungroupFolder,
+	type DockFolder,
+	type DockLayout
+} from "./dockFolders";
+import {
+	DockFolderPanel,
+	FolderIconArt,
+	folderName,
+	folderPanelWidth,
+	type ResolvedIcon
+} from "./components/DockFolderPanel";
 import { createRegionSender, measureElements, padRect, type RegionRect } from "./windowRegion";
 
 // Host processes (Edge/Chrome/Brave/ApplicationFrameHost) run every PWA/UWP
@@ -64,6 +93,18 @@ export function appIdentity(p: string, executable?: string, name?: string) {
 }
 
 const itemKey = (app: AppInfo) => appIdentity(app.path, app.executable, app.name);
+const folderIconKey = (folderId: string) => `dock-folder:${folderId}`;
+
+type TopEntry =
+	| { kind: "app"; tokenId: string; key: string; app: AppInfo }
+	| {
+			kind: "folder";
+			tokenId: string;
+			folder: DockFolder;
+			apps: { app: AppInfo; key: string }[];
+			runningCount: number;
+			runningBackground: boolean;
+	  };
 
 // WinEvent notifications can arrive for windows that do not change the dock.
 // Keep the existing array when its visible content is identical so Framer
@@ -194,21 +235,62 @@ const Dock = memo(function Dock() {
 
 	const [pinnedApps, setPinnedApps] = useState<AppInfo[]>([]);
 	const pinsRef = useRef<AppInfo[] | null>(null);
+	const [dockLayout, setDockLayoutState] = useState<DockLayout>(() => emptyDockLayout());
+	const layoutRef = useRef<DockLayout>(emptyDockLayout());
 	const pinWriteRef = useRef(Promise.resolve());
 	const reorderingPins = useRef(false);
 	const refreshAfterReorder = useRef<(() => void) | null>(null);
 
-	const updatePins = (apps: AppInfo[], persist = true) => {
-		pinsRef.current = apps;
-		setPinnedApps(apps);
-		if (!persist) return;
-		// Writes go to the same file. Let older writes finish before sending newer ones.
+	const setDockLayout = (layout: DockLayout) => {
+		layoutRef.current = layout;
+		setDockLayoutState(layout);
+	};
+
+	/** Applies pins + layout together, reconciling stale folder members and
+	 * keeping the flat pinned order in step with the top-level layout. */
+	const applyDockState = (apps: AppInfo[], layout: DockLayout) => {
+		const reconciled = reconcileDockLayout(
+			layout,
+			apps.map((app) => itemKey(app))
+		);
+		const byKey = new Map(apps.map((app) => [itemKey(app), app]));
+		const ordered = orderedPinKeys(
+			reconciled,
+			apps.map((app) => itemKey(app))
+		)
+			.map((key) => byKey.get(key))
+			.filter((app): app is AppInfo => !!app);
+		pinsRef.current = ordered;
+		setPinnedApps(ordered);
+		setDockLayout(reconciled);
+		return { apps: ordered, layout: reconciled };
+	};
+
+	const persistDockState = (apps: AppInfo[], layout: DockLayout) => {
+		// Writes go to the same files. Let older writes finish before newer ones.
 		pinWriteRef.current = pinWriteRef.current
-			.then(() => invoke<void>("save_pinned_apps", { apps }))
+			.then(async () => {
+				await invoke<void>("save_pinned_apps", { apps });
+				const json = serializeDockLayout(layout);
+				localStorage.setItem(DOCK_FOLDERS_SETTING, json);
+				await invoke<void>("save_setting", { key: DOCK_FOLDERS_SETTING, value: json });
+			})
 			.catch((error: unknown) => {
 				console.error("Failed to save dock pins:", error);
 				showActionError(t("dock.toast.actionFailed"));
 			});
+	};
+
+	const updatePins = (apps: AppInfo[], persist = true, layoutOverride?: DockLayout) => {
+		const applied = applyDockState(apps, layoutOverride ?? layoutRef.current);
+		if (persist) persistDockState(applied.apps, applied.layout);
+		return applied;
+	};
+
+	const updateDockLayout = (layout: DockLayout, persist = true) => {
+		const applied = applyDockState(pinsRef.current ?? [], layout);
+		if (persist) persistDockState(applied.apps, applied.layout);
+		return applied;
 	};
 	const [activeApps, setActiveApps] = useState<AppInfo[]>([]);
 	const [trayApps, setTrayApps] = useState<TrayApp[]>([]);
@@ -271,9 +353,24 @@ const Dock = memo(function Dock() {
 	const [shellInteraction, setShellInteraction] = useState(false);
 	const isVisible = systemVisible || shellInteraction;
 	const [showAddPopup, setShowAddPopup] = useState(false);
+	const [addTargetFolderId, setAddTargetFolderId] = useState<string | null>(null);
 	const [showTrayPopup, setShowTrayPopup] = useState(false);
 	const [trayTooltip, setTrayTooltip] = useState<{ name: string; left: number; top: number } | null>(null);
-	const popupOpen = showAddPopup || showTrayPopup;
+	const [openFolderId, setOpenFolderId] = useState<string | null>(null);
+	const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
+	const [folderAnchorX, setFolderAnchorX] = useState(0);
+	const [folderDropTarget, setFolderDropTargetState] = useState<string | null>(null);
+	const folderDropTargetRef = useRef<string | null>(null);
+	const setFolderDropTarget = (id: string | null) => {
+		folderDropTargetRef.current = id;
+		setFolderDropTargetState((prev) => (prev === id ? prev : id));
+	};
+	const folderPanelRef = useRef<HTMLDivElement>(null);
+	const folderOpenedByDragRef = useRef(false);
+	const folderHoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const openFolder = dockLayout.folders.find((folder) => folder.id === openFolderId) ?? null;
+	const folderOpen = !!openFolder;
+	const popupOpen = showAddPopup || showTrayPopup || folderOpen;
 	const [nativeMenuOpen, setNativeMenuOpen] = useState(false);
 	const [contextMenu, setContextMenu] = useState<{
 		x: number;
@@ -281,6 +378,8 @@ const Dock = memo(function Dock() {
 		app: AppInfo | null;
 		extra?: DockExtra | null;
 		taskView?: boolean;
+		/** For an app: the folder it lives in. For a folder menu: the folder. */
+		folderId?: string;
 	} | null>(null);
 	const [activeSubmenu, setActiveSubmenu] = useState<string | null>(null);
 	const [activeOrder, setActiveOrder] = useState<string[]>([]);
@@ -300,8 +399,15 @@ const Dock = memo(function Dock() {
 	const trayButtonRef = useRef<HTMLButtonElement>(null);
 	const [trayPopupLayout, setTrayPopupLayout] = useState({ left: 0, width: 0 });
 	const [popupBottom, setPopupBottom] = useState(56);
-	const pinnedItemsRef = useRef<AppInfo[]>([]);
+	const topItemsRef = useRef<TopEntry[]>([]);
 	const handleAppClickRef = useRef<(app: AppInfo) => void>(() => {});
+	const handleFolderActivateRef = useRef<(folderId: string) => void>(() => {});
+	const openFolderIdRef = useRef<string | null>(null);
+	const draggingTopRef = useRef<
+		| { kind: "app"; appKey: string }
+		| { kind: "folder"; folderId: string }
+		| null
+	>(null);
 	// The interface scale is applied as webview zoom, so the dock is laid out and
 	// rasterized at its real size. Scaling it with a CSS transform left icons
 	// blurry while idle (#477). The layout code below still divides by `scale`
@@ -488,7 +594,13 @@ const Dock = memo(function Dock() {
 				},
 				(apps) => invoke<AppInfo[]>("refresh_pinned_apps", { apps }),
 				(apps) => {
-					updatePins(apps);
+					const previous = pinsRef.current ?? [];
+					const keyMap = new Map<string, string>();
+					apps.forEach((app, index) => {
+						const before = previous[index];
+						if (before) keyMap.set(itemKey(before), itemKey(app));
+					});
+					updatePins(apps, true, remapLayoutKeys(layoutRef.current, keyMap));
 					apps.forEach((app) => fetchIcon(app.path, app.name, undefined, true));
 				}
 			).catch(console.error);
@@ -540,11 +652,12 @@ const Dock = memo(function Dock() {
 			const scaleVal = getVal("bloom-scale");
 			if (scaleVal !== null) setScale(parseFloat(scaleVal));
 
+			const storedFolders = parseDockLayout(getVal(DOCK_FOLDERS_SETTING));
 			const pinned = await invoke<AppInfo[]>("load_pinned_apps", { raw: true });
 			if (disposed || pinsRef.current) return;
-			updatePins(
+			applyDockState(
 				pinned.map((a) => ({ ...a, is_pinned: true })),
-				false
+				storedFolders
 			);
 			refreshPins();
 			pinned.forEach((app) => fetchIcon(app.path, app.name, undefined, true));
@@ -619,7 +732,18 @@ const Dock = memo(function Dock() {
 		"bloom-dock-extras-recycle-bin": () => setDockExtrasRevision((r) => r + 1),
 		"bloom-dock-extras-hidden-drives": () => setDockExtrasRevision((r) => r + 1),
 		"bloom-dock-extras-folders": () => setDockExtrasRevision((r) => r + 1),
-		"bloom-dock-extras-custom-folders": () => setDockExtrasRevision((r) => r + 1)
+		"bloom-dock-extras-custom-folders": () => setDockExtrasRevision((r) => r + 1),
+		[DOCK_FOLDERS_SETTING]: (value) => {
+			const parsed = parseDockLayout(value);
+			const reconciled = reconcileDockLayout(
+				parsed,
+				(pinsRef.current ?? []).map(itemKey)
+			);
+			if (serializeDockLayout(reconciled) !== serializeDockLayout(layoutRef.current)) {
+				// External edit: keep pins in the new layout order without writing back.
+				applyDockState(pinsRef.current ?? [], reconciled);
+			}
+		}
 	});
 
 	useEffect(() => {
@@ -816,6 +940,55 @@ const Dock = memo(function Dock() {
 		}
 	};
 
+	/** Resolves the image + class for an app's dock icon (shared by the folder
+	 * panel, its auto mosaic and dragged cards). */
+	const resolveAppIcon = (app: AppInfo): ResolvedIcon | null => {
+		const isHost = isBrowserHost(app.path);
+		const cacheKey = isHost
+			? `${app.path}:${app.name.toLowerCase()}`
+			: app.hwnd
+				? `${app.path}-${app.hwnd}`
+				: app.path;
+		// Running host items must not use the shared path fallback: the browser
+		// and its PWAs share one path, so it would leak one item's icon.
+		const allowPathFallback = !isHost || !app.is_running;
+		const icon =
+			customIcons[cacheKey] ||
+			(allowPathFallback && customIcons[app.path]) ||
+			iconsRef.current[dockIconKey(app, isHost)] ||
+			iconsRef.current[cacheKey] ||
+			(allowPathFallback && iconsRef.current[app.path]) ||
+			app.icon ||
+			(app.path === "bloom-settings" ? "/bloom-settings-sliders.png" : undefined);
+		if (!icon) return null;
+		const isBloomOrSettings =
+			app.name.toLowerCase() === "settings" ||
+			app.name.toLowerCase() === "bloom" ||
+			app.path.toLowerCase().includes("bloom.exe");
+		const className =
+			icon === "/bloom-settings-sliders.png"
+				? "bloom-settings-icon"
+				: isBloomOrSettings && app.path !== "bloom-settings"
+					? "bloom-icon-img"
+					: undefined;
+		return { src: icon, className };
+	};
+
+	const clearFolderCustomIcon = async (folderId: string) => {
+		const key = folderIconKey(folderId);
+		try {
+			await invoke("remove_custom_icon", { path: key, name: null });
+		} catch (error) {
+			console.error("Failed to remove folder icon:", error);
+		}
+		setCustomIcons((prev) => {
+			if (!(key in prev)) return prev;
+			const next = { ...prev };
+			delete next[key];
+			return next;
+		});
+	};
+
 	const handleClosePreview = async (e: React.MouseEvent, hwnd: number) => {
 		e.stopPropagation();
 		try {
@@ -829,6 +1002,7 @@ const Dock = memo(function Dock() {
 	};
 
 	const handleAppClick = async (app: AppInfo) => {
+		if (openFolderId) closeFolder();
 		try {
 			if (app.path === "start") {
 				await invoke("open_app", { appName: "start" });
@@ -866,37 +1040,82 @@ const Dock = memo(function Dock() {
 		handleNewInstance(app);
 	};
 
-	/** Pins apps at `index` among the stored pins (the end by default),
-	 * skipping any already pinned under another entry shape. */
-	const insertPins = (apps: AppInfo[], index?: number) => {
-		const current = pinsRef.current;
-		if (!current) return;
-		const added: AppInfo[] = [];
-		for (const app of apps) {
-			if ([...current, ...added].some((a) => isSameApp(a, app))) continue;
-			added.push({ ...app, is_pinned: true, is_running: false, hwnd: undefined });
-		}
-		if (!added.length) return;
-		const at = index === undefined ? current.length : Math.max(0, Math.min(index, current.length));
-		updatePins([...current.slice(0, at), ...added, ...current.slice(at)]);
-		added.forEach((pin) => fetchIcon(pin.path, pin.name, undefined, true));
-	};
+	type PinTarget = { topIndex?: number; folderId?: string };
 
-	/** Pins a running app, as its context menu's Pin does. */
-	const pinRunningApp = async (app: AppInfo, index?: number) => {
-		if (!pinsRef.current || app.path === "start") return;
-		// Fuzzy guard: the same app pinned via another entry shape (running
-		// window vs installed shortcut) must never create a duplicate.
-		if (pinsRef.current.some((a) => isSameApp(a, app))) return;
+	/** Resolves an app to its pin shape, converting a browser host window to
+	 * the installed web app when needed (as the old pin flow did). */
+	const resolvePinForApp = async (app: AppInfo): Promise<AppInfo> => {
 		// A web app's window carries the web app's id as its path. One that
 		// doesn't (an unusual browser) is its browser's process: pin the
 		// installed web app with its name instead.
-		const installed = await invoke<AppInfo[]>("get_installed_apps").catch(() => []);
-		const pin = pinnableApp(app, installed);
-		// Not in the list yet (installed a moment ago): scan again, and the
-		// pin is repaired when the new list arrives.
-		if (pin === app && isBrowserHost(app.path)) invoke("refresh_installed_apps").catch(() => {});
-		insertPins([pin], index);
+		let pin = app;
+		if (isBrowserHost(app.path) && !isWebAppId(app.path)) {
+			const installed = await invoke<AppInfo[]>("get_installed_apps").catch(() => []);
+			pin = pinnableApp(app, installed);
+			// Not in the list yet (installed a moment ago): scan again, and the
+			// pin is repaired when the new list arrives.
+			if (pin === app) invoke("refresh_installed_apps").catch(() => {});
+		}
+		return { ...pin, is_pinned: true, is_running: false, hwnd: undefined };
+	};
+
+	/** Pins apps at a top-level slot or inside a folder (the end by default),
+	 * skipping apps already pinned at the top level; an app already pinned is
+	 * moved into the target folder when one is given. */
+	const insertPins = (apps: AppInfo[], target?: PinTarget) => {
+		const current = pinsRef.current;
+		if (!current) return [];
+		const added: AppInfo[] = [];
+		const movedExisting: string[] = [];
+		for (const app of apps) {
+			const existing = [...current, ...added].find((a) => isSameApp(a, app));
+			if (existing) {
+				if (target?.folderId) movedExisting.push(itemKey(existing));
+				continue;
+			}
+			added.push({ ...app, is_pinned: true, is_running: false, hwnd: undefined });
+		}
+		const movedKeys = [
+			...movedExisting,
+			...added.map((app) => itemKey(app))
+		];
+		if (!movedKeys.length) return [];
+		let layout = layoutRef.current;
+		if (target?.folderId) {
+			layout = addAppsToFolderLayout(layout, target.folderId, movedKeys);
+		} else {
+			const tokens = added.map((app) => ({ kind: "app" as const, key: itemKey(app) }));
+			const at =
+				target?.topIndex === undefined
+					? layout.top.length
+					: Math.max(0, Math.min(target.topIndex, layout.top.length));
+			layout = {
+				...layout,
+				top: [...layout.top.slice(0, at), ...tokens, ...layout.top.slice(at)]
+			};
+		}
+		if (added.length) updatePins([...current, ...added], true, layout);
+		else updateDockLayout(layout);
+		added.forEach((pin) => fetchIcon(pin.path, pin.name, undefined, true));
+		return movedKeys;
+	};
+
+	/** Pins a running app, as its context menu's Pin does. */
+	const pinRunningApp = async (app: AppInfo, target?: PinTarget) => {
+		if (!pinsRef.current || app.path === "start") return;
+		// Fuzzy guard: the same app pinned via another entry shape (running
+		// window vs installed shortcut) must never create a duplicate.
+		const existing = pinsRef.current.find((a) => isSameApp(a, app));
+		if (existing) {
+			if (target?.folderId) {
+				updateDockLayout(
+					addAppsToFolderLayout(layoutRef.current, target.folderId, [itemKey(existing)])
+				);
+			}
+			return;
+		}
+		const pin = await resolvePinForApp(app);
+		insertPins([pin], target);
 	};
 
 	const togglePin = async (app: AppInfo) => {
@@ -993,13 +1212,22 @@ const Dock = memo(function Dock() {
 		}
 	};
 
-	const handleContextMenu = (e: React.MouseEvent, app: AppInfo | null) => {
+	const handleContextMenu = (e: React.MouseEvent, app: AppInfo | null, folderId?: string) => {
 		e.stopPropagation();
 		e.preventDefault();
-		setContextMenu({ x: e.clientX, y: e.clientY, app });
+		if (!folderId && openFolderId) closeFolder();
+		setContextMenu({ x: e.clientX, y: e.clientY, app, folderId });
+	};
+
+	const handleFolderContextMenu = (e: React.MouseEvent, folderId: string) => {
+		e.stopPropagation();
+		e.preventDefault();
+		closeFolder();
+		setContextMenu({ x: e.clientX, y: e.clientY, app: null, folderId });
 	};
 
 	const handleExtraClick = (extra: DockExtra) => {
+		if (openFolderId) closeFolder();
 		invoke("open_dock_extra", { kind: extra.kind, path: extra.path }).catch(showActionError);
 	};
 
@@ -1040,6 +1268,7 @@ const Dock = memo(function Dock() {
 	};
 
 	const openTaskView = () => {
+		if (openFolderId) closeFolder();
 		invoke("open_system_action", { action: "task-view" }).catch(showActionError);
 	};
 
@@ -1074,11 +1303,188 @@ const Dock = memo(function Dock() {
 		invoke("set_menu_open", { open: false, rect: null }).catch(() => {});
 	};
 
+	const clearFolderHoverTimer = () => {
+		if (folderHoverTimerRef.current) {
+			clearTimeout(folderHoverTimerRef.current);
+			folderHoverTimerRef.current = null;
+		}
+	};
+
+	const closeFolder = () => {
+		clearFolderHoverTimer();
+		setOpenFolderId(null);
+		setRenamingFolderId(null);
+		setFolderDropTarget(null);
+	};
+
 	const closePopup = () => {
+		closeFolder();
 		setShowAddPopup(false);
+		setAddTargetFolderId(null);
 		setShowTrayPopup(false);
 		setTrayTooltip(null);
 		invoke("set_menu_open", { open: false, rect: null }).catch(() => {});
+	};
+
+	const openFolderPanel = (
+		folderId: string,
+		options?: { editing?: boolean; fromDrag?: boolean }
+	) => {
+		const element = document.querySelector<HTMLElement>(
+			`[data-dock-folder-id="${folderId}"]`
+		);
+		const rect = element?.getBoundingClientRect();
+		if (rect) setFolderAnchorX(rect.left + rect.width / 2);
+		clearFolderHoverTimer();
+		setContextMenu(null);
+		setActiveSubmenu(null);
+		setShowAddPopup(false);
+		setAddTargetFolderId(null);
+		setShowTrayPopup(false);
+		setTrayTooltip(null);
+		setPreviewData(null);
+		setHoveredApp(null);
+		folderOpenedByDragRef.current = !!options?.fromDrag;
+		setRenamingFolderId(options?.editing ? folderId : null);
+		setOpenFolderId(folderId);
+	};
+
+	// Keep the folder panel's arrow over its dock icon as the pinned row
+	// shifts (adding/removing apps, resizing, or changing scale).
+	useLayoutEffect(() => {
+		if (!openFolderId) return;
+		const element = document.querySelector<HTMLElement>(
+			`[data-dock-folder-id="${openFolderId}"]`
+		);
+		const rect = element?.getBoundingClientRect();
+		if (!rect) return;
+		const next = rect.left + rect.width / 2;
+		setFolderAnchorX((prev) => (Math.abs(prev - next) < 0.5 ? prev : next));
+	}, [openFolderId, dockLayout, pinnedApps, viewportWidth]);
+
+	const toggleFolderPanel = (folderId: string) => {
+		if (openFolderId === folderId) closeFolder();
+		else openFolderPanel(folderId);
+	};
+
+	const openAddAppPopup = (folderId: string | null = null) => {
+		clearFolderHoverTimer();
+		setContextMenu(null);
+		setActiveSubmenu(null);
+		setShowTrayPopup(false);
+		setTrayTooltip(null);
+		setOpenFolderId(null);
+		setRenamingFolderId(null);
+		setAddTargetFolderId(folderId);
+		setShowAddPopup(true);
+	};
+
+	const createNewFolder = (options?: {
+		items?: string[];
+		atTopIndex?: number;
+		editing?: boolean;
+		open?: boolean;
+	}): string => {
+		const id = newFolderId(layoutRef.current.folders.map((folder) => folder.id));
+		const layout = createFolderLayout(
+			layoutRef.current,
+			{
+				id,
+				name: t("dock.folders.newFolderName"),
+				items: options?.items ?? []
+			},
+			options?.atTopIndex
+		);
+		updateDockLayout(layout);
+		if (options?.open !== false) openFolderPanel(id, { editing: options?.editing });
+		return id;
+	};
+
+	const pinnedKeyFor = (app: AppInfo): string | null => {
+		const pin = (pinsRef.current ?? []).find((entry) => isSameApp(entry, app));
+		return pin ? itemKey(pin) : null;
+	};
+
+	const moveAppToFolderById = (appKey: string, folderId: string) => {
+		updateDockLayout(moveAppToFolderLayout(layoutRef.current, appKey, folderId));
+	};
+
+	const removeAppFromFolderById = (appKey: string, folderId?: string) => {
+		const folder =
+			layoutRef.current.folders.find((entry) =>
+				folderId ? entry.id === folderId : entry.items.includes(appKey)
+			) ?? layoutRef.current.folders.find((entry) => entry.items.includes(appKey));
+		if (!folder) return;
+		updateDockLayout(removeAppFromFolderLayout(layoutRef.current, folder.id, appKey));
+	};
+
+	const newFolderFromApp = (appKey: string, fromFolderId?: string) => {
+		const id = newFolderId(layoutRef.current.folders.map((folder) => folder.id));
+		const layout = moveAppToNewFolderLayout(
+			layoutRef.current,
+			appKey,
+			{ id, name: t("dock.folders.newFolderName") },
+			fromFolderId
+		);
+		updateDockLayout(layout);
+		setContextMenu(null);
+		setActiveSubmenu(null);
+		openFolderPanel(id, { editing: true });
+	};
+
+	const renameFolderById = (folderId: string, name: string) => {
+		updateDockLayout(renameFolderLayout(layoutRef.current, folderId, name));
+	};
+
+	const ungroupFolderById = (folderId: string) => {
+		updateDockLayout(ungroupFolder(layoutRef.current, folderId));
+		if (openFolderId === folderId) closeFolder();
+		if (customIcons[folderIconKey(folderId)]) void clearFolderCustomIcon(folderId);
+	};
+
+	const reorderFolderApps = (folderId: string, orderedKeys: string[]) => {
+		updateDockLayout(reorderFolderItemsLayout(layoutRef.current, folderId, orderedKeys));
+	};
+
+	const addAppToFolder = async (app: AppInfo, folderId: string) => {
+		if (!pinsRef.current || !layoutRef.current.folders.some((entry) => entry.id === folderId))
+			return;
+		const existing = pinsRef.current.find((pin) => isSameApp(pin, app));
+		if (existing) {
+			updateDockLayout(
+				addAppsToFolderLayout(layoutRef.current, folderId, [itemKey(existing)])
+			);
+			return;
+		}
+		const pin = await resolvePinForApp(app);
+		insertPins([pin], { folderId });
+	};
+
+	/** Drops a folder member below the panel onto the dock, returning it to the
+	 * top level at the slot under the pointer. */
+	const dropFolderAppOnDock = (
+		folderId: string,
+		appKey: string,
+		clientX: number,
+		clientY: number
+	): boolean => {
+		const dock = dockRef.current?.getBoundingClientRect();
+		if (!dock) return false;
+		const insideDock =
+			clientX >= dock.left - 32 &&
+			clientX <= dock.right + 32 &&
+			clientY >= dock.top - 18 &&
+			clientY <= dock.bottom + 18;
+		if (!insideDock) return false;
+		const centers = Array.from(
+			document.querySelectorAll<HTMLElement>("[data-dock-pinned]")
+		).map((element) => {
+			const rect = element.getBoundingClientRect();
+			return rect.left + rect.width / 2;
+		});
+		const index = insertionIndex(clientX, centers);
+		updateDockLayout(removeAppFromFolderLayout(layoutRef.current, folderId, appKey, index));
+		return true;
 	};
 
 	// A press outside the dock while a menu or the Add App popup is open. The
@@ -1089,7 +1495,11 @@ const Dock = memo(function Dock() {
 			setContextMenu(null);
 			setActiveSubmenu(null);
 			setShowAddPopup(false);
+			setAddTargetFolderId(null);
 			setShowTrayPopup(false);
+			setOpenFolderId(null);
+			setRenamingFolderId(null);
+			setFolderDropTarget(null);
 		});
 		return () => {
 			unlisten.then((f) => f());
@@ -1131,18 +1541,31 @@ const Dock = memo(function Dock() {
 				[".context-menu", 34],
 				[".submenu", 34],
 				[".dock-toast", 20],
-				[".tray-icon-tooltip", 8]
+				[".tray-icon-tooltip", 8],
+				[".folder-panel", 44]
 			])
 		);
 		// The Add App popup grows from scaleY 0, and that animation doesn't
 		// re-render the dock, so its own box would be measured collapsed. Its
 		// anchor isn't transformed and is exactly as tall as the open popup, so
 		// the height comes from there and the width from the popup itself.
-		for (const popup of [popupRef.current, showTrayPopup ? trayPopupRef.current : null]) {
+		for (const popup of [
+			popupRef.current,
+			showTrayPopup ? trayPopupRef.current : null,
+			folderOpen ? folderPanelRef.current : null
+		]) {
 			const anchor = popup?.parentElement;
 			if (popup && anchor) {
-				const p = popup.getBoundingClientRect();
 				const a = anchor.getBoundingClientRect();
+				if (popup === folderPanelRef.current) {
+					// The folder panel scales from its anchor; the anchor is the
+					// untransformed box and also spans the pointing arrow.
+					wanted.push(
+						padRect({ x: a.left, y: a.top, width: a.width, height: a.height + 8 }, 40)
+					);
+					continue;
+				}
+				const p = popup.getBoundingClientRect();
 				wanted.push(padRect({ x: p.left, y: a.top, width: p.width, height: a.height }, 40));
 			}
 		}
@@ -1159,23 +1582,66 @@ const Dock = memo(function Dock() {
 		let rect = null;
 
 		if (contextMenu && menuRef.current) {
-			const submenu = activeSubmenu ? menuRef.current.querySelector(".submenu") : null;
+			const submenu = activeSubmenu
+				? menuRef.current.querySelector(`.submenu[data-submenu="${activeSubmenu}"]`)
+				: null;
 			rect = menuInputRect(
 				menuRef.current.getBoundingClientRect(),
 				submenu?.getBoundingClientRect() ?? null
 			);
+			// An app menu opened from an open folder keeps the folder panel
+			// interactive too, so both its area and the menu stay clickable.
+			const folderAnchor = folderOpen ? folderPanelRef.current?.parentElement : null;
+			if (folderAnchor) {
+				const a = folderAnchor.getBoundingClientRect();
+				const right = Math.max(rect.x + rect.width, a.right);
+				const bottom = Math.max(rect.y + rect.height, a.bottom + 8);
+				const left = Math.min(rect.x, a.left);
+				const top = Math.min(rect.y, a.top);
+				rect = {
+					x: Math.round(left),
+					y: Math.round(top),
+					width: Math.round(right - left),
+					height: Math.round(bottom - top)
+				};
+			}
 			open = true;
-		} else if (popupOpen) {
-			const popup = showTrayPopup ? trayPopupRef.current : popupRef.current;
-			const anchor = popup?.parentElement;
-			if (popup && anchor) {
-				rect = popupInputRect(popup.getBoundingClientRect(), anchor.getBoundingClientRect());
-				open = true;
+		} else if (showAddPopup || showTrayPopup || folderOpen) {
+			if (folderOpen && !showAddPopup && !showTrayPopup) {
+				const anchor = folderPanelRef.current?.parentElement;
+				if (anchor) {
+					const a = anchor.getBoundingClientRect();
+					rect = {
+						x: Math.round(a.left),
+						y: Math.round(a.top),
+						width: Math.round(a.width),
+						height: Math.round(a.height + 8)
+					};
+					open = true;
+				}
+			} else {
+				const popup = showTrayPopup ? trayPopupRef.current : popupRef.current;
+				const anchor = popup?.parentElement;
+				if (popup && anchor) {
+					rect = popupInputRect(
+						popup.getBoundingClientRect(),
+						anchor.getBoundingClientRect()
+					);
+					open = true;
+				}
 			}
 		}
 
 		invoke("set_menu_open", { open, rect, scale: window.devicePixelRatio }).catch(() => {});
-	}, [contextMenu, popupOpen, showTrayPopup, activeSubmenu]);
+	}, [
+		contextMenu,
+		popupOpen,
+		showAddPopup,
+		showTrayPopup,
+		folderOpen,
+		folderAnchorX,
+		activeSubmenu
+	]);
 
 	useEffect(() => {
 		reportMenuRect();
@@ -1189,7 +1655,10 @@ const Dock = memo(function Dock() {
 		viewportWidth,
 		viewportHeight,
 		menuPos,
-		scale
+		scale,
+		dockLayout,
+		openFolderId,
+		folderAnchorX
 	]);
 
 	// The dock is WS_EX_NOACTIVATE so it never steals focus from the user's
@@ -1222,6 +1691,42 @@ const Dock = memo(function Dock() {
 			}, 0);
 		};
 	}, [showAddPopup]);
+
+	useEffect(() => {
+		// Opening a folder by click or keyboard makes the dock activatable so
+		// Escape, the rename field and arrow navigation work. Hover-opening
+		// during an OS file drag must not steal foreground from the drag source.
+		if (!openFolderId || folderOpenedByDragRef.current) return;
+		const request = ++popupFocusRequest.current;
+		invoke("set_dock_keyboard_focus", { active: true })
+			.then(() => {
+				if (popupFocusRequest.current === request) folderPanelRef.current?.focus();
+			})
+			.catch(() => {});
+		return () => {
+			setTimeout(() => {
+				if (popupFocusRequest.current === request) {
+					invoke("set_dock_keyboard_focus", { active: false }).catch(() => {});
+				}
+			}, 0);
+		};
+	}, [openFolderId]);
+
+	useEffect(() => {
+		if (!openFolderId) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key !== "Escape") return;
+			event.preventDefault();
+			if (renamingFolderId) {
+				setRenamingFolderId(null);
+				folderPanelRef.current?.focus();
+			} else {
+				closeFolder();
+			}
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [openFolderId, renamingFolderId]);
 
 	const dockItems = useMemo(() => {
 		const runningMap = new Map();
@@ -1511,9 +2016,94 @@ const Dock = memo(function Dock() {
 		[dockItems]
 	);
 	const unpinnedItems = useMemo(() => dockItems.filter((i) => !i.is_pinned), [dockItems]);
+	const pinnedByKey = useMemo(
+		() => new Map(pinnedItems.map((app) => [itemKey(app), app])),
+		[pinnedItems]
+	);
+
+	const topItems = useMemo<TopEntry[]>(() => {
+		const entries: TopEntry[] = [];
+		for (const token of dockLayout.top) {
+			if (token.kind === "app") {
+				const app = pinnedByKey.get(token.key);
+				if (app) {
+					entries.push({
+						kind: "app",
+						tokenId: topTokenId(token),
+						key: token.key,
+						app
+					});
+				}
+				continue;
+			}
+			const folder = dockLayout.folders.find((entry) => entry.id === token.id);
+			if (!folder) continue;
+			const apps = folder.items
+				.map((key) => {
+					const app = pinnedByKey.get(key);
+					return app ? { app, key } : null;
+				})
+				.filter((entry): entry is { app: AppInfo; key: string } => !!entry);
+			let runningCount = 0;
+			let runningVisible = false;
+			for (const { app } of apps) {
+				if (!app.is_running) continue;
+				runningCount += Math.max(app.all_hwnds?.length ?? 1, 1);
+				if (!app.is_background) runningVisible = true;
+			}
+			entries.push({
+				kind: "folder",
+				tokenId: topTokenId(token),
+				folder,
+				apps,
+				runningCount,
+				runningBackground: runningCount > 0 && !runningVisible
+			});
+		}
+		return entries;
+	}, [dockLayout, pinnedByKey]);
 
 	const runningDragRef = useRef(false);
-	/** The shown pin index a running app dragged to `x` (CSS pixels) would be
+	const folderAtPoint = (x: number, y: number, selector = "[data-dock-folder-drop]") => {
+		const elements = Array.from(document.querySelectorAll<HTMLElement>(selector));
+		for (const element of elements) {
+			const rect = element.getBoundingClientRect();
+			if (
+				x >= rect.left - 5 &&
+				x <= rect.right + 5 &&
+				y >= rect.top - 5 &&
+				y <= rect.bottom + 5
+			) {
+				return element.dataset.dockFolderDrop ?? element.dataset.dockFolderId ?? null;
+			}
+		}
+		return null;
+	};
+	/** During a top-level reorder the folder can shift a slot under the
+	 * pointer as items swap; keep a just-hovered folder as the target slightly
+	 * beyond its icon so dropping into it stays reliable. */
+	const folderDropTargetAt = (x: number, y: number) => {
+		const direct = folderAtPoint(x, y, "[data-dock-folder-id]");
+		if (direct) return direct;
+		const current = folderDropTargetRef.current;
+		if (!current) return null;
+		const element = document.querySelector<HTMLElement>(
+			`[data-dock-folder-id="${current}"]`
+		);
+		const rect = element?.getBoundingClientRect();
+		if (
+			rect &&
+			x >= rect.left - 34 &&
+			x <= rect.right + 34 &&
+			y >= rect.top - 24 &&
+			y <= rect.bottom + 24
+		) {
+			return current;
+		}
+		return null;
+	};
+
+	/** The top-level slot a running app dragged to `x` (CSS pixels) would be
 	 * pinned at, or null while it's still outside the pinned icons. */
 	const runningDropIndex = (x: number) => {
 		const pinned = Array.from(document.querySelectorAll<HTMLElement>("[data-dock-pinned]"));
@@ -1527,29 +2117,27 @@ const Dock = memo(function Dock() {
 			})
 		);
 	};
-	/** The stored pin index for a shown pin index; shown and stored pins share
-	 * their order. */
-	const storedPinIndex = (shownIndex: number) => {
-		const before = pinnedItems[shownIndex];
-		if (!before) return undefined;
-		const index = (pinsRef.current ?? []).findIndex((app) => itemKey(app) === itemKey(before));
-		return index === -1 ? undefined : index;
-	};
 
 	// Drags from other apps (see dockDrop.ts). A file held over a running
 	// app's icon brings its window forward; dropped on an icon it opens with
 	// that app. Apps (from Start, or program and shortcut files) are pinned
-	// where they're dropped.
+	// where they're dropped, or into a folder when dropped on one.
 	const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
 	const [pinInsertIndex, setPinInsertIndex] = useState<number | null>(null);
 	const externalDragRef = useRef<{
 		items: DraggedItem[];
 		pinning: boolean;
 		hoverKey: string | null;
+		folderHover: string | null;
 		raiseTimer: ReturnType<typeof setTimeout> | null;
 	} | null>(null);
-	const dropStateRef = useRef({ dockItems, storedPinIndex, insertPins, showActionError });
-	dropStateRef.current = { dockItems, storedPinIndex, insertPins, showActionError };
+	const dropStateRef = useRef({
+		dockItems,
+		insertPins,
+		showActionError,
+		openFolderPanel
+	});
+	dropStateRef.current = { dockItems, insertPins, showActionError, openFolderPanel };
 
 	useEffect(() => {
 		invoke("setup_dock_drop").catch(() => {});
@@ -1564,6 +2152,10 @@ const Dock = memo(function Dock() {
 		const keyAt = (x: number, y: number) =>
 			document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-dock-key]")?.dataset.dockKey ??
 			null;
+		const folderAt = (x: number, y: number) =>
+			document
+				.elementFromPoint(x, y)
+				?.closest<HTMLElement>("[data-dock-folder-drop]")?.dataset.dockFolderDrop ?? null;
 		const appFor = (key: string | null) =>
 			key ? dropStateRef.current.dockItems.find((app) => itemKey(app) === key) : undefined;
 		const stopRaise = () => {
@@ -1571,11 +2163,24 @@ const Dock = memo(function Dock() {
 			if (drag?.raiseTimer) clearTimeout(drag.raiseTimer);
 			if (drag) drag.raiseTimer = null;
 		};
+		const stopFolderHover = () => {
+			if (folderHoverTimerRef.current) {
+				clearTimeout(folderHoverTimerRef.current);
+				folderHoverTimerRef.current = null;
+			}
+		};
 		const finish = () => {
 			stopRaise();
+			stopFolderHover();
 			externalDragRef.current = null;
 			setDropTargetKey(null);
 			setPinInsertIndex(null);
+			setFolderDropTarget(null);
+			if (folderOpenedByDragRef.current) {
+				folderOpenedByDragRef.current = false;
+				setOpenFolderId(null);
+				setRenamingFolderId(null);
+			}
 		};
 		/** Updates the drag's target for a point in physical window pixels and
 		 * returns it in CSS pixels. */
@@ -1584,12 +2189,15 @@ const Dock = memo(function Dock() {
 			if (!drag || event.x === undefined || event.y === undefined) return null;
 			const x = event.x / window.devicePixelRatio;
 			const y = event.y / window.devicePixelRatio;
+			const folderHit = folderAt(x, y);
 			if (drag.pinning) {
-				setPinInsertIndex(insertionIndex(x, pinnedCenters()));
+				setFolderDropTarget(folderHit);
+				setPinInsertIndex(folderHit ? null : insertionIndex(x, pinnedCenters()));
 				return { x, y };
 			}
 			const key = keyAt(x, y);
 			setDropTargetKey(key);
+			setFolderDropTarget(folderHit);
 			if (key !== drag.hoverKey) {
 				drag.hoverKey = key;
 				stopRaise();
@@ -1601,26 +2209,46 @@ const Dock = memo(function Dock() {
 					}, DRAG_RAISE_DELAY_MS);
 				}
 			}
+			if (folderHit && !key) {
+				if (drag.folderHover !== folderHit) {
+					drag.folderHover = folderHit;
+					stopFolderHover();
+					if (openFolderIdRef.current !== folderHit) {
+						folderHoverTimerRef.current = setTimeout(() => {
+							folderHoverTimerRef.current = null;
+							folderOpenedByDragRef.current = true;
+							dropStateRef.current.openFolderPanel(folderHit, { fromDrag: true });
+						}, 380);
+					}
+				}
+			} else {
+				drag.folderHover = null;
+				stopFolderHover();
+			}
 			return { x, y };
 		};
 		const drop = async (event: DockDragEvent) => {
 			const drag = externalDragRef.current;
 			const point = track(event);
 			const items = event.items?.length ? event.items : (drag?.items ?? []);
-			const { storedPinIndex: storedIndex, insertPins: pin, showActionError: fail } =
-				dropStateRef.current;
+			const { insertPins: pin, showActionError: fail } = dropStateRef.current;
+			const folderTarget = point ? folderAt(point.x, point.y) ?? folderDropTargetRef.current : null;
+			const appKey = point ? keyAt(point.x, point.y) : null;
+			const topIndex = point ? insertionIndex(point.x, pinnedCenters()) : 0;
 			finish();
 			if (!drag || !point) return;
 			if (drag.pinning) {
-				const stored = storedIndex(insertionIndex(point.x, pinnedCenters()));
 				const pins = await invoke<AppInfo[]>("dock_pins_for_dropped", { items }).catch(
 					() => null
 				);
 				if (!pins) fail(null);
-				else if (pins.length) pin(pins, stored);
+				else if (pins.length) {
+					if (folderTarget) pin(pins, { folderId: folderTarget });
+					else pin(pins, { topIndex });
+				}
 				return;
 			}
-			const app = appFor(keyAt(point.x, point.y));
+			const app = appFor(appKey);
 			const files = droppedFiles(items);
 			if (!app || !files.length) return;
 			invoke("open_files_with_app", { appPath: app.path, files }).catch(() => fail(null));
@@ -1628,11 +2256,13 @@ const Dock = memo(function Dock() {
 		const unlisten = listen<DockDragEvent>("dock-drag", ({ payload }) => {
 			if (payload.kind === "enter") {
 				stopRaise();
+				stopFolderHover();
 				const items = payload.items ?? [];
 				externalDragRef.current = {
 					items,
 					pinning: isPinningDrag(items),
 					hoverKey: null,
+					folderHover: null,
 					raiseTimer: null
 				};
 				track(payload);
@@ -1646,46 +2276,53 @@ const Dock = memo(function Dock() {
 		});
 		return () => {
 			stopRaise();
+			if (folderHoverTimerRef.current) clearTimeout(folderHoverTimerRef.current);
 			void unlisten.then((stop) => stop());
 		};
 	}, []);
 
 	// Latest state for the Win+Number listener, which subscribes only once.
 	useEffect(() => {
-		pinnedItemsRef.current = pinnedItems;
+		topItemsRef.current = topItems;
 		handleAppClickRef.current = handleAppClick;
+		handleFolderActivateRef.current = toggleFolderPanel;
+		openFolderIdRef.current = openFolderId;
 	});
 
 	useEffect(() => {
 		// The backend claims Win+1-9 while the native taskbar is hidden and reports
 		// which pinned slot was pressed; behaviour matches a click on that icon.
 		const unlisten = listen<number>("dock-win-number", (event) => {
-			const app = pinnedItemsRef.current[event.payload];
-			if (app) handleAppClickRef.current(app);
+			const item = topItemsRef.current[event.payload];
+			if (!item) return;
+			if (item.kind === "folder") handleFolderActivateRef.current(item.folder.id);
+			else handleAppClickRef.current(item.app);
 		});
 		return () => {
 			unlisten.then((f) => f());
 		};
 	}, []);
 
-	// Items are keyed by identity, not path: web apps running in the same
-	// browser share one executable path.
-	const handleReorder = (newKeys: string[]) => {
-		const apps = pinsRef.current;
-		if (!apps || newKeys.length !== apps.length) return;
-		const reordered = newKeys.map((key) => apps.find((app) => itemKey(app) === key));
-		if (
-			reordered.every((app): app is AppInfo => app !== undefined) &&
-			reordered.some((app, index) => app !== apps[index])
-		) {
-			updatePins(reordered, false);
-		}
+	// Top-level items are keyed by token id (app identity or folder id).
+	const handleReorder = (newTokenIds: string[]) => {
+		const layout = layoutRef.current;
+		if (newTokenIds.length !== layout.top.length) return;
+		const reordered = reorderTopTokens(layout, newTokenIds);
+		if (serializeDockLayout(reordered) === serializeDockLayout(layout)) return;
+		updateDockLayout(reordered, false);
 	};
 
-	const handleDragEnd = () => {
+	const handleTopDragEnd = (folderDropId: string | null) => {
+		const dragged = draggingTopRef.current;
 		setIsDragging(false);
 		setPressedApp(null);
-		if (pinsRef.current) updatePins(pinsRef.current);
+		setFolderDropTarget(null);
+		draggingTopRef.current = null;
+		if (dragged?.kind === "app" && folderDropId) {
+			updateDockLayout(moveAppToFolderLayout(layoutRef.current, dragged.appKey, folderDropId));
+		} else if (pinsRef.current) {
+			persistDockState(pinsRef.current, layoutRef.current);
+		}
 		reorderingPins.current = false;
 		const refresh = refreshAfterReorder.current;
 		refreshAfterReorder.current = null;
@@ -1790,6 +2427,14 @@ const Dock = memo(function Dock() {
 		tap: { scale: 0.95 }
 	};
 
+	const folderIconVariants = {
+		idle: { y: 0, scale: 1, rotate: 0 },
+		hover: { y: -6, scale: 1.09, rotate: -1.5 },
+		open: { y: -4, scale: 1.07, rotate: 0 },
+		drop: { y: -8, scale: 1.17, rotate: 0 },
+		tap: { scale: 0.94 }
+	};
+
 	const renderExtra = (extra: DockExtra) => (
 		<motion.div
 			key={extra.id}
@@ -1830,8 +2475,35 @@ const Dock = memo(function Dock() {
 		</motion.div>
 	);
 
+	const openFolderEntry = openFolder
+		? topItems.find(
+				(entry): entry is Extract<TopEntry, { kind: "folder" }> =>
+					entry.kind === "folder" && entry.folder.id === openFolder.id
+			)
+		: undefined;
+	const openFolderApps = openFolderEntry?.apps ?? [];
+	const openFolderPanelWidth = folderPanelWidth(openFolderApps.length);
+	const folderPanelMargin = 12;
+	const folderPanelLeft = Math.max(
+		folderPanelMargin,
+		Math.min(
+			folderAnchorX - openFolderPanelWidth / 2,
+			Math.max(folderPanelMargin, viewportWidth - openFolderPanelWidth - folderPanelMargin)
+		)
+	);
+	const folderArrowX = Math.max(
+		22,
+		Math.min(folderAnchorX - folderPanelLeft, Math.max(22, openFolderPanelWidth - 22))
+	);
+
 	return (
-		<div className={`dock-container ${isDragging ? "dragging" : ""}`} onClick={closeMenu}>
+		<div
+			className={`dock-container ${isDragging ? "dragging" : ""}`}
+			onClick={() => {
+				closeMenu();
+				if (openFolderId) closeFolder();
+			}}
+		>
 			<div
 				style={{
 					width: "100%",
@@ -2017,196 +2689,328 @@ const Dock = memo(function Dock() {
 								<Reorder.Group
 									as="div"
 									axis="x"
-									values={pinnedItems.map(itemKey)}
+									values={topItems.map((entry) => entry.tokenId)}
 									onReorder={handleReorder}
 									className="dock-reorder-group"
 								>
-									{pinnedItems.map((app, pinIndex) => (
-										<Reorder.Item
-											as="div"
-											key={itemKey(app)}
-											value={itemKey(app)}
-											style={{ position: "relative" }}
-											onDragStart={() => {
-												reorderingPins.current = true;
-												setIsDragging(true);
-												setHoveredApp(null);
-												setPressedApp(null);
-											}}
-											onDragEnd={handleDragEnd}
-											onContextMenu={(e) => handleContextMenu(e, app)}
-											onMouseDown={(e) => {
-												if (e.button === 1) e.preventDefault();
-											}}
-											onAuxClick={(e) => handleMiddleClick(e, app)}
-											onClick={(e) => {
-												e.stopPropagation();
-												if (!isDragging) handleAppClick(app);
-											}}
-										>
-											<motion.div
-												className={`dock-icon-wrapper${dropTargetKey === itemKey(app) ? " dock-drop-target" : ""}${pinInsertIndex === pinIndex ? " dock-insert-before" : ""}${pinInsertIndex === pinnedItems.length && pinIndex === pinnedItems.length - 1 ? " dock-insert-after" : ""}`}
-												data-dock-key={itemKey(app)}
-												data-dock-pinned=""
-												initial={ITEM_INITIAL}
-												animate={ITEM_ANIMATE}
-												exit={ITEM_EXIT}
-												transition={ITEM_ENTRY_TRANSITION}
-												onMouseEnter={() => setHoveredApp(itemKey(app))}
-												onMouseLeave={() => {
-													if (!isPreviewHoveredRef.current) {
-														setHoveredApp(null);
-														setPressedApp(null);
-													}
+									{topItems.map((entry, pinIndex) =>
+										entry.kind === "folder" ? (
+											<Reorder.Item
+												as="div"
+												key={entry.tokenId}
+												value={entry.tokenId}
+												style={{ position: "relative" }}
+												onDragStart={() => {
+													reorderingPins.current = true;
+													draggingTopRef.current = {
+														kind: "folder",
+														folderId: entry.folder.id
+													};
+													setIsDragging(true);
+													setHoveredApp(null);
+													setPressedApp(null);
+													setFolderDropTarget(null);
+												}}
+												onDragEnd={() => handleTopDragEnd(null)}
+												onContextMenu={(e) =>
+													handleFolderContextMenu(e, entry.folder.id)
+												}
+												onMouseDown={(e) => {
+													if (e.button === 1) e.preventDefault();
+												}}
+												onClick={(e) => {
+													e.stopPropagation();
+													if (!isDragging) toggleFolderPanel(entry.folder.id);
 												}}
 											>
-												<AnimatePresence>
-													{dockPreviewEnabled &&
-														previewData &&
-														previewData.id === itemKey(app) &&
-														hoveredApp === itemKey(app) && (
+												{(() => {
+													const folder = entry.folder;
+													const hoverKey = `folder:${folder.id}`;
+													const isOpen = openFolderId === folder.id;
+													const dropHover = folderDropTarget === folder.id;
+													const icons = entry.apps
+														.map(({ app }) => resolveAppIcon(app))
+														.filter((icon): icon is ResolvedIcon => !!icon);
+													return (
+														<motion.div
+															className={`dock-icon-wrapper dock-folder-wrapper${dropTargetKey === hoverKey ? " dock-drop-target" : ""}${pinInsertIndex === pinIndex ? " dock-insert-before" : ""}${pinInsertIndex === topItems.length && pinIndex === topItems.length - 1 ? " dock-insert-after" : ""}${isOpen ? " dock-folder-open" : ""}${dropHover ? " dock-folder-drop-target" : ""}`}
+															data-dock-folder-id={folder.id}
+															data-dock-folder-drop={folder.id}
+															data-dock-pinned=""
+															initial={ITEM_INITIAL}
+															animate={ITEM_ANIMATE}
+															exit={ITEM_EXIT}
+															transition={ITEM_ENTRY_TRANSITION}
+															onMouseEnter={() => setHoveredApp(hoverKey)}
+															onMouseLeave={() => {
+																setHoveredApp(null);
+																setPressedApp(null);
+															}}
+														>
+															{(!dockPreviewEnabled || hoveredApp === hoverKey) &&
+																!isOpen && (
+																	<div className="tooltip">
+																		{folderName(folder)}
+																	</div>
+																)}
 															<motion.div
-																className={`preview-tooltip ${previewData.previews.length > 1 ? "multi" : ""}`}
-																initial={{ opacity: 0, y: 10, scale: 0.95 }}
-																animate={{ opacity: 1, y: 0, scale: 1 }}
-																exit={{ opacity: 0, scale: 0.95 }}
-																transition={{ duration: 0.15 }}
-																onMouseEnter={() => {
-																	isPreviewHoveredRef.current = true;
-																}}
-																onMouseLeave={() => {
-																	isPreviewHoveredRef.current = false;
+																className="dock-icon dock-folder-icon"
+																variants={folderIconVariants}
+																animate={
+																	pressedApp === hoverKey
+																		? "tap"
+																		: dropHover
+																			? "drop"
+																			: isOpen
+																				? "open"
+																				: hoveredApp === hoverKey && !isDragging
+																					? "hover"
+																					: "idle"
+																}
+																onPointerDown={() => setPressedApp(hoverKey)}
+																onPointerUp={() => setPressedApp(null)}
+																onPointerCancel={() => setPressedApp(null)}
+															>
+																<FolderIconArt
+																	icons={icons}
+																	customIcon={
+																		customIcons[folderIconKey(folder.id)] ?? null
+																	}
+																/>
+															</motion.div>
+															{entry.runningCount > 0 && (
+																<WindowDots
+																	count={entry.runningCount}
+																	background={entry.runningBackground}
+																/>
+															)}
+														</motion.div>
+													);
+												})()}
+											</Reorder.Item>
+										) : (
+											<Reorder.Item
+												as="div"
+												key={entry.tokenId}
+												value={entry.tokenId}
+												style={{ position: "relative" }}
+												onDragStart={() => {
+													reorderingPins.current = true;
+													draggingTopRef.current = {
+														kind: "app",
+														appKey: entry.key
+													};
+													setIsDragging(true);
+													setHoveredApp(null);
+													setPressedApp(null);
+													setFolderDropTarget(null);
+												}}
+												onDrag={(_, info) => {
+													if (draggingTopRef.current?.kind !== "app") return;
+													setFolderDropTarget(
+														folderDropTargetAt(info.point.x, info.point.y)
+													);
+												}}
+												onDragEnd={(_, info) =>
+													handleTopDragEnd(
+														folderDropTargetAt(info.point.x, info.point.y)
+													)
+												}
+												onContextMenu={(e) => handleContextMenu(e, entry.app)}
+												onMouseDown={(e) => {
+													if (e.button === 1) e.preventDefault();
+												}}
+												onAuxClick={(e) => handleMiddleClick(e, entry.app)}
+												onClick={(e) => {
+													e.stopPropagation();
+													if (!isDragging) handleAppClick(entry.app);
+												}}
+											>
+												{(() => {
+													const app = entry.app;
+													return (
+														<motion.div
+															className={`dock-icon-wrapper${dropTargetKey === entry.key ? " dock-drop-target" : ""}${pinInsertIndex === pinIndex ? " dock-insert-before" : ""}${pinInsertIndex === topItems.length && pinIndex === topItems.length - 1 ? " dock-insert-after" : ""}`}
+															data-dock-key={entry.key}
+															data-dock-pinned=""
+															initial={ITEM_INITIAL}
+															animate={ITEM_ANIMATE}
+															exit={ITEM_EXIT}
+															transition={ITEM_ENTRY_TRANSITION}
+															onMouseEnter={() => setHoveredApp(entry.key)}
+															onMouseLeave={() => {
+																if (!isPreviewHoveredRef.current) {
 																	setHoveredApp(null);
 																	setPressedApp(null);
-																}}
-															>
-																<div className="preview-items">
-																	{previewData.previews.map((prev, idx) => (
-																		<div
-																			key={prev.hwnd}
-																			className="preview-item"
-																			onClick={(e) => { e.stopPropagation(); invoke("focus_window", { hwnd: prev.hwnd }); }}
-																		>
-																			{prev.image ? (
-																				<img
-																					src={prev.image}
-																					alt={t("dock.preview.imageAlt", { index: idx })}
-																				/>
-																			) : (
-																				<div className="preview-placeholder" aria-hidden="true">
-																					<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-																						<rect x="3" y="4" width="18" height="16" rx="2"></rect>
-																						<line x1="3" y1="9" x2="21" y2="9"></line>
-																					</svg>
-																				</div>
-																			)}
-																			<div className="preview-label">{prev.title || app.name}</div>
-																			<button
-																				className="preview-close-btn"
-																				onClick={(e) => handleClosePreview(e, prev.hwnd)}
-																				title={t("dock.tooltip.closeWindow")}
-																			>
-																				<svg
-																					width="10"
-																					height="10"
-																					viewBox="0 0 24 24"
-																					fill="none"
-																					stroke="currentColor"
-																					strokeWidth="3"
-																					strokeLinecap="round"
-																				>
-																					<line x1="18" y1="6" x2="6" y2="18"></line>
-																					<line x1="6" y1="6" x2="18" y2="18"></line>
-																				</svg>
-																			</button>
-																		</div>
-																	))}
-																</div>
-															</motion.div>
-														)}
-												</AnimatePresence>
-
-												{/* Fallback to text tooltip if previews are disabled, app isn't running, or preview failed to load */}
-												{(!dockPreviewEnabled ||
-													(dockPreviewEnabled && hoveredApp === itemKey(app) && !previewData)) && (
-													<div className="tooltip">{app.name}</div>
-												)}
-												<motion.div
-													className="dock-icon"
-													variants={iconVariants}
-													animate={
-														pressedApp === itemKey(app)
-															? "tap"
-															: isDragging && !app.is_pinned
-																? "idle"
-																: hoveredApp === itemKey(app) && !isDragging
-																	? "hover"
-																	: "idle"
-													}
-													whileDrag="drag"
-													onPointerDown={() => setPressedApp(itemKey(app))}
-													onPointerUp={() => setPressedApp(null)}
-													onPointerCancel={() => setPressedApp(null)}
-												>
-													{(() => {
-														const isHost = isBrowserHost(app.path);
-														const cacheKey = isHost
-															? `${app.path}:${app.name.toLowerCase()}`
-															: app.hwnd
-																? `${app.path}-${app.hwnd}`
-																: app.path;
-														// Running host items must not use the shared path fallback: the
-														// browser and its PWAs share one path, so it would leak one item's
-														// icon onto the others.
-														const allowPathFallback = !isHost || !app.is_running;
-														const icon =
-															customIcons[cacheKey] ||
-															(allowPathFallback && customIcons[app.path]) ||
-															iconsRef.current[dockIconKey(app, isHost)] ||
-															iconsRef.current[cacheKey] ||
-															(allowPathFallback && iconsRef.current[app.path]) ||
-															app.icon ||
-															(app.path === "bloom-settings"
-																? "/bloom-settings-sliders.png"
-																: undefined);
-
-														const isBloomOrSettings =
-															app.name.toLowerCase() === "settings" ||
-															app.name.toLowerCase() === "bloom" ||
-															app.path.toLowerCase().includes("bloom.exe");
-
-														return icon ? (
-															<img
-																src={icon}
-																alt={app.name}
-																className={
-																	icon === "/bloom-settings-sliders.png"
-																		? "bloom-settings-icon"
-																		: isBloomOrSettings && app.path !== "bloom-settings"
-																			? "bloom-icon-img"
-																			: ""
 																}
-																draggable={false}
-															/>
-														) : (
-															<div className="fallback-icon">{app.name[0]}</div>
-														);
-													})()}
-												</motion.div>
-												{app.is_running && (dockShowBackgroundApps || !app.is_background) && (
-													<WindowDots
-														count={app.all_hwnds?.length ?? 1}
-														background={app.is_background}
-													/>
-												)}
-											</motion.div>
-										</Reorder.Item>
-									))}
+															}}
+														>
+															<AnimatePresence>
+																{dockPreviewEnabled &&
+																	previewData &&
+																	previewData.id === entry.key &&
+																	hoveredApp === entry.key && (
+																		<motion.div
+																			className={`preview-tooltip ${previewData.previews.length > 1 ? "multi" : ""}`}
+																			initial={{ opacity: 0, y: 10, scale: 0.95 }}
+																			animate={{ opacity: 1, y: 0, scale: 1 }}
+																			exit={{ opacity: 0, scale: 0.95 }}
+																			transition={{ duration: 0.15 }}
+																			onMouseEnter={() => {
+																				isPreviewHoveredRef.current = true;
+																			}}
+																			onMouseLeave={() => {
+																				isPreviewHoveredRef.current = false;
+																				setHoveredApp(null);
+																				setPressedApp(null);
+																			}}
+																		>
+																			<div className="preview-items">
+																				{previewData.previews.map((prev, idx) => (
+																					<div
+																						key={prev.hwnd}
+																						className="preview-item"
+																						onClick={(e) => {
+																							e.stopPropagation();
+																							invoke("focus_window", {
+																								hwnd: prev.hwnd
+																							});
+																						}}
+																					>
+																						{prev.image ? (
+																							<img
+																								src={prev.image}
+																								alt={t("dock.preview.imageAlt", {
+																									index: idx
+																								})}
+																							/>
+																						) : (
+																							<div
+																								className="preview-placeholder"
+																								aria-hidden="true"
+																							>
+																								<svg
+																									width="28"
+																									height="28"
+																									viewBox="0 0 24 24"
+																									fill="none"
+																									stroke="currentColor"
+																									strokeWidth="1.5"
+																								>
+																									<rect
+																										x="3"
+																										y="4"
+																										width="18"
+																										height="16"
+																										rx="2"
+																									></rect>
+																									<line
+																										x1="3"
+																										y1="9"
+																										x2="21"
+																										y2="9"
+																									></line>
+																								</svg>
+																							</div>
+																						)}
+																						<div className="preview-label">
+																							{prev.title || app.name}
+																						</div>
+																						<button
+																							className="preview-close-btn"
+																							onClick={(e) =>
+																								handleClosePreview(e, prev.hwnd)
+																							}
+																							title={t("dock.tooltip.closeWindow")}
+																						>
+																							<svg
+																								width="10"
+																								height="10"
+																								viewBox="0 0 24 24"
+																								fill="none"
+																								stroke="currentColor"
+																								strokeWidth="3"
+																								strokeLinecap="round"
+																							>
+																								<line
+																									x1="18"
+																									y1="6"
+																									x2="6"
+																									y2="18"
+																								></line>
+																								<line
+																									x1="6"
+																									y1="6"
+																									x2="18"
+																									y2="18"
+																								></line>
+																							</svg>
+																						</button>
+																					</div>
+																				))}
+																			</div>
+																		</motion.div>
+																	)}
+															</AnimatePresence>
+
+															{/* Fallback to text tooltip if previews are disabled, app isn't running, or preview failed to load */}
+															{(!dockPreviewEnabled ||
+																(dockPreviewEnabled &&
+																	hoveredApp === entry.key &&
+																	!previewData)) && (
+																<div className="tooltip">{app.name}</div>
+															)}
+															<motion.div
+																className="dock-icon"
+																variants={iconVariants}
+																animate={
+																	pressedApp === entry.key
+																		? "tap"
+																		: isDragging && !app.is_pinned
+																			? "idle"
+																			: hoveredApp === entry.key && !isDragging
+																				? "hover"
+																				: "idle"
+																}
+																whileDrag="drag"
+																onPointerDown={() => setPressedApp(entry.key)}
+																onPointerUp={() => setPressedApp(null)}
+																onPointerCancel={() => setPressedApp(null)}
+															>
+																{(() => {
+																	const resolved = resolveAppIcon(app);
+																	return resolved ? (
+																		<img
+																			src={resolved.src}
+																			alt={app.name}
+																			className={resolved.className ?? ""}
+																			draggable={false}
+																		/>
+																	) : (
+																		<div className="fallback-icon">
+																			{app.name[0]}
+																		</div>
+																	);
+																})()}
+															</motion.div>
+															{app.is_running &&
+																(dockShowBackgroundApps || !app.is_background) && (
+																	<WindowDots
+																		count={app.all_hwnds?.length ?? 1}
+																		background={app.is_background}
+																	/>
+																)}
+														</motion.div>
+													);
+												})()}
+											</Reorder.Item>
+										)
+									)}
 								</Reorder.Group>
 
 								{dockSeparatorEnabled &&
 									unpinnedItems.length > 0 &&
-									(pinnedItems.length > 0 || startItem) && (
+									(topItems.length > 0 || startItem) && (
 										<div
 											className="dock-app-divider"
 											role="separator"
@@ -2239,16 +3043,37 @@ const Dock = memo(function Dock() {
 											runningDragRef.current = true;
 											setHoveredApp(null);
 											setPressedApp(null);
+											setFolderDropTarget(null);
 										}}
-										onDrag={(_, info) => setPinInsertIndex(runningDropIndex(info.point.x))}
+										onDrag={(_, info) => {
+											const folderHit = folderAtPoint(
+												info.point.x,
+												info.point.y,
+												"[data-dock-folder-id]"
+											);
+											setFolderDropTarget(folderHit);
+											setPinInsertIndex(
+												folderHit ? null : runningDropIndex(info.point.x)
+											);
+										}}
 										onDragEnd={(_, info) => {
-											const index = runningDropIndex(info.point.x);
+											const folderHit = folderAtPoint(
+												info.point.x,
+												info.point.y,
+												"[data-dock-folder-id]"
+											);
+											const index = folderHit ? null : runningDropIndex(info.point.x);
 											setPinInsertIndex(null);
+											setFolderDropTarget(null);
 											// The click that ends a drag isn't a click on the app.
 											setTimeout(() => {
 												runningDragRef.current = false;
 											}, 0);
-											if (index !== null) void pinRunningApp(app, storedPinIndex(index));
+											if (folderHit) {
+												void pinRunningApp(app, { folderId: folderHit });
+											} else if (index !== null) {
+												void pinRunningApp(app, { topIndex: index });
+											}
 										}}
 										onContextMenu={(e) => handleContextMenu(e, app)}
 										onMouseEnter={() => setHoveredApp(itemKey(app))}
@@ -2428,7 +3253,9 @@ const Dock = memo(function Dock() {
 											if (showTrayPopup) closePopup();
 											else {
 												closeMenu();
+												if (openFolderId) closeFolder();
 												setShowAddPopup(false);
+												setAddTargetFolderId(null);
 												setHoveredApp(null);
 												setPreviewData(null);
 												setShowTrayPopup(true);
@@ -2452,6 +3279,49 @@ const Dock = memo(function Dock() {
 				</motion.div>
 			</div>
 
+			<AnimatePresence>
+				{openFolder && (
+					<DockFolderPanel
+						key={openFolder.id}
+						folder={openFolder}
+						apps={openFolderApps}
+						resolveIcon={resolveAppIcon}
+						customIcon={customIcons[folderIconKey(openFolder.id)] ?? null}
+						panelLeft={folderPanelLeft}
+						panelWidth={openFolderPanelWidth}
+						arrowX={folderArrowX}
+						bottom={popupBottom + 18}
+						editing={renamingFolderId === openFolder.id}
+						dropTargetKey={dropTargetKey}
+						highlightDrop={folderDropTarget === openFolder.id}
+						containerRef={folderPanelRef}
+						onSettled={reportMenuRect}
+						onAddApps={() => openAddAppPopup(openFolder.id)}
+						onRename={(name) => renameFolderById(openFolder.id, name)}
+						onRenameDone={() => {
+							setRenamingFolderId(null);
+							requestAnimationFrame(() => folderPanelRef.current?.focus());
+						}}
+						onStartRename={() => setRenamingFolderId(openFolder.id)}
+						onFolderContextMenu={(event) =>
+							handleFolderContextMenu(event, openFolder.id)
+						}
+						onAppActivate={(app) => {
+							if (contextMenu) closeMenu();
+							void handleAppClick(app);
+						}}
+						onAppContextMenu={(event, app) =>
+							handleContextMenu(event, app, openFolder.id)
+						}
+						onAppMiddleClick={handleMiddleClick}
+						onReorder={(orderedKeys) => reorderFolderApps(openFolder.id, orderedKeys)}
+						onDropOnDock={(appKey, clientX, clientY) =>
+							dropFolderAppOnDock(openFolder.id, appKey, clientX, clientY)
+						}
+					/>
+				)}
+			</AnimatePresence>
+
 			{contextMenu && (
 				<div
 					ref={menuRef}
@@ -2466,6 +3336,7 @@ const Dock = memo(function Dock() {
 				>
 					{!contextMenu.extra &&
 						!contextMenu.taskView &&
+						!contextMenu.folderId &&
 						(!contextMenu.app || contextMenu.app.path === "start") && (
 							<div
 								style={{
@@ -2559,6 +3430,93 @@ const Dock = memo(function Dock() {
 								{t("ui.dock.hideTaskView")}
 							</div>
 						</>
+					) : contextMenu.folderId && !contextMenu.app ? (
+						<>
+							{(() => {
+								const folder = dockLayout.folders.find(
+									(entry) => entry.id === contextMenu.folderId
+								);
+								if (!folder) return null;
+								const folderKey = folderIconKey(folder.id);
+								return (
+									<>
+										<div
+											className="menu-item"
+											onClick={() => {
+												closeMenu();
+												openFolderPanel(folder.id);
+											}}
+										>
+											{t("dock.folders.menu.open")}
+										</div>
+										<div
+											className="menu-item"
+											onClick={() => {
+												closeMenu();
+												openFolderPanel(folder.id, { editing: true });
+											}}
+										>
+											{t("dock.folders.rename")}
+										</div>
+										<div
+											className="menu-item"
+											onClick={() => {
+												iconPickerTargetRef.current = folderKey;
+												closeMenu();
+												setTimeout(() => {
+													document.getElementById("icon-file-input")?.click();
+												}, 50);
+											}}
+										>
+											{t("dock.menu.changeIcon")}
+										</div>
+										{customIcons[folderKey] && (
+											<div
+												className="menu-item"
+												onClick={() => {
+													void clearFolderCustomIcon(folder.id);
+													closeMenu();
+												}}
+											>
+												{t("dock.menu.resetIcon")}
+											</div>
+										)}
+										<div className="menu-divider" />
+										<div
+											className="menu-item"
+											onClick={() => {
+												closeMenu();
+												openAddAppPopup(folder.id);
+											}}
+										>
+											{t("dock.folders.menu.addApps")}
+										</div>
+										<div className="menu-divider" />
+										{folder.items.length > 0 ? (
+											<div
+												className="menu-item"
+												onClick={() => {
+													closeMenu();
+													ungroupFolderById(folder.id);
+												}}
+											>
+												{t("dock.folders.menu.ungroup")}
+											</div>
+										) : (
+											<div
+												className="menu-item quit"
+												onClick={() => {
+													closeMenu();
+													ungroupFolderById(folder.id);
+												}}
+											>
+												{t("dock.folders.menu.removeEmpty")}
+											</div>
+										)}
+									</>
+								);
+							})()}
+						</>
 					) : contextMenu.app ? (
 						<>
 							{contextMenu.app.path !== "start" && (
@@ -2566,8 +3524,60 @@ const Dock = memo(function Dock() {
 									{contextMenu.app.is_pinned ? t("dock.menu.unpin") : t("dock.menu.pin")}
 								</div>
 							)}
+							{contextMenu.folderId && contextMenu.app.is_pinned && (
+								<div
+									className="menu-item"
+									onClick={() => {
+										const key = pinnedKeyFor(contextMenu.app!);
+										if (key) removeAppFromFolderById(key, contextMenu.folderId);
+										closeMenu();
+									}}
+								>
+									{t("dock.folders.menu.removeFromFolder")}
+								</div>
+							)}
 							{contextMenu.app.is_pinned && contextMenu.app.path !== "start" && (
 								<>
+									<div
+										className="menu-item has-submenu"
+										onMouseEnter={() => setActiveSubmenu("folders")}
+										onMouseLeave={() => setActiveSubmenu(null)}
+									>
+										{t("dock.folders.menu.moveToFolder")}
+										<span className="submenu-arrow">▶</span>
+										<div className="submenu" data-submenu="folders">
+											{dockLayout.folders
+												.filter((folder) => folder.id !== contextMenu.folderId)
+												.map((folder) => (
+													<div
+														key={folder.id}
+														className="menu-item"
+														onClick={() => {
+															const key = pinnedKeyFor(contextMenu.app!);
+															if (key) moveAppToFolderById(key, folder.id);
+															closeMenu();
+														}}
+													>
+														{folderName(folder)}
+													</div>
+												))}
+											{dockLayout.folders.length > 0 && (
+												<div className="menu-divider" />
+											)}
+											<div
+												className="menu-item"
+												onClick={() => {
+													const key = pinnedKeyFor(contextMenu.app!);
+													if (key) {
+														newFolderFromApp(key, contextMenu.folderId);
+													}
+													closeMenu();
+												}}
+											>
+												{t("dock.folders.menu.newFolderWithApp")}
+											</div>
+										</div>
+									</div>
 									<div className="menu-divider" />
 									<div
 										className="menu-item"
@@ -2625,7 +3635,7 @@ const Dock = memo(function Dock() {
 							<div
 								className="menu-item"
 								onClick={() => {
-									setShowAddPopup(true);
+									openAddAppPopup(null);
 									closeMenu();
 								}}
 							>
@@ -2638,7 +3648,7 @@ const Dock = memo(function Dock() {
 							>
 								{t("dock.menu.bloomOptions")}
 								<span className="submenu-arrow">▶</span>
-								<div className="submenu">
+								<div className="submenu" data-submenu="bloom">
 									<div
 										className="menu-item"
 										onClick={() => {
@@ -2742,7 +3752,16 @@ const Dock = memo(function Dock() {
 							<div
 								className="menu-item"
 								onClick={() => {
-									setShowAddPopup(true);
+									createNewFolder({ editing: true });
+									closeMenu();
+								}}
+							>
+								{t("dock.folders.menu.newFolder")}
+							</div>
+							<div
+								className="menu-item"
+								onClick={() => {
+									openAddAppPopup(null);
 									closeMenu();
 								}}
 							>
@@ -2755,7 +3774,7 @@ const Dock = memo(function Dock() {
 							>
 								{t("dock.menu.bloomOptions")}
 								<span className="submenu-arrow">▶</span>
-								<div className="submenu">
+								<div className="submenu" data-submenu="bloom">
 									<div
 										className="menu-item"
 										onClick={() => {
@@ -2918,13 +3937,28 @@ const Dock = memo(function Dock() {
 						containerRef={popupRef}
 						onClose={closePopup}
 						onAdd={(app: AppInfo) => {
-							togglePin(app);
+							if (addTargetFolderId) {
+								const folderId = addTargetFolderId;
+								void addAppToFolder(app, folderId).then(() => {
+									setShowAddPopup(false);
+									setAddTargetFolderId(null);
+									openFolderPanel(folderId);
+								});
+								return;
+							}
+							void togglePin(app);
 							closePopup();
 						}}
 						onSettled={reportMenuRect}
 						scale={scale}
 						runningApps={activeApps}
 						pinned={pinnedApps}
+						targetFolder={
+							addTargetFolderId
+								? (dockLayout.folders.find((folder) => folder.id === addTargetFolderId) ??
+									null)
+								: null
+						}
 						bottom={popupBottom}
 					/>
 				)}
@@ -2956,6 +3990,7 @@ function AddAppPopup({
 	scale,
 	runningApps,
 	pinned,
+	targetFolder,
 	bottom
 }: {
 	onClose: () => void;
@@ -2965,9 +4000,23 @@ function AddAppPopup({
 	scale: number;
 	runningApps: AppInfo[];
 	pinned: AppInfo[];
+	targetFolder: DockFolder | null;
 	bottom: number;
 }) {
 	useTranslation();
+	const targetItems = useMemo(() => new Set(targetFolder?.items ?? []), [targetFolder]);
+	const inTargetFolder = useCallback(
+		(app: AppInfo) => {
+			if (!targetFolder) return false;
+			const matched = pinned.find((pin) => isSameApp(pin, app));
+			return !!matched && targetItems.has(itemKey(matched));
+		},
+		[pinned, targetFolder, targetItems]
+	);
+	const pinnedMatch = useCallback(
+		(app: AppInfo) => pinned.some((pin) => isSameApp(pin, app)),
+		[pinned]
+	);
 	const [apps, setApps] = useState<AppInfo[]>([]);
 	const [search, setSearch] = useState("");
 	const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -2997,20 +4046,28 @@ function AddAppPopup({
 	// Pinned matching is fuzzy: a pinned .lnk and its running .exe are the
 	// same app and must not show up as pinnable again.
 	const runningSuggestions = useMemo(
-		() => runningApps.filter((a) => a.path !== "start" && !pinned.some((p) => isSameApp(p, a))),
-		[runningApps, pinned]
+		() =>
+			runningApps.filter(
+				(a) =>
+					a.path !== "start" &&
+					(targetFolder ? !inTargetFolder(a) : !pinnedMatch(a))
+			),
+		[runningApps, pinnedMatch, targetFolder, inTargetFolder]
 	);
 
 	const sections = useMemo(() => {
 		const s = debouncedSearch.trim().toLowerCase();
 		// No query: running apps first, then the full installed list.
-		// Already-pinned entries are excluded; backend filters helper junk
-		// (uninstallers, help/readme entries) out of the scan itself.
+		// Already-pinned entries are excluded; in folder mode, apps already in
+		// that folder are excluded instead, so pins from elsewhere can move in.
 		if (!s) {
 			const runningIds = new Set(runningSuggestions.map((a) => itemKey(a)));
 			const rest = apps.filter(
 				(a) =>
-					a.path !== "start" && !pinned.some((p) => isSameApp(p, a)) && !runningIds.has(itemKey(a))
+					a.path !== "start" &&
+					!inTargetFolder(a) &&
+					(targetFolder || !pinnedMatch(a)) &&
+					!runningIds.has(itemKey(a))
 			);
 			const out: { title: string | null; items: AppInfo[] }[] = [];
 			if (runningSuggestions.length > 0)
@@ -3032,7 +4089,14 @@ function AddAppPopup({
 		starts.sort(byName);
 		contains.sort(byName);
 		return [{ title: null, items: [...starts, ...contains] }];
-	}, [apps, debouncedSearch, pinned, runningSuggestions]);
+	}, [
+		apps,
+		debouncedSearch,
+		inTargetFolder,
+		pinnedMatch,
+		runningSuggestions,
+		targetFolder
+	]);
 
 	// Flat selectable list; section headers are not selectable.
 	const flat = useMemo(() => sections.flatMap((s) => s.items), [sections]);
@@ -3092,8 +4156,8 @@ function AddAppPopup({
 				e.preventDefault();
 				const target = flat[selectedIndex];
 				if (!target) return;
-				// Already on the dock: just dismiss, never pin twice.
-				if (pinned.some((p) => isSameApp(p, target))) onClose();
+				// Already in the target folder / on the dock: dismiss, never pin twice.
+				if (targetFolder ? inTargetFolder(target) : pinnedMatch(target)) onClose();
 				else onAdd(target);
 			}
 		};
@@ -3112,7 +4176,16 @@ function AddAppPopup({
 			window.removeEventListener("blur", handleBlur);
 			document.removeEventListener("mousedown", handleMouseDown, true);
 		};
-	}, [onClose, containerRef, flat, selectedIndex, onAdd, pinned]);
+	}, [
+		onClose,
+		containerRef,
+		flat,
+		selectedIndex,
+		onAdd,
+		pinnedMatch,
+		targetFolder,
+		inTargetFolder
+	]);
 
 	const fetchedPathsRef = useRef<Set<string>>(new Set());
 	const activeRef = useRef(true);
@@ -3211,6 +4284,11 @@ function AddAppPopup({
 				onAnimationComplete={onSettled}
 				onClick={(e) => e.stopPropagation()}
 			>
+				{targetFolder && (
+					<div className="popup-target-banner">
+						{t("dock.folders.addAppsTo", { name: folderName(targetFolder) })}
+					</div>
+				)}
 				<div className="popup-search-row">
 					<svg
 						className="popup-search-icon"
@@ -3252,14 +4330,17 @@ function AddAppPopup({
 								{sec.items.map((app) => {
 									const gi = flatIndex.get(app) ?? 0;
 									const icon = listIcons[app.path];
-									const alreadyPinned = pinned.some((p) => isSameApp(p, app));
+									const marked = targetFolder ? inTargetFolder(app) : pinnedMatch(app);
 									return (
 										<div
 											key={`${app.path}::${app.name}`}
 											data-idx={gi}
 											data-app-path={app.path}
-											className={`popup-app-row${gi === selectedIndex ? " selected" : ""}${alreadyPinned ? " is-pinned" : ""}`}
-											onClick={() => (alreadyPinned ? onClose() : onAdd(app))}
+											className={`popup-app-row${gi === selectedIndex ? " selected" : ""}${marked ? " is-pinned" : ""}`}
+											onClick={() => {
+												if (marked) onClose();
+												else onAdd(app);
+											}}
 											onMouseEnter={() => setSelectedIndex(gi)}
 										>
 											<div className="popup-app-icon">
@@ -3279,7 +4360,7 @@ function AddAppPopup({
 												)}
 											</div>
 											<span className="popup-app-name">{app.name}</span>
-											<span className="popup-app-pin">{alreadyPinned ? "✓" : "+"}</span>
+											<span className="popup-app-pin">{marked ? "✓" : "+"}</span>
 										</div>
 									);
 								})}

@@ -276,6 +276,29 @@
 		"preview": {
 			"imageAlt": "Preview {{index}}"
 		},
+		"folders": {
+			"newFolderName": "New Folder",
+			"fallbackName": "Folder",
+			"panelLabel": "{{name}} folder",
+			"appCount_one": "{{count}} app",
+			"appCount_other": "{{count}} apps",
+			"addApps": "Add apps",
+			"addAppsTo": "Add to {{name}}",
+			"rename": "Rename folder",
+			"renameLabel": "Folder name",
+			"emptyTitle": "This folder is empty",
+			"emptyHint": "Add apps or drag them here",
+			"menu": {
+				"open": "Open",
+				"newFolder": "New Folder",
+				"moveToFolder": "Move to Folder",
+				"newFolderWithApp": "New Folder...",
+				"removeFromFolder": "Remove from Folder",
+				"addApps": "Add Apps...",
+				"ungroup": "Ungroup Folder",
+				"removeEmpty": "Remove Folder"
+			}
+		},
 		"toast": {
 			"setIconFailed": "Failed to set icon",
 			"actionFailed": "Could not complete this action."

@@ -914,3 +914,626 @@ body {
 .dock-icon-wrapper.dock-insert-after::after {
 	right: -5px;
 }
+
+/* ── Dock folders ─────────────────────────────────────────────────────── */
+
+.dock-folder-icon {
+	background: transparent;
+	box-shadow: none;
+	overflow: visible;
+}
+
+.dock-folder-art {
+	position: relative;
+	width: 34px;
+	height: 34px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.dock-folder-sheet {
+	position: absolute;
+	inset: 2px;
+	border-radius: 10px;
+	background: linear-gradient(
+		145deg,
+		color-mix(in srgb, var(--bloom-text, white) 20%, transparent),
+		color-mix(in srgb, var(--bloom-text, white) 4%, transparent)
+	);
+	border: 1px solid color-mix(in srgb, var(--bloom-text, white) 11%, transparent);
+	transition:
+		transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1),
+		opacity 0.22s ease;
+	pointer-events: none;
+}
+
+.dock-folder-sheet-back {
+	transform: translate(3px, -4px) rotate(5deg) scale(0.9);
+	opacity: 0.42;
+}
+
+.dock-folder-sheet-mid {
+	transform: translate(-1px, -3px) rotate(-3deg) scale(0.95);
+	opacity: 0.62;
+}
+
+.dock-folder-face {
+	position: relative;
+	width: 32px;
+	height: 32px;
+	border-radius: 10px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	background: linear-gradient(
+		150deg,
+		color-mix(in srgb, var(--bloom-text, white) 27%, transparent) 0%,
+		color-mix(in srgb, var(--bloom-text, white) 10%, transparent) 46%,
+		color-mix(in srgb, var(--bloom-text, white) 4%, transparent) 100%
+	);
+	border: 1px solid color-mix(in srgb, var(--bloom-text, white) 19%, transparent);
+	box-shadow:
+		0 4px 10px rgba(0, 0, 0, 0.22),
+		inset 0 1px 0 color-mix(in srgb, var(--bloom-text, white) 24%, transparent);
+	backdrop-filter: blur(8px);
+	-webkit-backdrop-filter: blur(8px);
+	overflow: hidden;
+	transition:
+		box-shadow 0.24s ease,
+		border-color 0.24s ease;
+}
+
+.dock-folder-mosaic {
+	width: 25px;
+	height: 25px;
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 2px;
+}
+
+.dock-folder-mosaic.count-1 {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.dock-folder-mosaic.count-1 .dock-folder-cell {
+	width: 24px;
+	height: 24px;
+	background: transparent;
+	border-radius: 6px;
+}
+
+.dock-folder-mosaic.count-1 .dock-folder-cell img {
+	width: 24px;
+	height: 24px;
+}
+
+.dock-folder-cell {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 0;
+	min-height: 0;
+	border-radius: 3px;
+	background: color-mix(in srgb, var(--bloom-text, white) 10%, transparent);
+	overflow: hidden;
+}
+
+.dock-folder-cell img,
+.dock-icon .dock-folder-cell img.bloom-settings-icon,
+.dock-icon .dock-folder-cell img.bloom-icon-img,
+.dock-icon-only .dock-folder-cell img {
+	width: 100%;
+	height: 100%;
+	object-fit: contain;
+	pointer-events: none;
+	user-select: none;
+}
+
+.dock-icon-only .dock-folder-mosaic.count-1 .dock-folder-cell img {
+	width: 24px;
+	height: 24px;
+}
+
+.dock-icon .dock-folder-glyph {
+	width: 18px;
+	height: 18px;
+	color: color-mix(in srgb, var(--bloom-text, white) 82%, transparent);
+	stroke: currentColor;
+}
+
+.dock-icon .dock-folder-custom,
+.dock-icon-only .dock-icon .dock-folder-custom {
+	width: 32px;
+	height: 32px;
+	object-fit: contain;
+	border-radius: 9px;
+	pointer-events: none;
+	user-select: none;
+}
+
+.dock-folder-wrapper:hover .dock-folder-sheet-back,
+.dock-folder-open .dock-folder-sheet-back {
+	transform: translate(4px, -6px) rotate(8deg) scale(0.9);
+	opacity: 0.55;
+}
+
+.dock-folder-wrapper:hover .dock-folder-sheet-mid,
+.dock-folder-open .dock-folder-sheet-mid {
+	transform: translate(-2px, -4px) rotate(-5deg) scale(0.95);
+	opacity: 0.78;
+}
+
+.dock-folder-open .dock-folder-face {
+	border-color: color-mix(in srgb, var(--bloom-text, white) 36%, transparent);
+	box-shadow:
+		0 0 0 1.5px color-mix(in srgb, var(--bloom-text, white) 26%, transparent),
+		0 6px 16px rgba(0, 0, 0, 0.28),
+		inset 0 1px 0 color-mix(in srgb, var(--bloom-text, white) 30%, transparent);
+}
+
+.dock-folder-wrapper.dock-folder-drop-target .dock-folder-face {
+	border-color: color-mix(in srgb, var(--bloom-accent, #64a8ff) 70%, white);
+	box-shadow:
+		0 0 0 2px color-mix(in srgb, var(--bloom-accent, #64a8ff) 65%, white),
+		0 0 20px color-mix(in srgb, var(--bloom-accent, #64a8ff) 50%, transparent),
+		inset 0 1px 0 color-mix(in srgb, var(--bloom-text, white) 30%, transparent);
+}
+
+.dock-folder-wrapper.dock-folder-drop-target::after {
+	content: "";
+	position: absolute;
+	inset: -5px;
+	border-radius: 14px;
+	border: 1.5px dashed color-mix(in srgb, var(--bloom-accent, #64a8ff) 70%, white);
+	opacity: 0.85;
+	pointer-events: none;
+	animation: folder-drop-pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes folder-drop-pulse {
+	0%,
+	100% {
+		transform: scale(0.96);
+		opacity: 0.65;
+	}
+	50% {
+		transform: scale(1.03);
+		opacity: 1;
+	}
+}
+
+.folder-popup-anchor {
+	position: fixed;
+	z-index: 3;
+	pointer-events: none;
+	display: flex;
+	justify-content: center;
+	align-items: flex-end;
+}
+
+.folder-panel {
+	position: relative;
+	width: 100%;
+	pointer-events: auto;
+	box-sizing: border-box;
+	display: flex;
+	flex-direction: column;
+	gap: 7px;
+	padding: 11px 12px 12px;
+	border-radius: 20px;
+	color: var(--bloom-text, white);
+	font-family: inherit;
+	background: var(--bloom-bg-expanded, rgba(30, 30, 30, 0.95));
+	backdrop-filter: blur(40px) saturate(1.55);
+	-webkit-backdrop-filter: blur(40px) saturate(1.55);
+	border: 1px solid color-mix(in srgb, var(--bloom-text, white) 15%, transparent);
+	box-shadow:
+		0 22px 55px rgba(0, 0, 0, 0.48),
+		0 3px 10px rgba(0, 0, 0, 0.24),
+		inset 0 1px 0 color-mix(in srgb, var(--bloom-text, white) 14%, transparent);
+	outline: none;
+	will-change: transform, opacity;
+}
+
+.folder-panel-arrow {
+	position: absolute;
+	bottom: -6.5px;
+	width: 12px;
+	height: 12px;
+	background: var(--bloom-bg-expanded, rgba(30, 30, 30, 0.95));
+	border-right: 1px solid color-mix(in srgb, var(--bloom-text, white) 15%, transparent);
+	border-bottom: 1px solid color-mix(in srgb, var(--bloom-text, white) 15%, transparent);
+	border-bottom-right-radius: 2px;
+	transform: rotate(45deg);
+	pointer-events: none;
+	box-shadow: 3px 3px 8px rgba(0, 0, 0, 0.12);
+}
+
+.folder-panel-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	min-height: 26px;
+	padding: 0 1px 0 3px;
+}
+
+.folder-panel-title {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	min-width: 0;
+}
+
+.folder-panel-name {
+	font-size: 13px;
+	font-weight: 650;
+	letter-spacing: -0.015em;
+	line-height: 1.15;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	max-width: 180px;
+}
+
+.folder-panel-count {
+	font-size: 10px;
+	font-weight: 500;
+	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.45));
+	letter-spacing: 0.01em;
+}
+
+.folder-panel-actions {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	flex: none;
+}
+
+.folder-panel-action {
+	width: 24px;
+	height: 24px;
+	padding: 0;
+	border: none;
+	border-radius: 8px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	cursor: pointer;
+	background: color-mix(in srgb, var(--bloom-text, white) 7%, transparent);
+	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.6));
+	transition:
+		background 0.15s ease,
+		color 0.15s ease,
+		transform 0.15s ease;
+}
+
+.folder-panel-action:focus-visible {
+	outline: 2px solid color-mix(in srgb, var(--bloom-text, white) 55%, transparent);
+	outline-offset: 1px;
+}
+
+.folder-panel-action:hover {
+	background: color-mix(in srgb, var(--bloom-text, white) 15%, transparent);
+	color: var(--bloom-text, white);
+	transform: translateY(-1px);
+}
+
+.folder-panel-action:active {
+	transform: scale(0.9);
+}
+
+.folder-rename-input {
+	flex: 1;
+	min-width: 0;
+	padding: 4px 8px;
+	border-radius: 8px;
+	border: 1px solid color-mix(in srgb, var(--bloom-text, white) 22%, transparent);
+	background: color-mix(in srgb, var(--bloom-text, white) 8%, transparent);
+	color: var(--bloom-text, white);
+	font: inherit;
+	font-size: 13px;
+	font-weight: 650;
+	letter-spacing: -0.015em;
+	outline: none;
+	user-select: text;
+	-webkit-user-select: text;
+	transition:
+		border-color 0.15s ease,
+		box-shadow 0.15s ease;
+}
+
+.folder-rename-input:focus {
+	border-color: color-mix(in srgb, var(--bloom-accent, #64a8ff) 70%, white);
+	box-shadow: 0 0 0 3px color-mix(in srgb, var(--bloom-accent, #64a8ff) 20%, transparent);
+}
+
+.folder-panel-scroll {
+	overflow-y: auto;
+	overflow-x: hidden;
+	max-height: 304px;
+	padding: 1px 1px 2px;
+	margin: -1px;
+	scrollbar-width: none;
+}
+
+.folder-panel-scroll::-webkit-scrollbar {
+	display: none;
+}
+
+.folder-app-grid {
+	display: grid;
+	gap: 3px 2px;
+}
+
+.folder-app-slot {
+	min-width: 0;
+}
+
+.folder-app-item {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 5px;
+	padding: 6px 3px 5px;
+	border-radius: 12px;
+	cursor: pointer;
+	outline: none;
+	touch-action: none;
+	user-select: none;
+	-webkit-user-select: none;
+	color: var(--bloom-text, white);
+	transition: background 0.18s ease;
+}
+
+.folder-app-item:hover,
+.folder-app-item:focus-visible {
+	background: color-mix(in srgb, var(--bloom-text, white) 9%, transparent);
+}
+
+.folder-app-item:focus-visible {
+	box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--bloom-text, white) 38%, transparent);
+}
+
+.folder-app-item.is-dragging {
+	opacity: 0.25;
+}
+
+.folder-app-item.folder-app-drop-target .folder-app-icon {
+	box-shadow:
+		0 0 0 2px color-mix(in srgb, var(--bloom-accent, #64a8ff) 72%, white),
+		0 0 16px color-mix(in srgb, var(--bloom-accent, #64a8ff) 48%, transparent);
+	transform: translateY(-2px) scale(1.07);
+}
+
+.folder-app-icon-wrap {
+	position: relative;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.folder-app-icon {
+	width: 40px;
+	height: 40px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	border-radius: 11px;
+	background: linear-gradient(
+		135deg,
+		color-mix(in srgb, var(--bloom-text, white) 20%, transparent) 0%,
+		color-mix(in srgb, var(--bloom-text, white) 5%, transparent) 100%
+	);
+	box-shadow: 0 3px 9px rgba(0, 0, 0, 0.16);
+	transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.folder-app-item:hover .folder-app-icon {
+	transform: translateY(-2px) scale(1.05);
+}
+
+.folder-app-item:active .folder-app-icon {
+	transform: translateY(0) scale(0.96);
+	transition-duration: 0.09s;
+}
+
+.folder-app-icon img {
+	width: 30px;
+	height: 30px;
+	object-fit: contain;
+	pointer-events: none;
+	-webkit-user-drag: none;
+	user-select: none;
+}
+
+.folder-app-icon img.bloom-settings-icon {
+	width: 34px;
+	height: 34px;
+}
+
+.folder-app-initial {
+	font-size: 15px;
+	font-weight: 650;
+	color: color-mix(in srgb, var(--bloom-text, white) 70%, transparent);
+	text-transform: uppercase;
+}
+
+.folder-app-name {
+	max-width: 62px;
+	font-size: 10.5px;
+	font-weight: 500;
+	line-height: 1.2;
+	text-align: center;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	color: color-mix(in srgb, var(--bloom-text, white) 88%, transparent);
+}
+
+.folder-app-dots {
+	bottom: -6px;
+}
+
+.folder-app-dots .active-indicator {
+	width: 3.5px;
+	height: 3.5px;
+}
+
+.folder-drag-card {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 5px;
+	padding: 8px 12px 7px;
+	border-radius: 15px;
+	background: var(--bloom-bg-expanded, rgba(44, 44, 48, 0.94));
+	border: 1px solid color-mix(in srgb, var(--bloom-text, white) 18%, transparent);
+	box-shadow:
+		0 18px 42px rgba(0, 0, 0, 0.5),
+		inset 0 1px 0 color-mix(in srgb, var(--bloom-text, white) 16%, transparent);
+	color: var(--bloom-text, white);
+	cursor: grabbing;
+}
+
+.folder-panel-empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 4px;
+	padding: 10px 10px 14px;
+	text-align: center;
+}
+
+.folder-empty-art {
+	width: 54px;
+	height: 54px;
+	margin-bottom: 4px;
+	border-radius: 16px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	color: color-mix(in srgb, var(--bloom-text, white) 65%, transparent);
+	background: linear-gradient(
+		140deg,
+		color-mix(in srgb, var(--bloom-text, white) 16%, transparent) 0%,
+		color-mix(in srgb, var(--bloom-text, white) 4%, transparent) 100%
+	);
+	border: 1px solid color-mix(in srgb, var(--bloom-text, white) 10%, transparent);
+	box-shadow:
+		inset 0 1px 0 color-mix(in srgb, var(--bloom-text, white) 14%, transparent),
+		0 6px 16px rgba(0, 0, 0, 0.18);
+}
+
+.folder-empty-art img {
+	width: 42px;
+	height: 42px;
+	object-fit: contain;
+	border-radius: 11px;
+}
+
+.folder-empty-title {
+	font-size: 12.5px;
+	font-weight: 600;
+	color: var(--bloom-text, white);
+}
+
+.folder-empty-hint {
+	font-size: 11px;
+	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.45));
+}
+
+.folder-empty-add {
+	margin-top: 7px;
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	padding: 6px 12px;
+	border-radius: 999px;
+	border: 1px solid color-mix(in srgb, var(--bloom-text, white) 17%, transparent);
+	background: color-mix(in srgb, var(--bloom-text, white) 10%, transparent);
+	color: var(--bloom-text, white);
+	font: inherit;
+	font-size: 11.5px;
+	font-weight: 600;
+	cursor: pointer;
+	transition:
+		background 0.15s ease,
+		transform 0.15s ease;
+}
+
+.folder-empty-add:focus-visible {
+	outline: 2px solid color-mix(in srgb, var(--bloom-text, white) 55%, transparent);
+	outline-offset: 2px;
+}
+
+.folder-empty-add:hover {
+	background: color-mix(in srgb, var(--bloom-text, white) 18%, transparent);
+	transform: translateY(-1px);
+}
+
+.folder-empty-add:active {
+	transform: scale(0.96);
+}
+
+.popup-target-banner {
+	margin: 10px 10px 0;
+	padding: 7px 11px;
+	border-radius: 10px;
+	background: color-mix(in srgb, var(--bloom-text, white) 8%, transparent);
+	border: 1px solid color-mix(in srgb, var(--bloom-text, white) 8%, transparent);
+	color: var(--bloom-text, white);
+	font-size: 12px;
+	font-weight: 600;
+	letter-spacing: -0.01em;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.popup-target-banner + .popup-search-row {
+	margin-top: 6px;
+}
+
+.light-mode .dock-folder-sheet {
+	background: linear-gradient(145deg, rgba(0, 0, 0, 0.08), rgba(0, 0, 0, 0.02));
+	border-color: rgba(0, 0, 0, 0.08);
+}
+
+.light-mode .dock-folder-face {
+	background: linear-gradient(
+		150deg,
+		rgba(0, 0, 0, 0.11) 0%,
+		rgba(0, 0, 0, 0.05) 46%,
+		rgba(0, 0, 0, 0.02) 100%
+	);
+	border-color: rgba(0, 0, 0, 0.12);
+	box-shadow:
+		0 4px 10px rgba(0, 0, 0, 0.08),
+		inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+
+.light-mode .folder-panel {
+	box-shadow:
+		0 18px 45px rgba(0, 0, 0, 0.16),
+		0 2px 6px rgba(0, 0, 0, 0.08),
+		inset 0 1px 0 rgba(255, 255, 255, 0.4);
+}
+
+.light-mode .folder-drag-card {
+	box-shadow:
+		0 14px 32px rgba(0, 0, 0, 0.18),
+		inset 0 1px 0 rgba(255, 255, 255, 0.4);
+}
+
+.folder-panel.folder-panel-drop-hover {
+	border-color: color-mix(in srgb, var(--bloom-accent, #64a8ff) 55%, white);
+	box-shadow:
+		0 22px 55px rgba(0, 0, 0, 0.48),
+		0 0 0 1.5px color-mix(in srgb, var(--bloom-accent, #64a8ff) 55%, transparent),
+		0 0 26px color-mix(in srgb, var(--bloom-accent, #64a8ff) 32%, transparent),
+		inset 0 1px 0 color-mix(in srgb, var(--bloom-text, white) 14%, transparent);
+}
