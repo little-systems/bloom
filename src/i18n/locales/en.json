@@ -280,8 +280,6 @@
 			"newFolderName": "New Folder",
 			"fallbackName": "Folder",
 			"panelLabel": "{{name}} folder",
-			"appCount_one": "{{count}} app",
-			"appCount_other": "{{count}} apps",
 			"addApps": "Add apps",
 			"addAppsTo": "Add to {{name}}",
 			"close": "Close folder",

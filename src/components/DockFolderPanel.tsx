@@ -344,15 +344,15 @@ export function DockFolderPanel({
 						scaleX: morphScaleX,
 						scaleY: morphScaleY,
 						borderRadius: morphBorderRadius,
-						transition: { duration: 0.2, ease: [0.32, 0, 0.67, 1] }
+						transition: { duration: 0.16, ease: [0.32, 0, 0.67, 1] }
 					}}
 					transition={{
-						x: { type: "spring", stiffness: 240, damping: 25, mass: 1 },
-						y: { type: "spring", stiffness: 240, damping: 25, mass: 1 },
-						scaleX: { type: "spring", stiffness: 165, damping: 21, mass: 1 },
-						scaleY: { type: "spring", stiffness: 185, damping: 21, mass: 1 },
-						borderRadius: { duration: 0.36, ease: "easeOut" },
-						opacity: { duration: 0.12 }
+						x: { type: "spring", stiffness: 340, damping: 28, mass: 0.72 },
+						y: { type: "spring", stiffness: 340, damping: 28, mass: 0.72 },
+						scaleX: { type: "spring", stiffness: 270, damping: 24, mass: 0.72 },
+						scaleY: { type: "spring", stiffness: 300, damping: 24, mass: 0.72 },
+						borderRadius: { duration: 0.22, ease: "easeOut" },
+						opacity: { duration: 0.1 }
 					}}
 					onAnimationComplete={onSettled}
 					onClick={(event) => event.stopPropagation()}
@@ -366,8 +366,8 @@ export function DockFolderPanel({
 						className="folder-panel-morph-sheen"
 						aria-hidden="true"
 						initial={{ opacity: 1 }}
-						animate={{ opacity: 0, transition: { duration: 0.34, ease: "easeOut", delay: 0.08 } }}
-						exit={{ opacity: 1, transition: { duration: 0.14 } }}
+						animate={{ opacity: 0, transition: { duration: 0.22, ease: "easeOut", delay: 0.04 } }}
+						exit={{ opacity: 1, transition: { duration: 0.12 } }}
 					/>
 					<motion.div
 						className="folder-panel-content"
@@ -375,9 +375,9 @@ export function DockFolderPanel({
 						animate={{ opacity: 1, y: 0, scale: 1 }}
 						exit={{ opacity: 0, transition: { duration: 0.06 } }}
 						transition={{
-							y: { type: "spring", stiffness: 460, damping: 30, delay: 0.16 },
-							scale: { type: "spring", stiffness: 460, damping: 30, delay: 0.16 },
-							opacity: { duration: 0.16, delay: 0.15 }
+							y: { type: "spring", stiffness: 480, damping: 30, delay: 0.07 },
+							scale: { type: "spring", stiffness: 480, damping: 30, delay: 0.07 },
+							opacity: { duration: 0.12, delay: 0.06 }
 						}}
 					>
 						<span
@@ -418,9 +418,6 @@ export function DockFolderPanel({
 									}}
 								>
 									<span className="folder-panel-name">{name}</span>
-									<span className="folder-panel-count">
-										{tCount("dock.folders.appCount", apps.length)}
-									</span>
 								</div>
 							)}
 						</div>
@@ -520,7 +517,7 @@ export function DockFolderPanel({
 				style={{ left: originX - 17, top: originY - 34 }}
 				initial={{ opacity: 1, scale: 1, y: 0 }}
 				animate={{ opacity: 0, scale: 1.35, y: -8 }}
-				transition={{ duration: 0.3, ease: "easeOut" }}
+				transition={{ duration: 0.22, ease: "easeOut" }}
 				aria-hidden="true"
 			>
 				<FolderIconArt icons={previewIcons} customIcon={customIcon} />

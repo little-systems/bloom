@@ -1376,7 +1376,7 @@ const Dock = memo(function Dock() {
 
 	const closeFolder = () => {
 		const closingId = openFolderIdRef.current ?? openFolderId;
-		if (closingId) hideFolderIconDuringMorph(closingId);
+		if (closingId) hideFolderIconDuringMorph(closingId, 170);
 		clearFolderHoverTimer();
 		setOpenFolderId(null);
 		setRenamingFolderId(null);
@@ -1419,7 +1419,7 @@ const Dock = memo(function Dock() {
 		folderOpenedByDragRef.current = !!options?.fromDrag;
 		const previousId = openFolderIdRef.current ?? openFolderId;
 		if (previousId && previousId !== folderId) {
-			hideFolderIconDuringMorph(previousId, 180);
+			hideFolderIconDuringMorph(previousId, 170);
 		}
 		hideFolderIconDuringMorph(folderId);
 		setRenamingFolderId(options?.editing ? folderId : null);

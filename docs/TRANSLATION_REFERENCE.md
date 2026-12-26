@@ -358,8 +358,6 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `dock.folders.newFolderName` | New Folder |
 | `dock.folders.fallbackName` | Folder |
 | `dock.folders.panelLabel` | {{name}} folder |
-| `dock.folders.appCount_one` | {{count}} app |
-| `dock.folders.appCount_other` | {{count}} apps |
 | `dock.folders.addApps` | Add apps |
 | `dock.folders.addAppsTo` | Add to {{name}} |
 | `dock.folders.close` | Close folder |
