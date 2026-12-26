@@ -284,6 +284,7 @@
 			"appCount_other": "{{count}} apps",
 			"addApps": "Add apps",
 			"addAppsTo": "Add to {{name}}",
+			"close": "Close folder",
 			"rename": "Rename folder",
 			"renameLabel": "Folder name",
 			"emptyTitle": "This folder is empty",

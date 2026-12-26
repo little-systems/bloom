@@ -11,7 +11,7 @@ import {
 } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { invoke } from "@tauri-apps/api/core";
-import { ChevronUp, FolderPlus } from "lucide-react";
+import { ChevronDown, ChevronUp, FolderPlus } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import "./Dock.css";
@@ -377,6 +377,8 @@ const Dock = memo(function Dock() {
 	const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
 	const [folderAnchorX, setFolderAnchorX] = useState(0);
 	const [folderAnchorY, setFolderAnchorY] = useState(0);
+	const [folderMorphingIds, setFolderMorphingIds] = useState<string[]>([]);
+	const folderMorphTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 	const [folderDropTarget, setFolderDropTargetState] = useState<string | null>(null);
 	const folderDropTargetRef = useRef<string | null>(null);
 	const setFolderDropTarget = (id: string | null) => {
@@ -1356,7 +1358,25 @@ const Dock = memo(function Dock() {
 		}
 	};
 
+	const hideFolderIconDuringMorph = (folderId: string, duration = 280) => {
+		const timers = folderMorphTimersRef.current;
+		const existing = timers.get(folderId);
+		if (existing) clearTimeout(existing);
+		setFolderMorphingIds((prev) =>
+			prev.includes(folderId) ? prev : [...prev, folderId]
+		);
+		timers.set(
+			folderId,
+			setTimeout(() => {
+				timers.delete(folderId);
+				setFolderMorphingIds((prev) => prev.filter((id) => id !== folderId));
+			}, duration)
+		);
+	};
+
 	const closeFolder = () => {
+		const closingId = openFolderIdRef.current ?? openFolderId;
+		if (closingId) hideFolderIconDuringMorph(closingId);
 		clearFolderHoverTimer();
 		setOpenFolderId(null);
 		setRenamingFolderId(null);
@@ -1397,6 +1417,11 @@ const Dock = memo(function Dock() {
 		setPreviewData(null);
 		setHoveredApp(null);
 		folderOpenedByDragRef.current = !!options?.fromDrag;
+		const previousId = openFolderIdRef.current ?? openFolderId;
+		if (previousId && previousId !== folderId) {
+			hideFolderIconDuringMorph(previousId, 230);
+		}
+		hideFolderIconDuringMorph(folderId);
 		setRenamingFolderId(options?.editing ? folderId : null);
 		setOpenFolderId(folderId);
 	};
@@ -2224,6 +2249,8 @@ const Dock = memo(function Dock() {
 		invoke("setup_dock_drop").catch(() => {});
 		return () => {
 			if (mergeHoverTimerRef.current) clearTimeout(mergeHoverTimerRef.current);
+			for (const timer of folderMorphTimersRef.current.values()) clearTimeout(timer);
+			folderMorphTimersRef.current.clear();
 		};
 	}, []);
 
@@ -2998,6 +3025,7 @@ const Dock = memo(function Dock() {
 													const isOpen = openFolderId === folder.id;
 													const dropHover = folderDropTarget === folder.id;
 													const isDragged = draggingTopToken === entry.tokenId;
+													const isMorphing = folderMorphingIds.includes(folder.id);
 													const icons = entry.apps
 														.map(({ app }) => resolveAppIcon(app))
 														.filter((icon): icon is ResolvedIcon => !!icon);
@@ -3018,12 +3046,13 @@ const Dock = memo(function Dock() {
 																setPressedApp(null);
 															}}
 														>
-															{(!dockPreviewEnabled || hoveredApp === hoverKey) &&
-																!isOpen && (
-																	<div className="tooltip">
-																		{folderName(folder)}
-																	</div>
-																)}
+															{(!dockPreviewEnabled || hoveredApp === hoverKey) && (
+																<div className="tooltip">
+																	{isOpen
+																		? t("dock.folders.close")
+																		: folderName(folder)}
+																</div>
+															)}
 															<motion.div
 																className="dock-icon dock-folder-icon"
 																variants={folderIconVariants}
@@ -3044,20 +3073,42 @@ const Dock = memo(function Dock() {
 																onPointerUp={() => setPressedApp(null)}
 																onPointerCancel={() => setPressedApp(null)}
 															>
-																<FolderIconArt
-																	icons={icons}
-																	customIcon={
-																		customIcons[folderIconKey(folder.id)] ??
-																		null
-																	}
-																/>
+																{!isMorphing &&
+																	(isOpen ? (
+																		<motion.span
+																			className="dock-folder-close-tile"
+																			initial={{ opacity: 0, scale: 0.7 }}
+																			animate={{ opacity: 1, scale: 1 }}
+																			transition={{
+																				type: "spring",
+																				stiffness: 520,
+																				damping: 26
+																			}}
+																			aria-hidden="true"
+																		>
+																			<ChevronDown
+																				size={18}
+																				strokeWidth={2.4}
+																			/>
+																		</motion.span>
+																	) : (
+																		<FolderIconArt
+																			icons={icons}
+																			customIcon={
+																				customIcons[
+																					folderIconKey(folder.id)
+																				] ?? null
+																			}
+																		/>
+																	))}
 															</motion.div>
-															{entry.runningCount > 0 && (
-																<WindowDots
-																	count={entry.runningCount}
-																	background={entry.runningBackground}
-																/>
-															)}
+															{!isMorphing &&
+																entry.runningCount > 0 && (
+																	<WindowDots
+																		count={entry.runningCount}
+																		background={entry.runningBackground}
+																	/>
+																)}
 														</motion.div>
 													);
 												})()}

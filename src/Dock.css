@@ -1021,8 +1021,6 @@ body {
 	justify-content: center;
 	min-width: 0;
 	min-height: 0;
-	border-radius: 3px;
-	background: color-mix(in srgb, var(--bloom-text, white) 10%, transparent);
 	overflow: hidden;
 }
 
@@ -1644,3 +1642,37 @@ body {
 	will-change: transform;
 }
 
+
+.dock-folder-close-tile {
+	width: 30px;
+	height: 30px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	border-radius: 10px;
+	color: color-mix(in srgb, var(--bloom-text, white) 85%, transparent);
+	background: linear-gradient(
+		150deg,
+		color-mix(in srgb, var(--bloom-text, white) 19%, transparent) 0%,
+		color-mix(in srgb, var(--bloom-text, white) 5%, transparent) 100%
+	);
+	border: 1px solid color-mix(in srgb, var(--bloom-text, white) 16%, transparent);
+	box-shadow:
+		0 4px 10px rgba(0, 0, 0, 0.18),
+		inset 0 1px 0 color-mix(in srgb, var(--bloom-text, white) 18%, transparent);
+	transition:
+		background 0.18s ease,
+		border-color 0.18s ease,
+		color 0.18s ease;
+	pointer-events: none;
+}
+
+.dock-folder-wrapper:hover .dock-folder-close-tile {
+	color: var(--bloom-text, white);
+	border-color: color-mix(in srgb, var(--bloom-text, white) 30%, transparent);
+	background: linear-gradient(
+		150deg,
+		color-mix(in srgb, var(--bloom-text, white) 27%, transparent) 0%,
+		color-mix(in srgb, var(--bloom-text, white) 8%, transparent) 100%
+	);
+}
