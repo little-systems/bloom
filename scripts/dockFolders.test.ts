@@ -3,6 +3,7 @@ import {
 	addAppsToFolder,
 	createFolder,
 	emptyDockLayout,
+	folderGridShape,
 	mergeAppsIntoNewFolder,
 	moveAppToFolder,
 	moveAppToNewFolder,
@@ -20,6 +21,26 @@ import {
 } from "../src/dockFolders";
 
 const keys = ["a", "b", "c", "d"];
+
+test("folder grid grows horizontally then vertically up to 5×5", () => {
+	expect(folderGridShape(0)).toEqual({ columns: 1, rows: 1 });
+	expect(folderGridShape(1)).toEqual({ columns: 1, rows: 1 });
+	expect(folderGridShape(2)).toEqual({ columns: 2, rows: 1 });
+	expect(folderGridShape(3)).toEqual({ columns: 2, rows: 2 });
+	expect(folderGridShape(4)).toEqual({ columns: 2, rows: 2 });
+	expect(folderGridShape(5)).toEqual({ columns: 3, rows: 2 });
+	expect(folderGridShape(6)).toEqual({ columns: 3, rows: 2 });
+	expect(folderGridShape(9)).toEqual({ columns: 3, rows: 3 });
+	expect(folderGridShape(10)).toEqual({ columns: 4, rows: 3 });
+	expect(folderGridShape(12)).toEqual({ columns: 4, rows: 3 });
+	expect(folderGridShape(13)).toEqual({ columns: 4, rows: 4 });
+	expect(folderGridShape(16)).toEqual({ columns: 4, rows: 4 });
+	expect(folderGridShape(17)).toEqual({ columns: 5, rows: 4 });
+	expect(folderGridShape(20)).toEqual({ columns: 5, rows: 4 });
+	expect(folderGridShape(21)).toEqual({ columns: 5, rows: 5 });
+	expect(folderGridShape(25)).toEqual({ columns: 5, rows: 5 });
+	expect(folderGridShape(26)).toEqual({ columns: 5, rows: 5 });
+});
 
 test("parse drops malformed entries and keeps valid ones", () => {
 	const parsed = parseDockLayout(

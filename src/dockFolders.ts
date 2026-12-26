@@ -5,6 +5,25 @@
 
 export const DOCK_FOLDERS_SETTING = "bloom-dock-folders";
 export const DOCK_FOLDERS_VERSION = 1;
+export const MAX_FOLDER_COLUMNS = 5;
+export const MAX_FOLDER_ROWS = 5;
+
+/**
+ * The folder grid expands in this order, adding width first and then height:
+ * 1×1, 1×2, 2×2, 2×3, 3×3, 3×4, 4×4, 4×5, 5×5. Larger folders stay at
+ * five columns and scroll vertically.
+ */
+export function folderGridShape(count: number): { columns: number; rows: number } {
+	const n = Math.max(0, Math.floor(count));
+	if (n <= 1) return { columns: 1, rows: 1 };
+	let k = 1;
+	while (k * (k + 1) < n) k++;
+	const square = n <= k * k;
+	return {
+		columns: Math.min(square ? k : k + 1, MAX_FOLDER_COLUMNS),
+		rows: Math.min(k, MAX_FOLDER_ROWS)
+	};
+}
 
 export interface DockFolder {
 	id: string;

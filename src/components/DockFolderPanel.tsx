@@ -24,7 +24,12 @@ import { CSS } from "@dnd-kit/utilities";
 import { Folder, Plus } from "lucide-react";
 import { t, tCount, useTranslation } from "../i18n";
 import type { AppInfo } from "../dockApps";
-import type { DockFolder } from "../dockFolders";
+import {
+	folderGridShape,
+	MAX_FOLDER_COLUMNS,
+	MAX_FOLDER_ROWS,
+	type DockFolder
+} from "../dockFolders";
 
 export interface ResolvedIcon {
 	src: string;
@@ -35,14 +40,8 @@ export function folderName(folder: DockFolder): string {
 	return folder.name.trim() || t("dock.folders.fallbackName");
 }
 
-export function folderColumns(count: number): number {
-	if (count <= 4) return 2;
-	if (count <= 9) return 3;
-	return 4;
-}
-
 export function folderPanelWidth(count: number): number {
-	return Math.max(224, folderColumns(count) * 66 + 24);
+	return Math.max(224, folderGridShape(count).columns * 66 + 24);
 }
 
 /** The folder artwork shown in the dock and on dragged cards: a frosted tile
@@ -232,7 +231,10 @@ export function DockFolderPanel({
 	const justDraggedRef = useRef(false);
 	const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
 	const keys = useMemo(() => apps.map((entry) => entry.key), [apps]);
-	const columns = folderColumns(apps.length);
+	const shape = folderGridShape(apps.length);
+	const columns = Math.min(shape.columns, MAX_FOLDER_COLUMNS);
+	const visibleRows = Math.min(shape.rows, MAX_FOLDER_ROWS);
+	const gridMaxHeight = visibleRows * 69 + Math.max(0, visibleRows - 1) * 3 + 5;
 	const name = folderName(folder);
 	const activeApp = activeKey ? (apps.find((entry) => entry.key === activeKey)?.app ?? null) : null;
 
@@ -407,7 +409,7 @@ export function DockFolderPanel({
 						onDragEnd={onDragEnd}
 						onDragCancel={finishDrag}
 					>
-						<div className="folder-panel-scroll">
+						<div className="folder-panel-scroll" style={{ maxHeight: gridMaxHeight }}>
 							<SortableContext items={keys} strategy={rectSortingStrategy}>
 								<div
 									className="folder-app-grid"
