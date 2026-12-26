@@ -1636,19 +1636,3 @@ body {
 	will-change: transform;
 }
 
-.dock-drag-ghost .dock-icon {
-	transform: translateY(-9px) scale(1.1);
-	opacity: 0.9;
-	filter: drop-shadow(0 12px 20px rgba(0, 0, 0, 0.4));
-	transition: none;
-}
-
-.dock-drag-ghost .dock-folder-sheet-back {
-	transform: translate(4px, -7px) rotate(8deg) scale(0.9);
-	opacity: 0.55;
-}
-
-.dock-drag-ghost .dock-folder-sheet-mid {
-	transform: translate(-2px, -5px) rotate(-5deg) scale(0.95);
-	opacity: 0.78;
-}

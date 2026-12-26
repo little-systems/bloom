@@ -2470,6 +2470,12 @@ const Dock = memo(function Dock() {
 
 	const startTopPointerDrag = (event: React.PointerEvent, dragged: DraggedTop) => {
 		if (event.button !== 0 || dragSessionRef.current) return;
+		const top = layoutRef.current.top;
+		const exists =
+			dragged.kind === "app"
+				? top.some((token) => token.kind === "app" && token.key === dragged.appKey)
+				: top.some((token) => token.kind === "folder" && token.id === dragged.folderId);
+		if (!exists) return;
 		const wrapper = event.currentTarget as HTMLElement;
 		const rect = wrapper.getBoundingClientRect();
 		const session = {
@@ -2487,6 +2493,13 @@ const Dock = memo(function Dock() {
 			window.removeEventListener("pointermove", onMove, true);
 			window.removeEventListener("pointerup", onUp, true);
 			window.removeEventListener("pointercancel", onUp, true);
+			window.removeEventListener("blur", onBlur);
+		}
+
+		function onBlur() {
+			cleanup();
+			dragSessionRef.current = null;
+			if (session.moved) finishTopDrag(session.startX);
 		}
 
 		function onMove(moveEvent: PointerEvent) {
@@ -2565,6 +2578,7 @@ const Dock = memo(function Dock() {
 		window.addEventListener("pointermove", onMove, true);
 		window.addEventListener("pointerup", onUp, true);
 		window.addEventListener("pointercancel", onUp, true);
+		window.addEventListener("blur", onBlur);
 	};
 
 	useEffect(() => {
@@ -3560,7 +3574,7 @@ const Dock = memo(function Dock() {
 			{draggedTopEntry && (
 				<div
 					ref={dragGhostRef}
-					className="dock-drag-ghost"
+					className={`dock-drag-ghost${dockIconOnly ? " dock-icon-only" : ""}`}
 					style={{
 						transform: `translate3d(${dragGhostPosRef.current.left}px, ${dragGhostPosRef.current.top}px, 0)`
 					}}
