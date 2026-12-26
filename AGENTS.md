@@ -57,6 +57,12 @@ Bloom has two maintainers, and each commits as themselves:
 - If the configured identity is missing or isn't one of the two above, stop and ask before committing.
 - If a commit accidentally gets the wrong identity, stop and ask before rewriting any published branch or `main`.
 
+## Branching
+
+- Planning, research, and exploratory discussion do not create branches or start implementation; stay on the current branch and avoid touching files unless asked. The user may be working on something else on that branch.
+- When the user explicitly starts implementation for a feature or fix (for example "let's make this", "start the fix", "implement it"), create a new branch from `main` before editing, unless the user asks for an existing branch or the work depends on another branch. Do not stack a new feature or fix onto an unrelated in-progress branch.
+- Commit the implementation on that branch. If the user asks to commit, push, or open a PR (in the initial request or as a follow-up), do those steps without stopping to ask again; otherwise leave the branch local unless asked.
+
 ## Gotchas
 
 - The app hides the native Windows taskbar and registers AppBars while running. Any new exit/restart path must restore the taskbar and unregister AppBars, like the tray menu in `main.rs` does. A marker file restores it after a crash
