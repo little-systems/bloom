@@ -2863,6 +2863,7 @@ pub fn open_system_tray() {
                 }
             }
             let _ = ShowWindow(hwnd, SW_SHOW);
+            crate::state::SYSTEM_TRAY_OPEN.store(true, Ordering::Relaxed);
             crate::state::NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
 
             // Give Windows a moment to realize the taskbar is "there"
@@ -3017,6 +3018,8 @@ pub fn open_system_tray() {
                         exstyle & !(WS_EX_LAYERED.0 as i32) & !(WS_EX_TRANSPARENT.0 as i32),
                     );
                 }
+                // From here on a failed hide above is tried again.
+                crate::state::SYSTEM_TRAY_OPEN.store(false, Ordering::Relaxed);
             });
         } else {
             // If already toggled on manually, toggle off
