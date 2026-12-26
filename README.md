@@ -11,7 +11,11 @@
 
 <img width="1920" height="1080" alt="Bloom Hero" src="https://github.com/user-attachments/assets/22041f25-a69e-457d-80d9-7dfbfbed2d29" />
 
-<video width="1920" height="1080" src="https://github.com/user-attachments/assets/fa7f949b-d9c3-4a92-b00d-e1132c0f3ff1" controls autoplay loop muted playsinline></video>
+<video width="1920" height="1080" controls autoplay loop muted playsinline>
+
+https://github.com/user-attachments/assets/fa7f949b-d9c3-4a92-b00d-e1132c0f3ff1
+
+</video>
 
 </div>
 
@@ -67,7 +71,7 @@ A taskbar with a pulse. Bloom moves into the taskbar's place on your desktop, so
 
 ## Make It Yours
 
-<img width="1100" alt="Bloom Settings opened to the Notch tab, with the live feature preview expanded over a gallery wallpaper" src="docs/screenshots/settings.jpg" />
+<img width="1100" alt="Bloom Settings opened to the About tab, showing the Bloom logo, wordmark and version over a gallery wallpaper" src="docs/screenshots/settings.jpg" />
 
 - **Make it feel like yours** — Dark, Light, a custom color or Adaptive Accent, with opacity, saturation, edge shine and rounded screen corners.
 - **Shape your screens** — Choose which views the notch holds, what sits beside the clock, where the HUDs live and how big everything feels.
