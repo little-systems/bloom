@@ -3227,9 +3227,9 @@ const Dock = memo(function Dock() {
 																								</svg>
 																							</div>
 																						)}
-																						<div className="preview-label">
-																							{prev.title || app.name}
-																						</div>
+																						<div className="preview-label" title={prev.title || app.name}>
+																												{prev.title || app.name}
+																										</div>
 																						<button
 																							className="preview-close-btn"
 																							onClick={(e) =>
@@ -3484,7 +3484,9 @@ const Dock = memo(function Dock() {
 																			</svg>
 																		</div>
 																	)}
-																	<div className="preview-label">{prev.title || app.name}</div>
+																	<div className="preview-label" title={prev.title || app.name}>
+																												{prev.title || app.name}
+																										</div>
 																	<button
 																		className="preview-close-btn"
 																		onClick={(e) => handleClosePreview(e, prev.hwnd)}

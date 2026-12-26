@@ -71,6 +71,7 @@ body {
 	pointer-events: auto;
 	z-index: 100;
 	min-width: 160px;
+	max-width: 85vw;
 	min-height: 100px;
 	transform-origin: bottom center;
 }
@@ -111,6 +112,10 @@ body {
 	border-radius: 8px;
 	pointer-events: auto;
 	border: 2px solid transparent;
+	box-sizing: border-box;
+	min-width: 0;
+	max-width: 236px;
+	flex: 0 0 auto;
 }
 
 .preview-close-btn {
@@ -198,13 +203,16 @@ body {
 }
 
 .preview-label {
+	display: block;
+	box-sizing: border-box;
+	width: 220px;
+	max-width: 100%;
 	color: rgba(255, 255, 255, 0.9);
 	font-size: 12px;
 	font-weight: 500;
 	white-space: nowrap;
 	text-overflow: ellipsis;
 	overflow: hidden;
-	max-width: 100%;
 	padding: 0 4px;
 }
 
