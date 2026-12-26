@@ -9,7 +9,9 @@
 
 <br/>
 
-<img width="1920" height="1080" alt="Bloom on a Windows desktop: the Island opened to Command Center at the top, and the Dock along the bottom" src="docs/screenshots/hero.jpg" />
+<img width="1920" height="1080" alt="Bloom Hero" src="https://github.com/user-attachments/assets/22041f25-a69e-457d-80d9-7dfbfbed2d29" />
+
+<video width="1920" height="1080" src="https://github.com/user-attachments/assets/fa7f949b-d9c3-4a92-b00d-e1132c0f3ff1" controls autoplay loop muted playsinline></video>
 
 </div>
 
@@ -19,7 +21,7 @@ Bloom makes your Windows desktop feel alive.
 
 Every transition is a physics simulation. Every element responds to touch. Every pixel is in motion.
 
-It is two ideas working as one: **the Island** — a notch at the top of your screen for music, quick controls, calendar, system stats and live activity — and **the Dock** — a taskbar that actually replaces your Windows taskbar instead of hiding inside it.
+It's two ideas working as one: **the Island** — a notch at the top of your screen for music, quick controls, calendar, system stats and live activity — and **the Dock** — a taskbar that actually replaces your Windows taskbar instead of hiding inside it.
 
 ---
 
@@ -27,24 +29,24 @@ It is two ideas working as one: **the Island** — a notch at the top of your sc
 
 <img width="860" alt="Hovering over the Island, opening Command Center, then moving through System, Connected Devices and Calendar" src="docs/screenshots/island.gif" />
 
-A notch at the top of your screen that adapts to what you're doing. Hover for status widgets, click to open the last panel you used, and scroll or swipe to move between panels. Width, height, border radius and position all animate independently on springs.
+A small living notch at the top of your screen. Resting, it's just your clock. Hover and it opens up with the little things you check all day. Click and it blooms into the view you left off on; scroll or swipe to drift between them. Width, height, corners and position all move on their own springs, so nothing snaps or cuts.
 
-- **Music** — album art, track info, playback controls and a five-band visualizer driven by system audio. Classic or compact layout, ambient glow, and a compact player that stays in the notch while you work.
-- **Command Center** — Wi-Fi and Bluetooth tiles with full network and device views, dock and notch mode switches, quick actions for Do Not Disturb, energy saver, system tray, notifications and Settings, plus volume and brightness sliders. Click a slider icon to mute or dim and click again to restore.
-- **Calendar & Timer** — a browsable month/year calendar (Monday-first optional) next to a flip-clock Pomodoro timer with presets and an optional finishing chime.
-- **System** — live CPU, memory, storage, network and busiest GPU engine in one compact panel. It only samples while open, and the CPU, RAM, disk and network status widgets open it. Turn it on in **Settings → Notch → Panels → System**.
-- **Connected Devices** — batteries and audio details for your connected gadgets, plus illustrated alerts when Bluetooth devices, USB drives, webcams or wired audio connect — even if the notch was hidden.
-- **Live activities & AI agents** — music, a running timer, the shelf and your coding agents appear as bubbles beside the notch. Connect Claude Code, Codex or OpenCode to see working, attention and done states in the notch. Set it up in **Settings → Integrations**.
+- **Music** — Album art, playback controls and a visualizer that actually listens. It moves with whatever's playing, and folds down into a compact player when you want to keep the song close without giving up the notch.
+- **Command Center** — Wi-Fi and Bluetooth (with their networks and devices a click deeper), Do Not Disturb, energy saver, dock and notch modes, the system tray and Bloom's settings — plus volume and brightness sliders you can drag without leaving the notch. Click the speaker or sun to tuck it down, click again to bring it back.
+- **Calendar & Timer** — Your month at a glance with a flip-clock focus timer beside it. Pick a preset, hit start, and let the notch keep time while you work.
+- **System** — A quiet, live look at CPU, memory, storage, network and graphics, only while it's open. Turn it on in **Settings → Notch → Panels → System**.
+- **Connected Devices** — Battery and audio details for the things you're wearing or plugged into, and illustrated little hellos when a Bluetooth device, USB drive, webcam or audio gadget connects — even if the notch was hiding.
+- **Live activities & AI agents** — Music, a running timer, your shelf and your coding agents settle in as bubbles beside the notch. Connect Claude Code, Codex or OpenCode and Bloom shows when they're working, when they need you and when they're done.
 
 ### The Shelf
 
 <img width="860" alt="Dropping files and a text snippet onto the Island opens the Shelf, then collapses it to a bubble with the item count" src="docs/screenshots/shelf.gif" />
 
-Drop files or selected text onto the notch to stash them. Images, PDFs, Office documents and files show previews, text snippets copy on click, and you can drag anything back out. The shelf holds up to 10 items and is session-scoped unless you turn on **Keep Items** in Settings.
+Drop files or selected text onto the notch to keep them close. Images, PDFs, Office documents and other files show real previews, text snippets copy with a click, and anything can be dragged back out. There's room for ten things at a time; they last for the session unless you ask Bloom to remember them.
 
 ### Volume & brightness HUDs
 
-Bloom's volume and brightness overlays replace the native Windows OSD. They slide in from a screen edge, respond to hover on that edge, and the volume HUD opens a per-app mixer so you can turn one app down without touching the rest. Pick each HUD's edge in **Settings → Overlays**.
+Volume and brightness show up as slim cards at the screen edge instead of the same old Windows boxes. Hover the edge to invite them in, drag to adjust, and open the volume card to balance each app on its own. Pick which edge each one uses in **Settings → Overlays**.
 
 ---
 
@@ -52,14 +54,14 @@ Bloom's volume and brightness overlays replace the native Windows OSD. They slid
 
 <img width="1090" alt="The Bloom Dock on a wallpaper of framed paintings, showing a window preview card for a Notepad window" src="docs/screenshots/dock.jpg" />
 
-A taskbar that actually moves. Bloom registers as a Windows AppBar, so the Dock occupies the taskbar's place on your desktop and brings the native taskbar back when you quit.
+A taskbar with a pulse. Bloom moves into the taskbar's place on your desktop, so your apps sit right at the bottom edge where they belong — and the real taskbar comes back the moment you leave. Hover an icon for a peek at its windows, drag to rearrange, right-click for the usual menu.
 
-- **Made to work like a taskbar** — Start button, pinned and running apps, hover window previews, right-click menus, middle-click for a new window, and **Win+1 … Win+9** shortcuts for pinned apps. A new install starts with your taskbar's pinned apps.
-- **Yours, with room to move** — drag to reorder, drag apps in from Start, drop files onto an app to open them, and drag files over a running app to bring its window forward. Fixed, Smart and Peek modes control when it stays on screen; Adaptive mode stretches it across the display while a window is maximized.
-- **Dock extras** — put drives, special folders, custom folders and the Recycle Bin beside your apps, on either side of the dock.
-- **Hidden tray icons** — an optional dock button opens a Bloom-style popover for tray icons that aren't in the dock, with native right-click menus.
-- **Web apps and PWAs** — web apps get their own icon and window identity instead of merging into the browser.
-- **Make it yours** — icon-only mode, separator toggle, Task View button, custom app icons and a Start button picker with Bloom, Colorful, Golden, Orange, Windows or your own upload.
+- **Feels like home** — Start, pinned and running apps, window previews on hover, right-click menus, middle-click for a new window, and Win+1…9 for your pinned row. A fresh install already knows the apps pinned to your taskbar.
+- **Room to rearrange** — Drag apps to reorder, pull one in from Start, drop a file on its icon to open it there, or hold a file over a running app to bring its window forward. Fixed, Smart and Peek let the Dock settle in how you like; Adaptive stretches it like a proper taskbar while a window is maximized.
+- **Dock extras** — Keep drives, folders and the Recycle Bin tucked beside your apps, on whichever side feels right.
+- **Hidden tray icons** — The icons that usually hide in the corner get a cozy popover of their own, native menus included.
+- **Web apps feel at home** — PWAs and browser apps get their own icon and identity instead of disappearing into the browser.
+- **A dock that's yours** — Icon-only minimalism, a divider when you want one, Task View if you use it, custom icons, and a Start button you can dress up or replace with your own art.
 
 ---
 
@@ -67,11 +69,11 @@ A taskbar that actually moves. Bloom registers as a Windows AppBar, so the Dock 
 
 <img width="1100" alt="Bloom Settings opened to the Notch tab, with the live feature preview expanded over a gallery wallpaper" src="docs/screenshots/settings.jpg" />
 
-- **Themes** — Dark, Light, Custom color and Adaptive Accent, with opacity, saturation, brightness, edge shine and rounded screen corners.
-- **Screens & widgets** — choose which notch panels are enabled, the default panel, which status widgets sit beside the clock (weather, battery, CPU, RAM, disk, network), compact music options, shelf persistence, HUD positions and UI/font scale.
-- **Guided first run** — setup walks you through the Island, Dock, overlays and preferences with a live preview of your desktop. Replay the tour from **Settings → General**.
-- **Live settings file** — every option lives in a flat `settings.json` file; external edits apply immediately, and Settings can export or import a configuration. Keys are documented in [SETTINGS.md](SETTINGS.md).
-- **Speaks your language** — English, Русский, Français, Español, Italiano, Português (Brasil) and Português (Portugal). Anything untranslated falls back to English. Help add more in [TRANSLATING.md](TRANSLATING.md).
+- **Make it feel like yours** — Dark, Light, a custom color or Adaptive Accent, with opacity, saturation, edge shine and rounded screen corners.
+- **Shape your screens** — Choose which views the notch holds, what sits beside the clock, where the HUDs live and how big everything feels.
+- **A first run that helps** — Setup walks you through the Island, Dock, overlays and preferences with a live preview of your desktop. Replay the tour anytime from **Settings → General**.
+- **Tinker if you want to** — Every option lives in a plain `settings.json`; edits apply live, and Settings can export or import your setup. Keys are documented in [SETTINGS.md](SETTINGS.md).
+- **In your language** — English, Русский, Français, Español, Italiano, Português (Brasil) and Português (Portugal), with English filling in the gaps. Help add more in [TRANSLATING.md](TRANSLATING.md).
 
 ---
 
@@ -79,9 +81,9 @@ A taskbar that actually moves. Bloom registers as a Windows AppBar, so the Dock 
 
 A Rust backend that speaks directly to Windows.
 
-Global hooks intercept keys before Windows sees them. WASAPI captures system audio in real time. COM controls your media sessions. Native Windows APIs manage Wi-Fi, Bluetooth, USB, battery, audio devices and performance counters. The compositor runs on a single spring-driven timeline.
+Global hooks catch keys before Windows sees them. WASAPI listens to system audio in real time. COM looks after your media sessions. Native Windows APIs manage Wi-Fi, Bluetooth, USB, battery, audio devices and performance counters — all driven by one spring-timed compositor.
 
-The whole thing sleeps when you don't need it. The audio visualizer pauses when nothing's playing. The System panel only samples while it's open. The cursor monitor hides when the dock is gone. Thumbnails refresh on focus.
+The whole thing sleeps when you don't need it. The visualizer rests when the music stops. The System panel only samples while it's open. The cursor monitor hides when the dock is gone. Thumbnails refresh on focus.
 
 It's fast because it has to be.
 
