@@ -180,6 +180,25 @@ export const COMMAND_CENTER_WIDTH = 375;
 export const COMMAND_CENTER_EDIT_WIDTH = 480;
 export const COMMAND_CENTER_EDIT_HEIGHT = 380;
 
+/**
+ * Edit mode's fixed 380px height clips a full 6-tile / 2-slider layout, so
+ * grow the window just enough to avoid scrolling for every valid layout.
+ */
+export function commandCenterEditHeight(config: CommandCenterConfig): number {
+	const section = (inner: number) => 18 + 4 + inner + 8; // head + gap + card chrome
+	const tileRows = Math.ceil(config.tiles.length / 2);
+	const tiles =
+		config.tiles.length > 0 ? tileRows * 34 + (tileRows - 1) * 8 : 34;
+	const buttons = 38;
+	const sliders =
+		config.sliders.length > 0
+			? config.sliders.length * 32 + (config.sliders.length - 1) * 6
+			: 32;
+	const body = section(tiles) + section(buttons) + section(sliders) + 6 * 2;
+	const needed = 36 + 10 + 28 + 7 + body + 4;
+	return Math.max(COMMAND_CENTER_EDIT_HEIGHT, needed);
+}
+
 const CC_TOP_STRIP = 36;
 const CC_PAD_TOP = 12;
 const CC_PAD_BOTTOM = 12;

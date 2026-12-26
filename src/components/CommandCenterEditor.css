@@ -394,6 +394,7 @@
 }
 
 .cce-tiles > .cce-tile-item {
+	position: relative;
 	flex: 0 0 calc(50% - 4px);
 	min-width: 0;
 	height: 34px;

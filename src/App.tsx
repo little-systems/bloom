@@ -43,9 +43,9 @@ import { CommandCenterEditor } from "./components/CommandCenterEditor";
 import { commandCenterItemMeta } from "./commandCenterItems";
 import {
 	COMMAND_CENTER_CONFIG_KEY,
-	COMMAND_CENTER_EDIT_HEIGHT,
 	COMMAND_CENTER_EDIT_WIDTH,
 	COMMAND_CENTER_WIDTH,
+	commandCenterEditHeight,
 	commandCenterHeight,
 	isCommandCenterEmpty,
 	isCommandToggle,
@@ -3822,7 +3822,9 @@ function App() {
 		}
 		if (bloomMode === "command-center") {
 			if (!isOpen) return 36;
-			return editingCommandCenter ? COMMAND_CENTER_EDIT_HEIGHT : commandCenterHeight(commandCenterConfig);
+			return editingCommandCenter
+				? commandCenterEditHeight(commandCenterConfig)
+				: commandCenterHeight(commandCenterConfig);
 		}
 		if (bloomMode === "system") return SYSTEM_PANEL_HEIGHT;
 		if (bloomMode === "devices") {
