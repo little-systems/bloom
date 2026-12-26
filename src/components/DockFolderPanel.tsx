@@ -21,7 +21,7 @@ import {
 } from "@dnd-kit/core";
 import { arrayMove, rectSortingStrategy, SortableContext, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Folder, Pencil, Plus } from "lucide-react";
+import { Folder, Plus } from "lucide-react";
 import { t, tCount, useTranslation } from "../i18n";
 import type { AppInfo } from "../dockApps";
 import type { DockFolder } from "../dockFolders";
@@ -331,7 +331,11 @@ export function DockFolderPanel({
 					onFolderContextMenu(event);
 				}}
 			>
-				<span className="folder-panel-arrow" aria-hidden="true" />
+				<span
+					className="folder-panel-arrow"
+					style={{ left: `${arrowX - 6}px` }}
+					aria-hidden="true"
+				/>
 				<div className="folder-panel-header">
 					{editing ? (
 						<input
@@ -370,34 +374,6 @@ export function DockFolderPanel({
 							</span>
 						</div>
 					)}
-					<div className="folder-panel-actions">
-						<button
-							type="button"
-							className="folder-panel-action"
-							title={t("dock.folders.addApps")}
-							aria-label={t("dock.folders.addApps")}
-							onClick={(event) => {
-								event.stopPropagation();
-								onAddApps();
-							}}
-						>
-							<Plus size={15} strokeWidth={2.2} />
-						</button>
-						{!editing && (
-							<button
-								type="button"
-								className="folder-panel-action"
-								title={t("dock.folders.rename")}
-								aria-label={t("dock.folders.rename")}
-								onClick={(event) => {
-									event.stopPropagation();
-									onStartRename();
-								}}
-							>
-								<Pencil size={13} strokeWidth={2} />
-							</button>
-						)}
-					</div>
 				</div>
 
 				{apps.length === 0 ? (

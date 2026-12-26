@@ -1,5 +1,14 @@
 import { t, tCount, useTranslation, resolveLanguage, setLocale } from "./i18n";
-import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, memo } from "react";
+import {
+	Fragment,
+	useState,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useCallback,
+	memo
+} from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { invoke } from "@tauri-apps/api/core";
 import { ChevronUp, FolderPlus } from "lucide-react";
@@ -109,6 +118,10 @@ type TopEntry =
 			runningCount: number;
 			runningBackground: boolean;
 	  };
+
+type DraggedTop =
+	| { kind: "app"; appKey: string; tokenId: string }
+	| { kind: "folder"; folderId: string; tokenId: string };
 
 // WinEvent notifications can arrive for windows that do not change the dock.
 // Keep the existing array when its visible content is identical so Framer
@@ -407,13 +420,23 @@ const Dock = memo(function Dock() {
 	const handleAppClickRef = useRef<(app: AppInfo) => void>(() => {});
 	const handleFolderActivateRef = useRef<(folderId: string) => void>(() => {});
 	const openFolderIdRef = useRef<string | null>(null);
-	const draggingTopRef = useRef<
-		| { kind: "app"; appKey: string; tokenId: string }
-		| { kind: "folder"; folderId: string; tokenId: string }
-		| null
-	>(null);
+	const draggingTopRef = useRef<DraggedTop | null>(null);
 	const [draggingTopToken, setDraggingTopToken] = useState<string | null>(null);
 	const topDragClickGuardRef = useRef(false);
+	const [dragGapIndex, setDragGapIndex] = useState<number | null>(null);
+	const dragGapIndexRef = useRef<number | null>(null);
+	const dragRemainingCentersRef = useRef<number[]>([]);
+	const dragGhostRef = useRef<HTMLDivElement>(null);
+	const dragGhostPosRef = useRef({ left: 0, top: 0 });
+	const dragSessionRef = useRef<{
+		pointerId: number;
+		startX: number;
+		startY: number;
+		grabX: number;
+		top: number;
+		moved: boolean;
+		dragged: DraggedTop;
+	} | null>(null);
 	const [mergeTargetKey, setMergeTargetKeyState] = useState<string | null>(null);
 	const mergeTargetRef = useRef<string | null>(null);
 	const mergeCandidateRef = useRef<string | null>(null);
@@ -2153,22 +2176,6 @@ const Dock = memo(function Dock() {
 		}, MERGE_HOVER_DELAY_MS);
 	};
 
-	const topInsertPosition = (x: number, tokenId: string) => {
-		const wrappers = Array.from(
-			document.querySelectorAll<HTMLElement>("[data-dock-pinned]")
-		);
-		const remaining = wrappers.filter(
-			(element) => element.dataset.dockToken !== tokenId
-		);
-		return insertionIndex(
-			x,
-			remaining.map((element) => {
-				const rect = element.getBoundingClientRect();
-				return rect.left + rect.width / 2;
-			})
-		);
-	};
-
 	/** The top-level slot a running app dragged to `x` (CSS pixels) would be
 	 * pinned at, or null while it's still outside the pinned icons. */
 	const runningDropIndex = (x: number) => {
@@ -2372,65 +2379,53 @@ const Dock = memo(function Dock() {
 		};
 	}, []);
 
-	// Top-level items are keyed by token id (app identity or folder id). They
-	// stay put while dragged: hovering another app is a folder target, and an
-	// ordinary reorder commits on drop with the items animating to their slots.
-	const beginTopDrag = (
-		dragged:
-			| { kind: "app"; appKey: string; tokenId: string }
-			| { kind: "folder"; folderId: string; tokenId: string }
-	) => {
-		reorderingPins.current = true;
-		draggingTopRef.current = dragged;
-		topDragClickGuardRef.current = true;
-		setDraggingTopToken(dragged.tokenId);
-		setIsDragging(true);
-		setHoveredApp(null);
-		setPressedApp(null);
-		setFolderDropTarget(null);
-		setPinInsertIndex(null);
-		clearMergeHover();
+	// Top-level items are dragged with a floating ghost while their slot
+	// becomes an empty gap in the row, so the landing spot is always visible.
+	// Hovering another app turns it into a folder target instead of moving the gap.
+	const updateDragGap = (index: number) => {
+		dragGapIndexRef.current = index;
+		setDragGapIndex((prev) => (prev === index ? prev : index));
 	};
 
-	const dragTopFolder = (tokenId: string) => {
-		if (draggingTopRef.current?.tokenId !== tokenId) return;
-		if (folderDropTargetRef.current) setFolderDropTarget(null);
-		clearMergeHover();
-	};
-
-	const dragTopApp = (x: number, y: number, appKey: string, tokenId: string) => {
-		const dragged = draggingTopRef.current;
-		if (dragged?.kind !== "app" || dragged.tokenId !== tokenId) return;
-		const folderHit = folderAtPoint(x, y, "[data-dock-folder-id]");
-		if (folderHit) {
+	const updateTopDragTargets = (x: number, y: number, dragged: DraggedTop) => {
+		if (dragged.kind === "app") {
+			const folderHit = folderAtPoint(x, y, "[data-dock-folder-id]");
+			if (folderHit) {
+				clearMergeHover();
+				setFolderDropTarget(folderHit);
+				return;
+			}
+			if (folderDropTargetRef.current) setFolderDropTarget(null);
+			const appHit = pinnedAppAtPoint(x, y, dragged.appKey);
+			if (appHit) {
+				updateMergeCandidate(appHit, dragged.appKey);
+				return;
+			}
 			clearMergeHover();
-			setFolderDropTarget(folderHit);
-			return;
+		} else {
+			if (folderDropTargetRef.current) setFolderDropTarget(null);
+			clearMergeHover();
 		}
-		if (folderDropTargetRef.current) setFolderDropTarget(null);
-		const appHit = pinnedAppAtPoint(x, y, appKey);
-		if (appHit) {
-			updateMergeCandidate(appHit, appKey);
-			return;
-		}
-		clearMergeHover();
+		updateDragGap(insertionIndex(x, dragRemainingCentersRef.current));
 	};
 
-	const finishTopDrag = (point: { x: number; y: number }) => {
+	const finishTopDrag = (clientX: number) => {
 		const dragged = draggingTopRef.current;
 		const mergeTarget = mergeTargetRef.current;
 		const folderDropId = folderDropTargetRef.current;
-		const insertIndex = dragged ? topInsertPosition(point.x, dragged.tokenId) : null;
+		const insertIndex = dragged
+			? insertionIndex(clientX, dragRemainingCentersRef.current)
+			: null;
 		clearMergeHover();
 		setFolderDropTarget(null);
 		setPinInsertIndex(null);
+		dragGapIndexRef.current = null;
+		setDragGapIndex(null);
+		dragRemainingCentersRef.current = [];
 		draggingTopRef.current = null;
 		setDraggingTopToken(null);
 		setIsDragging(false);
 		setPressedApp(null);
-		window.setTimeout(() => {
-			topDragClickGuardRef.current = false;
-		}, 50);
 		const mergeIntoFolder =
 			dragged?.kind === "app" &&
 			!folderDropId &&
@@ -2471,6 +2466,105 @@ const Dock = memo(function Dock() {
 		const refresh = refreshAfterReorder.current;
 		refreshAfterReorder.current = null;
 		refresh?.();
+	};
+
+	const startTopPointerDrag = (event: React.PointerEvent, dragged: DraggedTop) => {
+		if (event.button !== 0 || dragSessionRef.current) return;
+		const wrapper = event.currentTarget as HTMLElement;
+		const rect = wrapper.getBoundingClientRect();
+		const session = {
+			pointerId: event.pointerId,
+			startX: event.clientX,
+			startY: event.clientY,
+			grabX: event.clientX - rect.left,
+			top: rect.top,
+			moved: false,
+			dragged
+		};
+		dragSessionRef.current = session;
+
+		function cleanup() {
+			window.removeEventListener("pointermove", onMove, true);
+			window.removeEventListener("pointerup", onUp, true);
+			window.removeEventListener("pointercancel", onUp, true);
+		}
+
+		function onMove(moveEvent: PointerEvent) {
+			if (moveEvent.pointerId !== session.pointerId || !dragSessionRef.current) return;
+			if (!session.moved) {
+				if (
+					Math.hypot(
+						moveEvent.clientX - session.startX,
+						moveEvent.clientY - session.startY
+					) < 4
+				) {
+					return;
+				}
+				session.moved = true;
+				try {
+					document.documentElement.setPointerCapture(moveEvent.pointerId);
+				} catch {
+					/* pointer capture is best-effort */
+				}
+				const wrappers = Array.from(
+					document.querySelectorAll<HTMLElement>("[data-dock-pinned]")
+				);
+				dragRemainingCentersRef.current = wrappers
+					.filter((element) => element.dataset.dockToken !== dragged.tokenId)
+					.map((element) => {
+						const r = element.getBoundingClientRect();
+						return r.left + r.width / 2;
+					});
+				const initialGap = insertionIndex(
+					moveEvent.clientX,
+					dragRemainingCentersRef.current
+				);
+				updateDragGap(initialGap);
+				reorderingPins.current = true;
+				draggingTopRef.current = dragged;
+				topDragClickGuardRef.current = true;
+				setDraggingTopToken(dragged.tokenId);
+				setIsDragging(true);
+				setHoveredApp(null);
+				setPressedApp(null);
+				setFolderDropTarget(null);
+				setPinInsertIndex(null);
+				clearMergeHover();
+				dragGhostPosRef.current = {
+					left: moveEvent.clientX - session.grabX,
+					top: session.top
+				};
+			}
+			dragGhostPosRef.current = {
+				left: moveEvent.clientX - session.grabX,
+				top: session.top
+			};
+			if (dragGhostRef.current) {
+				dragGhostRef.current.style.transform = `translate3d(${dragGhostPosRef.current.left}px, ${dragGhostPosRef.current.top}px, 0)`;
+			}
+			updateTopDragTargets(moveEvent.clientX, moveEvent.clientY, dragged);
+		}
+
+		function onUp(upEvent: PointerEvent) {
+			if (upEvent.pointerId !== session.pointerId) return;
+			cleanup();
+			dragSessionRef.current = null;
+			if (!session.moved) return;
+			const blockClick = (clickEvent: MouseEvent) => {
+				clickEvent.stopPropagation();
+				clickEvent.preventDefault();
+			};
+			window.addEventListener("click", blockClick, true);
+			window.setTimeout(() => {
+				window.removeEventListener("click", blockClick, true);
+				topDragClickGuardRef.current = false;
+			}, 70);
+			finishTopDrag(upEvent.clientX);
+		}
+
+		window.addEventListener("pointermove", onMove, true);
+		window.addEventListener("pointerup", onUp, true);
+		window.addEventListener("pointercancel", onUp, true);
 	};
 
 	useEffect(() => {
@@ -2641,6 +2735,16 @@ const Dock = memo(function Dock() {
 		22,
 		Math.min(folderAnchorX - folderPanelLeft, Math.max(22, openFolderPanelWidth - 22))
 	);
+	const visibleTopEntries = draggingTopToken
+		? topItems.filter((entry) => entry.tokenId !== draggingTopToken)
+		: topItems;
+	const dragGapAt =
+		draggingTopToken !== null && dragGapIndex !== null
+			? Math.max(0, Math.min(dragGapIndex, visibleTopEntries.length))
+			: null;
+	const draggedTopEntry = draggingTopToken
+		? topItems.find((entry) => entry.tokenId === draggingTopToken)
+		: undefined;
 
 	return (
 		<div
@@ -2833,31 +2937,26 @@ const Dock = memo(function Dock() {
 								)}
 
 								<div className="dock-reorder-group">
-									{topItems.map((entry, pinIndex) =>
-										entry.kind === "folder" ? (
+									{visibleTopEntries.map((entry, pinIndex) => (
+										<Fragment key={entry.tokenId}>
+											{dragGapAt === pinIndex && (
+												<motion.div
+													layout
+													className="dock-drag-gap"
+												/>
+											)}
+											{entry.kind === "folder" ? (
 											<motion.div
 												layout
-												drag="x"
-												dragSnapToOrigin
-												dragMomentum={false}
-												dragElastic={0}
 												key={entry.tokenId}
-												style={{
-													position: "relative",
-													zIndex:
-														draggingTopToken === entry.tokenId
-															? 30
-															: undefined
-												}}
-												onDragStart={() =>
-													beginTopDrag({
+												style={{ position: "relative" }}
+												onPointerDown={(event) =>
+													startTopPointerDrag(event, {
 														kind: "folder",
 														folderId: entry.folder.id,
 														tokenId: entry.tokenId
 													})
 												}
-												onDrag={() => dragTopFolder(entry.tokenId)}
-												onDragEnd={(_, info) => finishTopDrag(info.point)}
 												onContextMenu={(e) =>
 													handleFolderContextMenu(e, entry.folder.id)
 												}
@@ -2943,34 +3042,15 @@ const Dock = memo(function Dock() {
 										) : (
 											<motion.div
 												layout
-												drag="x"
-												dragSnapToOrigin
-												dragMomentum={false}
-												dragElastic={0}
 												key={entry.tokenId}
-												style={{
-													position: "relative",
-													zIndex:
-														draggingTopToken === entry.tokenId
-															? 30
-															: undefined
-												}}
-												onDragStart={() =>
-													beginTopDrag({
+												style={{ position: "relative" }}
+												onPointerDown={(event) =>
+													startTopPointerDrag(event, {
 														kind: "app",
 														appKey: entry.key,
 														tokenId: entry.tokenId
 													})
 												}
-												onDrag={(_, info) =>
-													dragTopApp(
-														info.point.x,
-														info.point.y,
-														entry.key,
-														entry.tokenId
-													)
-												}
-												onDragEnd={(_, info) => finishTopDrag(info.point)}
 												onContextMenu={(e) => handleContextMenu(e, entry.app)}
 												onMouseDown={(e) => {
 													if (e.button === 1) e.preventDefault();
@@ -3198,7 +3278,11 @@ const Dock = memo(function Dock() {
 													);
 												})()}
 											</motion.div>
-										)
+											)}
+										</Fragment>
+									))}
+									{dragGapAt === visibleTopEntries.length && (
+										<motion.div layout className="dock-drag-gap" />
 									)}
 								</div>
 
@@ -3472,6 +3556,60 @@ const Dock = memo(function Dock() {
 					</AnimatePresence>
 				</motion.div>
 			</div>
+
+			{draggedTopEntry && (
+				<div
+					ref={dragGhostRef}
+					className="dock-drag-ghost"
+					style={{
+						transform: `translate3d(${dragGhostPosRef.current.left}px, ${dragGhostPosRef.current.top}px, 0)`
+					}}
+					aria-hidden="true"
+				>
+					{draggedTopEntry.kind === "folder" ? (
+						(() => {
+							const icons = draggedTopEntry.apps
+								.map(({ app }) => resolveAppIcon(app))
+								.filter((icon): icon is ResolvedIcon => !!icon);
+							return (
+								<div className="dock-icon-wrapper dock-folder-wrapper">
+									<div className="dock-icon dock-folder-icon">
+										<FolderIconArt
+											icons={icons}
+											customIcon={
+												customIcons[
+													folderIconKey(draggedTopEntry.folder.id)
+												] ?? null
+											}
+										/>
+									</div>
+								</div>
+							);
+						})()
+					) : (
+						(() => {
+							const app = draggedTopEntry.app;
+							const resolved = resolveAppIcon(app);
+							return (
+								<div className="dock-icon-wrapper">
+									<div className="dock-icon">
+										{resolved ? (
+											<img
+												src={resolved.src}
+												alt=""
+												className={resolved.className ?? ""}
+												draggable={false}
+											/>
+										) : (
+											<div className="fallback-icon">{app.name[0]}</div>
+										)}
+									</div>
+								</div>
+							);
+						})()
+					)}
+				</div>
+			)}
 
 			<AnimatePresence>
 				{openFolder && (
