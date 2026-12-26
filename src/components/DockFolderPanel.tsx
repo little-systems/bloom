@@ -181,6 +181,8 @@ export interface DockFolderPanelProps {
 	panelLeft: number;
 	panelWidth: number;
 	arrowX: number;
+	originX: number;
+	originY: number;
 	bottom: number;
 	editing: boolean;
 	dropTargetKey?: string | null;
@@ -207,6 +209,8 @@ export function DockFolderPanel({
 	panelLeft,
 	panelWidth,
 	arrowX,
+	originX,
+	originY,
 	bottom,
 	editing,
 	dropTargetKey,
@@ -235,6 +239,10 @@ export function DockFolderPanel({
 	const columns = Math.min(shape.columns, MAX_FOLDER_COLUMNS);
 	const visibleRows = Math.min(shape.rows, MAX_FOLDER_ROWS);
 	const gridMaxHeight = visibleRows * 69 + Math.max(0, visibleRows - 1) * 3 + 5;
+	const morphScale = Math.min(1, 34 / panelWidth);
+	const morphBorderRadius = 12 / morphScale;
+	const morphDeltaX = originX - (panelLeft + panelWidth / 2);
+	const morphDeltaY = originY - (window.innerHeight - bottom);
 	const name = folderName(folder);
 	const activeApp = activeKey ? (apps.find((entry) => entry.key === activeKey)?.app ?? null) : null;
 
@@ -309,21 +317,29 @@ export function DockFolderPanel({
 				role="dialog"
 				aria-label={t("dock.folders.panelLabel", { name })}
 				tabIndex={-1}
-				style={{ transformOrigin: `${arrowX}px 100%`, ...customStyle }}
-				initial={{ opacity: 0, scale: 0.78, y: 18, filter: "blur(8px)" }}
-				animate={{ opacity: 1, scale: 1, y: 0, filter: "blur(0px)" }}
+				style={{ transformOrigin: "50% 100%", ...customStyle }}
+				initial={{
+					opacity: 0.92,
+					x: morphDeltaX,
+					y: morphDeltaY,
+					scale: morphScale,
+					borderRadius: morphBorderRadius
+				}}
+				animate={{ opacity: 1, x: 0, y: 0, scale: 1, borderRadius: 20 }}
 				exit={{
 					opacity: 0,
-					scale: 0.86,
-					y: 12,
-					filter: "blur(5px)",
-					transition: { duration: 0.14, ease: [0.4, 0, 1, 1] }
+					x: morphDeltaX,
+					y: morphDeltaY,
+					scale: morphScale,
+					borderRadius: morphBorderRadius,
+					transition: { duration: 0.2, ease: [0.32, 0, 0.67, 1] }
 				}}
 				transition={{
-					scale: { type: "spring", stiffness: 430, damping: 30, mass: 0.85 },
-					y: { type: "spring", stiffness: 430, damping: 30, mass: 0.85 },
-					opacity: { duration: 0.16 },
-					filter: { duration: 0.18, ease: "easeOut" }
+					x: { type: "spring", stiffness: 380, damping: 30, mass: 0.88 },
+					y: { type: "spring", stiffness: 380, damping: 30, mass: 0.88 },
+					scale: { type: "spring", stiffness: 380, damping: 30, mass: 0.88 },
+					borderRadius: { duration: 0.26, ease: "easeOut" },
+					opacity: { duration: 0.12 }
 				}}
 				onAnimationComplete={onSettled}
 				onClick={(event) => event.stopPropagation()}
@@ -333,138 +349,151 @@ export function DockFolderPanel({
 					onFolderContextMenu(event);
 				}}
 			>
-				<span
-					className="folder-panel-arrow"
-					style={{ left: `${arrowX - 6}px` }}
-					aria-hidden="true"
-				/>
-				<div className="folder-panel-header">
-					{editing ? (
-						<input
-							ref={inputRef}
-							className="folder-rename-input"
-							value={draftName}
-							onChange={(event) => setDraftName(event.target.value)}
-							onClick={(event) => event.stopPropagation()}
-							onBlur={commitRename}
-							onKeyDown={(event) => {
-								event.stopPropagation();
-								if (event.key === "Enter") {
-									event.preventDefault();
-									commitRename();
-								} else if (event.key === "Escape") {
-									event.preventDefault();
-									setDraftName(folder.name);
-									onRenameDone();
-								}
-							}}
-							aria-label={t("dock.folders.renameLabel")}
-							maxLength={40}
-						/>
-					) : (
-						<div
-							className="folder-panel-title"
-							title={t("dock.folders.rename")}
-							onDoubleClick={(event) => {
-								event.stopPropagation();
-								onStartRename();
-							}}
-						>
-							<span className="folder-panel-name">{name}</span>
-							<span className="folder-panel-count">
-								{tCount("dock.folders.appCount", apps.length)}
-							</span>
-						</div>
-					)}
-				</div>
-
-				{apps.length === 0 ? (
-					<div className="folder-panel-empty">
-						<div className="folder-empty-art">
-							{customIcon ? (
-								<img src={customIcon} alt="" draggable={false} />
-							) : (
-								<Folder size={30} strokeWidth={1.4} />
-							)}
-						</div>
-						<span className="folder-empty-title">{t("dock.folders.emptyTitle")}</span>
-						<span className="folder-empty-hint">{t("dock.folders.emptyHint")}</span>
-						<button
-							type="button"
-							className="folder-empty-add"
-							onClick={(event) => {
-								event.stopPropagation();
-								onAddApps();
-							}}
-						>
-							<Plus size={14} strokeWidth={2.4} />
-							{t("dock.folders.addApps")}
-						</button>
+				<motion.div
+					className="folder-panel-content"
+					initial={{ opacity: 0, y: 8, scale: 0.96 }}
+					animate={{ opacity: 1, y: 0, scale: 1 }}
+					exit={{ opacity: 0, transition: { duration: 0.06 } }}
+					transition={{
+						type: "spring",
+						stiffness: 460,
+						damping: 30,
+						delay: 0.07
+					}}
+				>
+					<span
+						className="folder-panel-arrow"
+						style={{ left: `${arrowX - 6}px` }}
+						aria-hidden="true"
+					/>
+					<div className="folder-panel-header">
+						{editing ? (
+							<input
+								ref={inputRef}
+								className="folder-rename-input"
+								value={draftName}
+								onChange={(event) => setDraftName(event.target.value)}
+								onClick={(event) => event.stopPropagation()}
+								onBlur={commitRename}
+								onKeyDown={(event) => {
+									event.stopPropagation();
+									if (event.key === "Enter") {
+										event.preventDefault();
+										commitRename();
+									} else if (event.key === "Escape") {
+										event.preventDefault();
+										setDraftName(folder.name);
+										onRenameDone();
+									}
+								}}
+								aria-label={t("dock.folders.renameLabel")}
+								maxLength={40}
+							/>
+						) : (
+							<div
+								className="folder-panel-title"
+								title={t("dock.folders.rename")}
+								onDoubleClick={(event) => {
+									event.stopPropagation();
+									onStartRename();
+								}}
+							>
+								<span className="folder-panel-name">{name}</span>
+								<span className="folder-panel-count">
+									{tCount("dock.folders.appCount", apps.length)}
+								</span>
+							</div>
+						)}
 					</div>
-				) : (
-					<DndContext
-						sensors={sensors}
-						collisionDetection={closestCenter}
-						onDragStart={onDragStart}
-						onDragEnd={onDragEnd}
-						onDragCancel={finishDrag}
-					>
-						<div className="folder-panel-scroll" style={{ maxHeight: gridMaxHeight }}>
-							<SortableContext items={keys} strategy={rectSortingStrategy}>
-								<div
-									className="folder-app-grid"
-									style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
-								>
-									{apps.map(({ app, key }, index) => (
-										<motion.div
-											key={key}
-											initial={{ opacity: 0, y: 12, scale: 0.82 }}
-											animate={{ opacity: 1, y: 0, scale: 1 }}
-											transition={{
-												type: "spring",
-												stiffness: 520,
-												damping: 30,
-												delay: 0.035 + index * 0.028
-											}}
-											className="folder-app-slot"
-										>
-											<SortableFolderApp
-												app={app}
-												appKey={key}
-												icon={resolveIcon(app)}
-												dropTarget={dropTargetKey === key}
-												onActivate={() => {
-													if (justDraggedRef.current) return;
-													onAppActivate(app);
-												}}
-												onContextMenu={onAppContextMenu}
-												onMiddleClick={onAppMiddleClick}
-											/>
-										</motion.div>
-									))}
-								</div>
-							</SortableContext>
+
+					{apps.length === 0 ? (
+						<div className="folder-panel-empty">
+							<div className="folder-empty-art">
+								{customIcon ? (
+									<img src={customIcon} alt="" draggable={false} />
+								) : (
+									<Folder size={30} strokeWidth={1.4} />
+								)}
+							</div>
+							<span className="folder-empty-title">{t("dock.folders.emptyTitle")}</span>
+							<span className="folder-empty-hint">{t("dock.folders.emptyHint")}</span>
+							<button
+								type="button"
+								className="folder-empty-add"
+								onClick={(event) => {
+									event.stopPropagation();
+									onAddApps();
+								}}
+							>
+								<Plus size={14} strokeWidth={2.4} />
+								{t("dock.folders.addApps")}
+							</button>
 						</div>
-						{typeof document !== "undefined" &&
-							createPortal(
-								<DragOverlay
-									zIndex={10002}
-									dropAnimation={{
-										duration: 170,
-										easing: "cubic-bezier(0.18, 0.67, 0.6, 1.22)"
-									}}
-								>
-									{activeApp ? (
-										<div className="folder-drag-card">
-											<FolderAppCard app={activeApp} icon={resolveIcon(activeApp)} />
-											<span className="folder-app-name">{activeApp.name}</span>
-										</div>
-									) : null}
-								</DragOverlay>,
-								document.body
-							)}
-					</DndContext>
-				)}
+					) : (
+						<DndContext
+							sensors={sensors}
+							collisionDetection={closestCenter}
+							onDragStart={onDragStart}
+							onDragEnd={onDragEnd}
+							onDragCancel={finishDrag}
+						>
+							<div className="folder-panel-scroll" style={{ maxHeight: gridMaxHeight }}>
+								<SortableContext items={keys} strategy={rectSortingStrategy}>
+									<div
+										className="folder-app-grid"
+										style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
+									>
+										{apps.map(({ app, key }, index) => (
+											<motion.div
+												key={key}
+												initial={{ opacity: 0, y: 12, scale: 0.82 }}
+												animate={{ opacity: 1, y: 0, scale: 1 }}
+												transition={{
+													type: "spring",
+													stiffness: 520,
+													damping: 30,
+													delay: 0.035 + index * 0.028
+												}}
+												className="folder-app-slot"
+											>
+												<SortableFolderApp
+													app={app}
+													appKey={key}
+													icon={resolveIcon(app)}
+													dropTarget={dropTargetKey === key}
+													onActivate={() => {
+														if (justDraggedRef.current) return;
+														onAppActivate(app);
+													}}
+													onContextMenu={onAppContextMenu}
+													onMiddleClick={onAppMiddleClick}
+												/>
+											</motion.div>
+										))}
+									</div>
+								</SortableContext>
+							</div>
+							{typeof document !== "undefined" &&
+								createPortal(
+									<DragOverlay
+										zIndex={10002}
+										dropAnimation={{
+											duration: 170,
+											easing: "cubic-bezier(0.18, 0.67, 0.6, 1.22)"
+										}}
+									>
+										{activeApp ? (
+											<div className="folder-drag-card">
+												<FolderAppCard app={activeApp} icon={resolveIcon(activeApp)} />
+												<span className="folder-app-name">{activeApp.name}</span>
+											</div>
+										) : null}
+									</DragOverlay>,
+									document.body
+								)}
+						</DndContext>
+					)}
+				</motion.div>
 			</motion.div>
 		</div>
 	);

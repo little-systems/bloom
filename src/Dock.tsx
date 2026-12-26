@@ -376,6 +376,7 @@ const Dock = memo(function Dock() {
 	const [openFolderId, setOpenFolderId] = useState<string | null>(null);
 	const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
 	const [folderAnchorX, setFolderAnchorX] = useState(0);
+	const [folderAnchorY, setFolderAnchorY] = useState(0);
 	const [folderDropTarget, setFolderDropTargetState] = useState<string | null>(null);
 	const folderDropTargetRef = useRef<string | null>(null);
 	const setFolderDropTarget = (id: string | null) => {
@@ -1379,7 +1380,13 @@ const Dock = memo(function Dock() {
 			`[data-dock-folder-id="${folderId}"]`
 		);
 		const rect = element?.getBoundingClientRect();
-		if (rect) setFolderAnchorX(rect.left + rect.width / 2);
+		if (rect) {
+			setFolderAnchorX(rect.left + rect.width / 2);
+			setFolderAnchorY(rect.bottom);
+		} else {
+			setFolderAnchorX(window.innerWidth / 2);
+			setFolderAnchorY(window.innerHeight - 56);
+		}
 		clearFolderHoverTimer();
 		setContextMenu(null);
 		setActiveSubmenu(null);
@@ -1403,8 +1410,9 @@ const Dock = memo(function Dock() {
 		);
 		const rect = element?.getBoundingClientRect();
 		if (!rect) return;
-		const next = rect.left + rect.width / 2;
-		setFolderAnchorX((prev) => (Math.abs(prev - next) < 0.5 ? prev : next));
+		const nextX = rect.left + rect.width / 2;
+		setFolderAnchorX((prev) => (Math.abs(prev - nextX) < 0.5 ? prev : nextX));
+		setFolderAnchorY((prev) => (Math.abs(prev - rect.bottom) < 0.5 ? prev : rect.bottom));
 	}, [openFolderId, dockLayout, pinnedApps, viewportWidth]);
 
 	const toggleFolderPanel = (folderId: string) => {
@@ -3036,14 +3044,18 @@ const Dock = memo(function Dock() {
 																onPointerUp={() => setPressedApp(null)}
 																onPointerCancel={() => setPressedApp(null)}
 															>
-																<FolderIconArt
-																	icons={icons}
-																	customIcon={
-																		customIcons[folderIconKey(folder.id)] ?? null
-																	}
-																/>
+																{!isOpen && (
+																	<FolderIconArt
+																		icons={icons}
+																		customIcon={
+																			customIcons[
+																				folderIconKey(folder.id)
+																			] ?? null
+																		}
+																	/>
+																)}
 															</motion.div>
-															{entry.runningCount > 0 && (
+															{!isOpen && entry.runningCount > 0 && (
 																<WindowDots
 																	count={entry.runningCount}
 																	background={entry.runningBackground}
@@ -3636,6 +3648,8 @@ const Dock = memo(function Dock() {
 						panelLeft={folderPanelLeft}
 						panelWidth={openFolderPanelWidth}
 						arrowX={folderArrowX}
+						originX={folderAnchorX}
+						originY={folderAnchorY}
 						bottom={popupBottom + 18}
 						editing={renamingFolderId === openFolder.id}
 						dropTargetKey={dropTargetKey}

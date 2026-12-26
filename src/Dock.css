@@ -1126,7 +1126,7 @@ body {
 	box-sizing: border-box;
 	display: flex;
 	flex-direction: column;
-	gap: 4px;
+	gap: 0;
 	padding: 8px 12px 12px;
 	border-radius: 20px;
 	color: var(--bloom-text, white);
@@ -1141,6 +1141,14 @@ body {
 		inset 0 1px 0 color-mix(in srgb, var(--bloom-text, white) 14%, transparent);
 	outline: none;
 	will-change: transform, opacity;
+}
+
+.folder-panel-content {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	width: 100%;
+	min-height: 0;
 }
 
 .folder-panel-arrow {
