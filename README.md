@@ -39,7 +39,7 @@ It's two ideas working as one: **the Island** — a notch at the top of your scr
 
 A small living notch at the top of your screen. Resting, it's just your clock. Hover and it opens up with the little things you check all day. Click and it blooms into the view you left off on; scroll or swipe to drift between them. Width, height, corners and position all move on their own springs, so nothing snaps or cuts.
 
-- **Command Center** — Wi-Fi and Bluetooth (with their networks and devices a click deeper), Do Not Disturb, energy saver, dock and notch modes, the system tray and Bloom's settings — plus volume and brightness sliders you can drag without leaving the notch. Click the speaker or sun to tuck it down, click again to bring it back.
+- **Command Center** — Wi-Fi and Bluetooth (with their networks and devices a click deeper), dock and notch modes, sound output and input switching, and a power menu for lock, sleep, restart and shut down sit alongside quick buttons for Do Not Disturb, energy saver, night light, dark mode, mic mute, keep awake, system tray, notifications and Settings. Volume and brightness sliders are right there too — click the speaker or sun to tuck them down, click again to bring them back. Press and hold a tile to rearrange the Command Center on the spot, or build your own layout in Settings.
 - **Calendar & Timer** — Your month at a glance with a flip-clock focus timer beside it. Pick a preset, hit start, and let the notch keep time while you work.
 - **System** — A quiet, live look at CPU, memory, storage, network and graphics, only while it's open. Turn it on in **Settings → Notch → Panels → System**.
 - **Connected Devices** — Battery and audio details for the things you're wearing or plugged into, and illustrated little hellos when a Bluetooth device, USB drive, webcam or audio gadget connects — even if the notch was hiding.
@@ -83,7 +83,7 @@ A taskbar with a pulse. Bloom moves into the taskbar's place on your desktop, so
 <img width="1100" alt="Bloom Settings opened to the About tab, showing the Bloom logo, wordmark and version over a gallery wallpaper" src="docs/screenshots/settings.jpg" />
 
 - **Make it feel like yours** — Dark, Light, a custom color or Adaptive Accent, with opacity, saturation, edge shine and rounded screen corners.
-- **Shape your screens** — Choose which views the notch holds, which widgets sit beside the clock (weather, battery, CPU, RAM, disk, network), where the HUDs live and how big everything feels.
+- **Shape your screens** — Choose which views the notch holds, arrange the widgets beside the clock (weather, battery, CPU, RAM, disk, network), build your own Command Center layout, place the HUDs and pick a size that feels right.
 - **A first run that helps** — Setup walks you through the Island, Dock, overlays and preferences with a live preview of your desktop. Replay the tour anytime from **Settings → General**.
 - **Tinker if you want to** — Every option lives in a plain `settings.json`; edits apply live, and Settings can export or import your setup. Keys are documented in [SETTINGS.md](SETTINGS.md).
 - **In your language** — English, Русский, Français, Español, Italiano, Português (Brasil) and Português (Portugal), with English filling in the gaps. Help add more in [TRANSLATING.md](TRANSLATING.md).
