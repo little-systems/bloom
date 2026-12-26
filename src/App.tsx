@@ -51,7 +51,6 @@ import {
 	isCommandToggle,
 	parseCommandCenterConfig,
 	serializeCommandCenterConfig,
-	tilesUseCompactLayout,
 	type CommandCenterButtonId,
 	type CommandCenterConfig,
 	type CommandCenterSliderId,
@@ -4702,9 +4701,7 @@ function App() {
 										>
 											<div className="cc-sections">
 												{commandCenterConfig.tiles.length > 0 && (
-													<div
-														className={`cc-pills-grid${tilesUseCompactLayout(commandCenterConfig.tiles.length) ? " cc-pills-grid--compact" : ""}`}
-													>
+													<div className="cc-pills-grid">
 														{commandCenterConfig.tiles.map(renderCommandTile)}
 													</div>
 												)}

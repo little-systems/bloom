@@ -385,7 +385,7 @@
 		var(--cce-card-shadow);
 }
 
-/* ── Tiles: two centred columns, or three compact columns for 5–6 tiles ── */
+/* ── Tiles: two centred columns, uniform size ── */
 .cce-tiles {
 	display: flex;
 	flex-wrap: wrap;
@@ -399,34 +399,12 @@
 	height: 34px;
 }
 
-.cce-tiles--compact {
-	gap: 7px;
-}
-
-.cce-tiles--compact > .cce-tile-item {
-	height: 30px;
-}
-
-.cce-tiles--compact .cce-tile-drag {
-	gap: 6px;
-	padding: 0 9px;
-}
-
-.cce-tiles--compact .cce-tile-drag > svg {
-	width: 12px;
-	height: 12px;
-}
-
-.cce-tiles--compact .cce-tile-label {
-	font-size: 9px;
-}
-
 .cce-tile-drag {
 	height: 100%;
 	display: flex;
 	align-items: center;
 	gap: 7px;
-	padding: 0 11px;
+	padding: 0 24px 0 11px;
 	border-radius: 999px;
 	background: var(--cce-item-bg);
 	border: 1px solid var(--cce-item-border);
@@ -452,9 +430,9 @@
 	text-overflow: ellipsis;
 }
 
-/* ── Buttons: filling row of circles, sized by count ── */
+/* ── Buttons: uniform 38px circles, gaps tuned by count ── */
 .cce-buttons {
-	--cce-bubble: 42px;
+	--cce-bubble: 38px;
 	--cce-bubble-gap: 18px;
 	display: flex;
 	flex-wrap: nowrap;
@@ -464,45 +442,36 @@
 }
 
 .cce-buttons[data-count="6"] {
-	--cce-bubble: 42px;
 	justify-content: space-between;
 	gap: 0;
 }
 
-.cce-buttons[data-count="5"] {
-	--cce-bubble: 46px;
-	--cce-bubble-gap: 20px;
-}
-
 .cce-buttons[data-count="4"] {
-	--cce-bubble: 48px;
-	--cce-bubble-gap: 24px;
+	--cce-bubble-gap: 22px;
 }
 
 .cce-buttons[data-count="3"] {
-	--cce-bubble: 48px;
-	--cce-bubble-gap: 28px;
+	--cce-bubble-gap: 24px;
 }
 
 .cce-buttons[data-count="2"] {
-	--cce-bubble: 48px;
-	--cce-bubble-gap: 28px;
+	--cce-bubble-gap: 24px;
 }
 
 .cce-buttons[data-count="1"] {
-	--cce-bubble: 48px;
+	--cce-bubble-gap: 0;
 }
 
 .cce-button-item {
 	position: relative;
 	flex: none;
-	width: var(--cce-bubble, 42px);
-	height: var(--cce-bubble, 42px);
+	width: var(--cce-bubble, 38px);
+	height: var(--cce-bubble, 38px);
 }
 
 .cce-button-drag > svg {
-	width: 20px;
-	height: 20px;
+	width: 18px;
+	height: 18px;
 }
 
 .cce-button-drag {
@@ -690,6 +659,12 @@
 	right: -2px;
 }
 
+/* Pills curve at the corners, so the tile remove badge sits inside its right end. */
+.cce-tile-item .cce-remove {
+	top: calc(50% - 8.5px);
+	right: 5px;
+}
+
 .cce-tile-item:hover .cce-remove,
 .cce-tile-item:focus-within .cce-remove,
 .cce-button-item:hover .cce-remove,
@@ -775,8 +750,8 @@
 
 .cce-add-button {
 	flex: none;
-	width: 42px;
-	height: 42px;
+	width: 38px;
+	height: 38px;
 	padding: 0;
 	border-radius: 50%;
 }

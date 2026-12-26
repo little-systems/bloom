@@ -50,18 +50,11 @@ export const COMMAND_CENTER_SECTIONS: readonly CommandCenterSection[] = [
 ];
 
 // Capacities that fit the Command Center without clipping: tiles always use
-// two columns; 5–6 stack a third row of slightly shorter tiles. The round
-// buttons fit one centred row of six, and two sliders stack.
-// The Edit entry is a press-and-hold gesture, so the default 4/6/2 layout
-// keeps the original 375×230 footprint.
+// the same two-column size (up to three rows), the round bubbles fit one
+// centred row of six, and two sliders stack.
 export const MAX_COMMAND_CENTER_TILES = 6;
 export const MAX_COMMAND_CENTER_BUTTONS = 6;
 export const MAX_COMMAND_CENTER_SLIDERS = 2;
-
-/** Five or six tiles are slightly shorter so the third row stays compact. */
-export function tilesUseCompactLayout(count: number): boolean {
-	return count > 4;
-}
 
 /** Today's Command Center, so existing users see no change. */
 export const DEFAULT_COMMAND_CENTER_CONFIG: Readonly<{
@@ -193,8 +186,7 @@ const CC_PAD_BOTTOM = 12;
 const CC_SECTION_GAP = 8;
 const CC_TILE_ROW = 34;
 const CC_TILE_GAP = 10;
-const CC_TILE_COMPACT_ROW = 30;
-const CC_TILE_COMPACT_GAP = 8;
+const CC_BUBBLE_SIZE = 38;
 const CC_SLIDER_ROW = 18;
 const CC_SLIDER_GAP = 8;
 const CC_EMPTY_HEIGHT = 56;
@@ -203,17 +195,11 @@ const CC_EMPTY_HEIGHT = 56;
 export function commandCenterHeight(config: CommandCenterConfig): number {
 	const sections: number[] = [];
 	if (config.tiles.length > 0) {
-		const compact = tilesUseCompactLayout(config.tiles.length);
-		const rowHeight = compact ? CC_TILE_COMPACT_ROW : CC_TILE_ROW;
-		const gap = compact ? CC_TILE_COMPACT_GAP : CC_TILE_GAP;
 		const rows = Math.ceil(config.tiles.length / 2);
-		sections.push(rows * rowHeight + (rows - 1) * gap);
+		sections.push(rows * CC_TILE_ROW + (rows - 1) * CC_TILE_GAP);
 	}
 	if (config.buttons.length > 0) {
-		// Matches the bubble sizes in App.css / editor CSS: six fill the row at
-		// 42px, five use 46px, and four or fewer use 48px.
-		const count = config.buttons.length;
-		sections.push(count === 6 ? 42 : count === 5 ? 46 : 48);
+		sections.push(CC_BUBBLE_SIZE);
 	}
 	if (config.sliders.length > 0) {
 		sections.push(
