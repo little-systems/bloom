@@ -86,6 +86,9 @@ pub static CURRENT_BRIGHTNESS: AtomicU32 = AtomicU32::new(50);
 pub static CURRENT_VOLUME: AtomicU32 = AtomicU32::new(50);
 pub static LAST_BRIGHTNESS_CHANGE: AtomicI64 = AtomicI64::new(0);
 pub static ANY_MEDIA_PLAYING: AtomicBool = AtomicBool::new(false);
+/// Whether the notch is showing its music bars, as it reports with
+/// `set_visualizer_active`. False until it reports some.
+pub static VISUALIZER_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// Source AppUserModelID of the media session Bloom currently displays, set by
 /// the media worker. `open_media_source_app` targets exactly this session.
 pub static SELECTED_MEDIA_SOURCE: Mutex<Option<String>> = Mutex::new(None);

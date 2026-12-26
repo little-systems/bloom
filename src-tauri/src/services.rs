@@ -225,6 +225,7 @@ unsafe extern "system" fn keyboard_hook_proc(
 use crate::state::*;
 use crate::types::*;
 use crate::utils::*;
+use crate::visualizer::{SampleFormat, SpectrumAnalyzer};
 
 pub fn setup_taskbar_hook() {
     unsafe {
@@ -655,21 +656,22 @@ unsafe extern "system" fn taskbar_event_proc(
     }
 }
 
+/// How often the visualizer sends new levels while the bars are on screen.
+const VISUALIZER_FRAME_MS: u64 = 32;
+/// How often it checks whether to start again while stopped.
+const VISUALIZER_IDLE_MS: u64 = 120;
+
 pub fn setup_audio_visualization(app_handle: AppHandle) {
     std::thread::spawn(move || {
         use windows::Win32::Media::Audio::{
             eConsole, eRender, IAudioCaptureClient, IAudioClient, IMMDevice, IMMDeviceEnumerator,
-            AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK,
+            AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK,
         };
         use windows::Win32::System::Com::{
             CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
         };
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-
-            const NUM_BANDS: usize = 5;
-            let mut max_band_energies = [0.01f32; NUM_BANDS];
-            let mut prev_values = [0.1f32; NUM_BANDS];
 
             loop {
                 let _: Result<(), String> = (|| {
@@ -704,16 +706,14 @@ pub fn setup_audio_visualization(app_handle: AppHandle) {
                         .map_err(|e| format!("GetMixFormat failed: {:?}", e))?;
 
                     let channels = (*format_ptr).nChannels as usize;
-                    let bits_per_sample = (*format_ptr).wBitsPerSample;
-                    let bytes_per_sample = (bits_per_sample / 8) as usize;
-
-                    if bytes_per_sample == 0 || channels == 0 || bytes_per_sample > 4 {
+                    let Some(sample_format) = SampleFormat::from_mix_format(format_ptr) else {
+                        let (tag, bits) = ((*format_ptr).wFormatTag, (*format_ptr).wBitsPerSample);
                         CoTaskMemFree(Some(format_ptr as *const _));
                         return Err(format!(
-                            "Invalid audio format: channels={}, bits={}",
-                            channels, bits_per_sample
+                            "Unsupported audio format: tag={tag}, channels={channels}, bits={bits}"
                         ));
-                    }
+                    };
+                    let frame_bytes = channels * sample_format.bytes();
 
                     let buffer_duration = 10_000_000i64;
                     audio_client
@@ -733,22 +733,34 @@ pub fn setup_audio_visualization(app_handle: AppHandle) {
                         .GetService()
                         .map_err(|e| format!("GetService failed: {:?}", e))?;
 
-                    audio_client
-                        .Start()
-                        .map_err(|e| format!("Start failed: {:?}", e))?;
-
-                    const FFT_SIZE: usize = 512;
-                    let mut fft_buffer = vec![0.0f32; FFT_SIZE];
-                    let mut fft_input: Vec<rustfft::num_complex::Complex<f32>> =
-                        vec![rustfft::num_complex::Complex::new(0.0, 0.0); FFT_SIZE];
-                    let mut buffer_pos = 0;
-
-                    let mut planner = rustfft::FftPlanner::<f32>::new();
-                    let fft = planner.plan_fft_forward(FFT_SIZE);
-
+                    let mut capturing = false;
+                    let mut analyzer = SpectrumAnalyzer::new(sample_format, channels);
                     let mut last_device_check = std::time::Instant::now();
                     loop {
-                        std::thread::sleep(std::time::Duration::from_millis(32));
+                        // Nobody sees the bars while nothing plays, the notch is
+                        // hidden or it doesn't show them. The stream is stopped
+                        // then: a running one keeps the audio hardware awake, and
+                        // with it the whole PC in Modern Standby.
+                        let active = ANY_MEDIA_PLAYING.load(Ordering::Relaxed)
+                            && NOTCH_IS_VISIBLE.load(Ordering::Relaxed)
+                            && VISUALIZER_ACTIVE.load(Ordering::Relaxed);
+                        if active != capturing {
+                            if active {
+                                analyzer.restart();
+                                audio_client.Start()
+                            } else {
+                                // Reset drops what was captured but not read, so
+                                // the bars don't resume on old audio.
+                                audio_client.Stop().and_then(|()| audio_client.Reset())
+                            }
+                            .map_err(|e| format!("Start or stop failed: {:?}", e))?;
+                            capturing = active;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(if active {
+                            VISUALIZER_FRAME_MS
+                        } else {
+                            VISUALIZER_IDLE_MS
+                        }));
 
                         if last_device_check.elapsed().as_secs() >= 2 {
                             last_device_check = std::time::Instant::now();
@@ -767,160 +779,45 @@ pub fn setup_audio_visualization(app_handle: AppHandle) {
                             }
                         }
 
-                        // Skip all heavy processing if nothing is playing
-                        if !ANY_MEDIA_PLAYING.load(Ordering::Relaxed) {
-                            // Still gotta clear the buffer to avoid lag when it starts
-                            loop {
-                                let len = match capture_client.GetNextPacketSize() {
-                                    Ok(l) => l,
-                                    Err(_) => {
-                                        return Err("Device invalidated".into());
-                                    }
-                                };
-                                if len == 0 {
-                                    break;
-                                }
-                                let mut data_ptr: *mut u8 = std::ptr::null_mut();
-                                let mut num_frames = 0u32;
-                                let mut flags = 0u32;
-                                if capture_client
-                                    .GetBuffer(
-                                        &mut data_ptr,
-                                        &mut num_frames,
-                                        &mut flags,
-                                        None,
-                                        None,
-                                    )
-                                    .is_err()
-                                {
-                                    return Err("Device invalidated".into());
-                                }
-                                let _ = capture_client.ReleaseBuffer(num_frames);
-                            }
-                            continue;
-                        }
-
-                        let mut device_invalidated = false;
+                        // A stopped stream has no packets, but asking still reports
+                        // a device that was unplugged or reconfigured, so it is
+                        // reopened now and not when the music starts.
                         loop {
-                            let packet_length = match capture_client.GetNextPacketSize() {
-                                Ok(len) => len,
-                                Err(_) => {
-                                    device_invalidated = true;
-                                    break;
-                                }
-                            };
+                            let packet_length = capture_client
+                                .GetNextPacketSize()
+                                .map_err(|e| format!("Device invalidated: {:?}", e))?;
                             if packet_length == 0 {
                                 break;
                             }
                             let mut data_ptr: *mut u8 = std::ptr::null_mut();
                             let mut num_frames = 0u32;
                             let mut flags = 0u32;
-
-                            if capture_client
+                            capture_client
                                 .GetBuffer(&mut data_ptr, &mut num_frames, &mut flags, None, None)
-                                .is_err()
-                            {
-                                device_invalidated = true;
-                                break;
-                            }
+                                .map_err(|e| format!("Device invalidated: {:?}", e))?;
 
-                            if !data_ptr.is_null()
-                                && num_frames > 0
-                                && bytes_per_sample > 0
-                                && channels > 0
-                            {
-                                let stride = channels * bytes_per_sample;
-                                for frame in 0..num_frames as usize {
-                                    let frame_offset = frame * stride;
-                                    let mut sample_val: i64 = 0;
-                                    for ch in 0..channels {
-                                        let sample_offset = frame_offset + ch * bytes_per_sample;
-                                        let sample: i64 = match bytes_per_sample {
-                                            2 => {
-                                                *(data_ptr.add(sample_offset) as *const i16) as i64
-                                            }
-                                            4 => {
-                                                *(data_ptr.add(sample_offset) as *const i32) as i64
-                                            }
-                                            _ => 0,
-                                        };
-                                        sample_val = sample_val.wrapping_add(sample);
-                                    }
-                                    sample_val /= channels as i64;
-                                    let normalized = match bytes_per_sample {
-                                        2 => (sample_val as f32) / 32768.0,
-                                        4 => (sample_val as f32) / 2147483648.0,
-                                        _ => 0.0,
-                                    };
-                                    if buffer_pos < FFT_SIZE {
-                                        let window = 0.5
-                                            * (1.0
-                                                - (2.0 * std::f32::consts::PI * buffer_pos as f32
-                                                    / FFT_SIZE as f32)
-                                                    .cos());
-                                        fft_buffer[buffer_pos] = normalized * window;
-                                        buffer_pos += 1;
-                                    }
-                                    if buffer_pos >= FFT_SIZE {
-                                        // Run FFT on the windowed buffer
-                                        for (i, &sample) in fft_buffer.iter().enumerate() {
-                                            fft_input[i] =
-                                                rustfft::num_complex::Complex::new(sample, 0.0);
-                                        }
-                                        fft.process(&mut fft_input);
-
-                                        let band_ranges =
-                                            [(1, 2), (2, 6), (6, 18), (18, 60), (60, 200)];
-                                        let mut output = [0.0f32; NUM_BANDS];
-                                        for (band_idx, &(bin_start, bin_end)) in
-                                            band_ranges.iter().enumerate()
-                                        {
-                                            let mut total_mag = 0.0f32;
-                                            let mut count = 0u32;
-                                            for bin in fft_input
-                                                .iter()
-                                                .take(bin_end.min(FFT_SIZE / 2))
-                                                .skip(bin_start)
-                                            {
-                                                total_mag += bin.norm();
-                                                count += 1;
-                                            }
-                                            let avg_mag = total_mag / count.max(1) as f32;
-                                            let mut scaled_mag = avg_mag;
-                                            let weighting = [1.2, 1.2, 1.5, 2.8, 5.0];
-                                            scaled_mag *= weighting[band_idx];
-                                            if scaled_mag > max_band_energies[band_idx] {
-                                                max_band_energies[band_idx] = scaled_mag;
-                                            } else {
-                                                max_band_energies[band_idx] *= 0.99;
-                                            }
-                                            let target = (scaled_mag
-                                                / max_band_energies[band_idx].max(0.12))
-                                            .min(1.0)
-                                            .powf(0.75);
-                                            let is_rising = target > prev_values[band_idx];
-                                            let smooth_factor = if is_rising { 0.10 } else { 0.20 };
-                                            output[band_idx] = prev_values[band_idx]
-                                                * smooth_factor
-                                                + target * (1.0 - smooth_factor);
-                                            output[band_idx] = output[band_idx].clamp(0.18, 1.0);
-                                            prev_values[band_idx] = output[band_idx];
-                                        }
-                                        let _ = app_handle.emit(
-                                            "audio-visualization",
-                                            AudioVisualizationData {
-                                                frequencies: output.to_vec(),
-                                            },
-                                        );
-                                        buffer_pos = 0;
-                                    }
+                            let frames = num_frames as usize;
+                            if frames > 0 {
+                                let silent = flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0;
+                                if silent || data_ptr.is_null() {
+                                    analyzer.push_silence(frames);
+                                } else {
+                                    analyzer.push(std::slice::from_raw_parts(
+                                        data_ptr,
+                                        frames * frame_bytes,
+                                    ));
                                 }
-                                let _ = capture_client.ReleaseBuffer(num_frames);
                             }
+                            let _ = capture_client.ReleaseBuffer(num_frames);
                         }
 
-                        if device_invalidated {
-                            return Err("Device invalidated".into());
+                        if let Some(levels) = analyzer.take_levels() {
+                            let _ = app_handle.emit(
+                                "audio-visualization",
+                                AudioVisualizationData {
+                                    frequencies: levels.to_vec(),
+                                },
+                            );
                         }
                     }
                 })();
