@@ -3044,18 +3044,15 @@ const Dock = memo(function Dock() {
 																onPointerUp={() => setPressedApp(null)}
 																onPointerCancel={() => setPressedApp(null)}
 															>
-																{!isOpen && (
-																	<FolderIconArt
-																		icons={icons}
-																		customIcon={
-																			customIcons[
-																				folderIconKey(folder.id)
-																			] ?? null
-																		}
-																	/>
-																)}
+																<FolderIconArt
+																	icons={icons}
+																	customIcon={
+																		customIcons[folderIconKey(folder.id)] ??
+																		null
+																	}
+																/>
 															</motion.div>
-															{!isOpen && entry.runningCount > 0 && (
+															{entry.runningCount > 0 && (
 																<WindowDots
 																	count={entry.runningCount}
 																	background={entry.runningBackground}
