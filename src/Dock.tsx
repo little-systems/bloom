@@ -2157,23 +2157,16 @@ const Dock = memo(function Dock() {
 		const wrappers = Array.from(
 			document.querySelectorAll<HTMLElement>("[data-dock-pinned]")
 		);
-		const draggedIndex = wrappers.findIndex(
-			(element) => element.dataset.dockToken === tokenId
-		);
 		const remaining = wrappers.filter(
 			(element) => element.dataset.dockToken !== tokenId
 		);
-		const index = insertionIndex(
+		return insertionIndex(
 			x,
 			remaining.map((element) => {
 				const rect = element.getBoundingClientRect();
 				return rect.left + rect.width / 2;
 			})
 		);
-		return {
-			index,
-			visualIndex: draggedIndex === -1 || index <= draggedIndex ? index : index + 1
-		};
 	};
 
 	/** The top-level slot a running app dragged to `x` (CSS pixels) would be
@@ -2399,11 +2392,10 @@ const Dock = memo(function Dock() {
 		clearMergeHover();
 	};
 
-	const dragTopFolder = (x: number, tokenId: string) => {
+	const dragTopFolder = (tokenId: string) => {
 		if (draggingTopRef.current?.tokenId !== tokenId) return;
 		if (folderDropTargetRef.current) setFolderDropTarget(null);
 		clearMergeHover();
-		setPinInsertIndex(topInsertPosition(x, tokenId).visualIndex);
 	};
 
 	const dragTopApp = (x: number, y: number, appKey: string, tokenId: string) => {
@@ -2413,25 +2405,22 @@ const Dock = memo(function Dock() {
 		if (folderHit) {
 			clearMergeHover();
 			setFolderDropTarget(folderHit);
-			setPinInsertIndex(null);
 			return;
 		}
 		if (folderDropTargetRef.current) setFolderDropTarget(null);
 		const appHit = pinnedAppAtPoint(x, y, appKey);
 		if (appHit) {
-			setPinInsertIndex(null);
 			updateMergeCandidate(appHit, appKey);
 			return;
 		}
 		clearMergeHover();
-		setPinInsertIndex(topInsertPosition(x, tokenId).visualIndex);
 	};
 
 	const finishTopDrag = (point: { x: number; y: number }) => {
 		const dragged = draggingTopRef.current;
 		const mergeTarget = mergeTargetRef.current;
 		const folderDropId = folderDropTargetRef.current;
-		const insertIndex = dragged ? topInsertPosition(point.x, dragged.tokenId).index : null;
+		const insertIndex = dragged ? topInsertPosition(point.x, dragged.tokenId) : null;
 		clearMergeHover();
 		setFolderDropTarget(null);
 		setPinInsertIndex(null);
@@ -2867,9 +2856,7 @@ const Dock = memo(function Dock() {
 														tokenId: entry.tokenId
 													})
 												}
-												onDrag={(_, info) =>
-													dragTopFolder(info.point.x, entry.tokenId)
-												}
+												onDrag={() => dragTopFolder(entry.tokenId)}
 												onDragEnd={(_, info) => finishTopDrag(info.point)}
 												onContextMenu={(e) =>
 													handleFolderContextMenu(e, entry.folder.id)
