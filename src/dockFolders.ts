@@ -317,6 +317,25 @@ export function moveAppToNewFolder(
 	};
 }
 
+/** Combines two pinned apps into one new folder at the earlier app's spot. */
+export function mergeAppsIntoNewFolder(
+	layout: DockLayout,
+	appKeyA: string,
+	appKeyB: string,
+	folder: { id: string; name: string; createdAt?: number }
+): DockLayout {
+	const items = [...new Set([appKeyB, appKeyA])];
+	const topIndices = items
+		.map((key) => layout.top.findIndex((token) => token.kind === "app" && token.key === key))
+		.filter((index) => index >= 0);
+	const atTopIndex = topIndices.length > 0 ? Math.min(...topIndices) : undefined;
+	return createFolder(
+		layout,
+		{ id: folder.id, name: folder.name, items, createdAt: folder.createdAt },
+		atTopIndex
+	);
+}
+
 export function renameFolder(layout: DockLayout, folderId: string, name: string): DockLayout {
 	const trimmed = name.trim();
 	if (!trimmed) return layout;

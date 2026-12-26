@@ -2,7 +2,7 @@ import { t, tCount, useTranslation, resolveLanguage, setLocale } from "./i18n";
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, memo } from "react";
 import { motion, AnimatePresence, Reorder } from "framer-motion";
 import { invoke } from "@tauri-apps/api/core";
-import { ChevronUp } from "lucide-react";
+import { ChevronUp, FolderPlus } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import "./Dock.css";
@@ -44,6 +44,7 @@ import {
 	addAppsToFolder as addAppsToFolderLayout,
 	createFolder as createFolderLayout,
 	emptyDockLayout,
+	mergeAppsIntoNewFolder,
 	moveAppToFolder as moveAppToFolderLayout,
 	moveAppToNewFolder as moveAppToNewFolderLayout,
 	newFolderId,
@@ -94,6 +95,9 @@ export function appIdentity(p: string, executable?: string, name?: string) {
 
 const itemKey = (app: AppInfo) => appIdentity(app.path, app.executable, app.name);
 const folderIconKey = (folderId: string) => `dock-folder:${folderId}`;
+/** How long an app dragged over another dock app must stay there before the
+ * hover turns into a "create folder" target. */
+const MERGE_HOVER_DELAY_MS = 380;
 
 type TopEntry =
 	| { kind: "app"; tokenId: string; key: string; app: AppInfo }
@@ -404,10 +408,26 @@ const Dock = memo(function Dock() {
 	const handleFolderActivateRef = useRef<(folderId: string) => void>(() => {});
 	const openFolderIdRef = useRef<string | null>(null);
 	const draggingTopRef = useRef<
-		| { kind: "app"; appKey: string }
+		| { kind: "app"; appKey: string; startIndex: number }
 		| { kind: "folder"; folderId: string }
 		| null
 	>(null);
+	const [mergeTargetKey, setMergeTargetKeyState] = useState<string | null>(null);
+	const mergeTargetRef = useRef<string | null>(null);
+	const mergeCandidateRef = useRef<string | null>(null);
+	const mergeHoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const setMergeTarget = (key: string | null) => {
+		mergeTargetRef.current = key;
+		setMergeTargetKeyState((prev) => (prev === key ? prev : key));
+	};
+	const clearMergeHover = () => {
+		if (mergeHoverTimerRef.current) {
+			clearTimeout(mergeHoverTimerRef.current);
+			mergeHoverTimerRef.current = null;
+		}
+		mergeCandidateRef.current = null;
+		setMergeTarget(null);
+	};
 	// The interface scale is applied as webview zoom, so the dock is laid out and
 	// rasterized at its real size. Scaling it with a CSS transform left icons
 	// blurry while idle (#477). The layout code below still divides by `scale`
@@ -2103,6 +2123,52 @@ const Dock = memo(function Dock() {
 		return null;
 	};
 
+	/** While an app is dragged across the pinned row, the neighbor that slid
+	 * out of the slot under the pointer is the app it would merge with. After
+	 * a short hover it becomes the folder target; a quick drop just reorders. */
+	const updateMergeCandidate = (y: number, appKey: string, startIndex: number) => {
+		const wrappers = Array.from(
+			document.querySelectorAll<HTMLElement>("[data-dock-pinned]")
+		);
+		const currentIndex = wrappers.findIndex(
+			(element) => element.dataset.dockKey === appKey
+		);
+		if (currentIndex === -1 || currentIndex === startIndex) {
+			clearMergeHover();
+			return;
+		}
+		const neighborIndex = currentIndex > startIndex ? currentIndex - 1 : currentIndex + 1;
+		const neighbor = wrappers[neighborIndex];
+		const neighborKey = neighbor?.dataset.dockKey ?? null;
+		if (!neighbor || !neighborKey || neighborKey === appKey) {
+			clearMergeHover();
+			return;
+		}
+		const rect = neighbor.getBoundingClientRect();
+		if (Math.abs(y - (rect.top + rect.height / 2)) > 42) {
+			clearMergeHover();
+			return;
+		}
+		if (mergeCandidateRef.current === neighborKey) return;
+		mergeCandidateRef.current = neighborKey;
+		if (mergeHoverTimerRef.current) {
+			clearTimeout(mergeHoverTimerRef.current);
+			mergeHoverTimerRef.current = null;
+		}
+		setMergeTarget(null);
+		mergeHoverTimerRef.current = setTimeout(() => {
+			mergeHoverTimerRef.current = null;
+			const active = draggingTopRef.current;
+			if (
+				mergeCandidateRef.current === neighborKey &&
+				active?.kind === "app" &&
+				active.appKey === appKey
+			) {
+				setMergeTarget(neighborKey);
+			}
+		}, MERGE_HOVER_DELAY_MS);
+	};
+
 	/** The top-level slot a running app dragged to `x` (CSS pixels) would be
 	 * pinned at, or null while it's still outside the pinned icons. */
 	const runningDropIndex = (x: number) => {
@@ -2141,6 +2207,9 @@ const Dock = memo(function Dock() {
 
 	useEffect(() => {
 		invoke("setup_dock_drop").catch(() => {});
+		return () => {
+			if (mergeHoverTimerRef.current) clearTimeout(mergeHoverTimerRef.current);
+		};
 	}, []);
 
 	useEffect(() => {
@@ -2314,12 +2383,37 @@ const Dock = memo(function Dock() {
 
 	const handleTopDragEnd = (folderDropId: string | null) => {
 		const dragged = draggingTopRef.current;
+		const mergeTarget = mergeTargetRef.current;
+		clearMergeHover();
 		setIsDragging(false);
 		setPressedApp(null);
 		setFolderDropTarget(null);
 		draggingTopRef.current = null;
+		const mergeIntoFolder =
+			dragged?.kind === "app" &&
+			!folderDropId &&
+			mergeTarget &&
+			mergeTarget !== dragged.appKey &&
+			layoutRef.current.top.some(
+				(token) => token.kind === "app" && token.key === mergeTarget
+			) &&
+			layoutRef.current.top.some(
+				(token) => token.kind === "app" && token.key === dragged.appKey
+			);
 		if (dragged?.kind === "app" && folderDropId) {
 			updateDockLayout(moveAppToFolderLayout(layoutRef.current, dragged.appKey, folderDropId));
+		} else if (mergeIntoFolder) {
+			const id = newFolderId(layoutRef.current.folders.map((folder) => folder.id));
+			const merged = mergeAppsIntoNewFolder(
+				layoutRef.current,
+				dragged.appKey,
+				mergeTarget,
+				{ id, name: t("dock.folders.newFolderName") }
+			);
+			updateDockLayout(merged);
+			setContextMenu(null);
+			setActiveSubmenu(null);
+			openFolderPanel(id);
 		} else if (pinsRef.current) {
 			persistDockState(pinsRef.current, layoutRef.current);
 		}
@@ -2423,6 +2517,7 @@ const Dock = memo(function Dock() {
 	const iconVariants = {
 		idle: { y: 0, scale: 1 },
 		hover: { y: -5, scale: 1.1 },
+		merge: { y: -7, scale: 1.15 },
 		drag: { y: -10, scale: 1.1, opacity: 0.8 },
 		tap: { scale: 0.95 }
 	};
@@ -2710,6 +2805,7 @@ const Dock = memo(function Dock() {
 													setHoveredApp(null);
 													setPressedApp(null);
 													setFolderDropTarget(null);
+													clearMergeHover();
 												}}
 												onDragEnd={() => handleTopDragEnd(null)}
 												onContextMenu={(e) =>
@@ -2798,17 +2894,38 @@ const Dock = memo(function Dock() {
 													reorderingPins.current = true;
 													draggingTopRef.current = {
 														kind: "app",
-														appKey: entry.key
+														appKey: entry.key,
+														startIndex: layoutRef.current.top.findIndex(
+															(token) =>
+																token.kind === "app" &&
+																token.key === entry.key
+														)
 													};
 													setIsDragging(true);
 													setHoveredApp(null);
 													setPressedApp(null);
 													setFolderDropTarget(null);
+													clearMergeHover();
 												}}
 												onDrag={(_, info) => {
-													if (draggingTopRef.current?.kind !== "app") return;
-													setFolderDropTarget(
-														folderDropTargetAt(info.point.x, info.point.y)
+													const dragged = draggingTopRef.current;
+													if (dragged?.kind !== "app") return;
+													const folderHit = folderDropTargetAt(
+														info.point.x,
+														info.point.y
+													);
+													if (folderHit) {
+														clearMergeHover();
+														setFolderDropTarget(folderHit);
+														return;
+													}
+													if (folderDropTargetRef.current) {
+														setFolderDropTarget(null);
+													}
+													updateMergeCandidate(
+														info.point.y,
+														dragged.appKey,
+														dragged.startIndex
 													);
 												}}
 												onDragEnd={(_, info) =>
@@ -2828,9 +2945,10 @@ const Dock = memo(function Dock() {
 											>
 												{(() => {
 													const app = entry.app;
+													const isMergeTarget = mergeTargetKey === entry.key;
 													return (
 														<motion.div
-															className={`dock-icon-wrapper${dropTargetKey === entry.key ? " dock-drop-target" : ""}${pinInsertIndex === pinIndex ? " dock-insert-before" : ""}${pinInsertIndex === topItems.length && pinIndex === topItems.length - 1 ? " dock-insert-after" : ""}`}
+															className={`dock-icon-wrapper${dropTargetKey === entry.key ? " dock-drop-target" : ""}${pinInsertIndex === pinIndex ? " dock-insert-before" : ""}${pinInsertIndex === topItems.length && pinIndex === topItems.length - 1 ? " dock-insert-after" : ""}${isMergeTarget ? " dock-merge-target" : ""}`}
 															data-dock-key={entry.key}
 															data-dock-pinned=""
 															initial={ITEM_INITIAL}
@@ -2954,11 +3072,41 @@ const Dock = memo(function Dock() {
 															</AnimatePresence>
 
 															{/* Fallback to text tooltip if previews are disabled, app isn't running, or preview failed to load */}
-															{(!dockPreviewEnabled ||
-																(dockPreviewEnabled &&
-																	hoveredApp === entry.key &&
-																	!previewData)) && (
-																<div className="tooltip">{app.name}</div>
+															{!isMergeTarget &&
+																(!dockPreviewEnabled ||
+																	(dockPreviewEnabled &&
+																		hoveredApp === entry.key &&
+																		!previewData)) && (
+																	<div className="tooltip">{app.name}</div>
+																)}
+															{isMergeTarget && (
+																<div className="dock-merge-hint" aria-hidden="true">
+																	<motion.div
+																		className="dock-merge-hint-pill"
+																		initial={{
+																			opacity: 0,
+																			y: 8,
+																			scale: 0.88
+																		}}
+																		animate={{
+																			opacity: 1,
+																			y: 0,
+																			scale: 1
+																		}}
+																		transition={{
+																			type: "spring",
+																			stiffness: 520,
+																			damping: 28
+																		}}
+																	>
+																		<FolderPlus
+																			size={12}
+																			strokeWidth={2.2}
+																			aria-hidden="true"
+																		/>
+																		{t("dock.folders.mergeHint")}
+																	</motion.div>
+																</div>
 															)}
 															<motion.div
 																className="dock-icon"
@@ -2966,11 +3114,13 @@ const Dock = memo(function Dock() {
 																animate={
 																	pressedApp === entry.key
 																		? "tap"
-																		: isDragging && !app.is_pinned
-																			? "idle"
-																			: hoveredApp === entry.key && !isDragging
-																				? "hover"
-																				: "idle"
+																		: isMergeTarget
+																			? "merge"
+																			: isDragging && !app.is_pinned
+																				? "idle"
+																				: hoveredApp === entry.key && !isDragging
+																					? "hover"
+																					: "idle"
 																}
 																whileDrag="drag"
 																onPointerDown={() => setPressedApp(entry.key)}

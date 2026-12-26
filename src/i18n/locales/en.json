@@ -288,6 +288,7 @@
 			"renameLabel": "Folder name",
 			"emptyTitle": "This folder is empty",
 			"emptyHint": "Add apps or drag them here",
+			"mergeHint": "Release to create folder",
 			"menu": {
 				"open": "Open",
 				"newFolder": "New Folder",

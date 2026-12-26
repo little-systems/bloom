@@ -1537,3 +1537,61 @@ body {
 		0 0 26px color-mix(in srgb, var(--bloom-accent, #64a8ff) 32%, transparent),
 		inset 0 1px 0 color-mix(in srgb, var(--bloom-text, white) 14%, transparent);
 }
+
+/* Dragging one pinned app over another: after a short hover the displaced
+   neighbor becomes a folder drop target. */
+.dock-icon-wrapper.dock-merge-target::after {
+	content: "";
+	position: absolute;
+	inset: -6px;
+	border-radius: 15px;
+	box-shadow:
+		0 0 0 2px color-mix(in srgb, var(--bloom-accent, #64a8ff) 72%, white),
+		0 0 22px color-mix(in srgb, var(--bloom-accent, #64a8ff) 45%, transparent);
+	pointer-events: none;
+	animation: merge-target-pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes merge-target-pulse {
+	0%,
+	100% {
+		transform: scale(0.96);
+		opacity: 0.72;
+	}
+	50% {
+		transform: scale(1.04);
+		opacity: 1;
+	}
+}
+
+.dock-merge-hint {
+	position: absolute;
+	bottom: calc(100% + 16px);
+	left: 50%;
+	transform: translateX(-50%);
+	z-index: 12;
+	pointer-events: none;
+	white-space: nowrap;
+}
+
+.dock-merge-hint-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	padding: 5px 9px;
+	border-radius: 9px;
+	background: var(--bloom-bg-expanded, rgba(30, 30, 30, 0.95));
+	border: 1px solid color-mix(in srgb, var(--bloom-accent, #64a8ff) 55%, transparent);
+	color: var(--bloom-text, white);
+	font-size: 11px;
+	font-weight: 600;
+	letter-spacing: -0.01em;
+	box-shadow:
+		0 8px 22px rgba(0, 0, 0, 0.35),
+		inset 0 1px 0 color-mix(in srgb, var(--bloom-text, white) 12%, transparent);
+}
+
+.dock-merge-hint-pill svg {
+	color: color-mix(in srgb, var(--bloom-accent, #64a8ff) 78%, white);
+	flex: none;
+}

@@ -366,6 +366,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `dock.folders.renameLabel` | Folder name |
 | `dock.folders.emptyTitle` | This folder is empty |
 | `dock.folders.emptyHint` | Add apps or drag them here |
+| `dock.folders.mergeHint` | Release to create folder |
 
 ## Dock → Folders → Menu
 

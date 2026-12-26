@@ -3,6 +3,7 @@ import {
 	addAppsToFolder,
 	createFolder,
 	emptyDockLayout,
+	mergeAppsIntoNewFolder,
 	moveAppToFolder,
 	moveAppToNewFolder,
 	orderedPinKeys,
@@ -137,6 +138,19 @@ test("moveAppToNewFolder wraps an app at its old top-level spot", () => {
 		{ kind: "app", key: "d" }
 	]);
 	expect(next.folders[0].items).toEqual(["b"]);
+});
+
+test("merging two apps creates a folder at the earlier app's spot", () => {
+	const start = reconcileDockLayout(null, keys);
+	const next = mergeAppsIntoNewFolder(start, "a", "c", { id: "f1", name: "New" });
+	expect(next.top).toEqual([
+		{ kind: "folder", id: "f1" },
+		{ kind: "app", key: "b" },
+		{ kind: "app", key: "d" }
+	]);
+	expect(next.folders[0].items).toEqual(["c", "a"]);
+	const same = mergeAppsIntoNewFolder(start, "b", "b", { id: "f2", name: "One" });
+	expect(same.folders[0].items).toEqual(["b"]);
 });
 
 test("rename ignores blank names; ungroup restores apps in place", () => {
