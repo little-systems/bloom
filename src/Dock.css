@@ -1676,3 +1676,46 @@ body {
 		color-mix(in srgb, var(--bloom-text, white) 8%, transparent) 100%
 	);
 }
+
+.folder-panel-morph-sheen {
+	position: absolute;
+	inset: 0;
+	z-index: 3;
+	pointer-events: none;
+	border-radius: inherit;
+	background: linear-gradient(
+		150deg,
+		color-mix(in srgb, var(--bloom-text, white) 30%, transparent) 0%,
+		color-mix(in srgb, var(--bloom-text, white) 11%, transparent) 45%,
+		color-mix(in srgb, var(--bloom-text, white) 4%, transparent) 100%
+	);
+	border: 1px solid color-mix(in srgb, var(--bloom-text, white) 20%, transparent);
+	box-shadow:
+		inset 0 1px 0 color-mix(in srgb, var(--bloom-text, white) 26%, transparent),
+		0 10px 24px rgba(0, 0, 0, 0.25);
+	backdrop-filter: blur(10px);
+	-webkit-backdrop-filter: blur(10px);
+}
+
+.dock-drag-ghost .dock-icon-wrapper {
+	transition:
+		opacity 0.14s ease,
+		transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.dock-drag-ghost.is-absorbed .dock-icon-wrapper {
+	opacity: 0;
+	transform: scale(0.55);
+}
+
+.folder-morph-bubble {
+	position: fixed;
+	width: 34px;
+	height: 34px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	z-index: 4;
+	pointer-events: none;
+	will-change: transform, opacity;
+}

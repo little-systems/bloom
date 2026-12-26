@@ -3634,7 +3634,7 @@ const Dock = memo(function Dock() {
 			{draggedTopEntry && (
 				<div
 					ref={dragGhostRef}
-					className={`dock-drag-ghost${dockIconOnly ? " dock-icon-only" : ""}`}
+					className={`dock-drag-ghost${dockIconOnly ? " dock-icon-only" : ""}${mergeTargetKey || folderDropTarget ? " is-absorbed" : ""}`}
 					style={{
 						transform: `translate3d(${dragGhostPosRef.current.left}px, ${dragGhostPosRef.current.top}px, 0)`
 					}}
