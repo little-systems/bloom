@@ -1719,3 +1719,16 @@ body {
 	pointer-events: none;
 	will-change: transform, opacity;
 }
+
+.popup-target-banner.is-full {
+	border-color: color-mix(in srgb, var(--bloom-text, white) 24%, transparent);
+}
+
+.popup-app-row.is-disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+
+.popup-app-row.is-disabled:hover {
+	background: transparent;
+}

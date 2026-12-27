@@ -4,6 +4,7 @@ import {
 	useRef,
 	useState,
 	type CSSProperties,
+	type KeyboardEvent as ReactKeyboardEvent,
 	type MouseEvent as ReactMouseEvent,
 	type RefObject
 } from "react";
@@ -282,6 +283,53 @@ export function DockFolderPanel({
 		setActiveKey(String(event.active.id));
 	};
 
+	const handlePanelKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+		const target = event.target as HTMLElement | null;
+		if (target?.closest("input")) return;
+		const key = event.key;
+		if (
+			key !== "ArrowLeft" &&
+			key !== "ArrowRight" &&
+			key !== "ArrowUp" &&
+			key !== "ArrowDown" &&
+			key !== "Home" &&
+			key !== "End"
+		) {
+			return;
+		}
+		const items = Array.from(
+			containerRef.current?.querySelectorAll<HTMLElement>(".folder-app-item") ?? []
+		);
+		if (!items.length) return;
+		const active = document.activeElement as HTMLElement | null;
+		const currentIndex = active ? items.indexOf(active) : -1;
+		let nextIndex = currentIndex;
+		if (currentIndex === -1) {
+			nextIndex = key === "End" || key === "ArrowLeft" || key === "ArrowUp" ? items.length - 1 : 0;
+		} else if (key === "Home") {
+			nextIndex = 0;
+		} else if (key === "End") {
+			nextIndex = items.length - 1;
+		} else if (key === "ArrowLeft") {
+			if (currentIndex % columns > 0) nextIndex = currentIndex - 1;
+		} else if (key === "ArrowRight") {
+			if (currentIndex % columns < columns - 1 && currentIndex + 1 < items.length) {
+				nextIndex = currentIndex + 1;
+			}
+		} else if (key === "ArrowUp") {
+			if (currentIndex - columns >= 0) nextIndex = currentIndex - columns;
+		} else if (key === "ArrowDown") {
+			if (currentIndex + columns < items.length) nextIndex = currentIndex + columns;
+		}
+		if (nextIndex === currentIndex && currentIndex !== -1) {
+			event.preventDefault();
+			return;
+		}
+		event.preventDefault();
+		event.stopPropagation();
+		items[nextIndex]?.focus();
+	};
+
 	const onDragEnd = (event: DragEndEvent) => {
 		finishDrag();
 		const { active, over, delta, activatorEvent } = event;
@@ -356,6 +404,7 @@ export function DockFolderPanel({
 					}}
 					onAnimationComplete={onSettled}
 					onClick={(event) => event.stopPropagation()}
+					onKeyDown={handlePanelKeyDown}
 					onContextMenu={(event) => {
 						event.preventDefault();
 						event.stopPropagation();

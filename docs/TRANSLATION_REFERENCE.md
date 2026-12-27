@@ -361,6 +361,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `dock.folders.addApps` | Add apps |
 | `dock.folders.addAppsTo` | Add to {{name}} |
 | `dock.folders.close` | Close folder |
+| `dock.folders.full` | This folder is full (25 apps max) |
 | `dock.folders.rename` | Rename folder |
 | `dock.folders.renameLabel` | Folder name |
 | `dock.folders.emptyTitle` | This folder is empty |

@@ -7,6 +7,7 @@ export const DOCK_FOLDERS_SETTING = "bloom-dock-folders";
 export const DOCK_FOLDERS_VERSION = 1;
 export const MAX_FOLDER_COLUMNS = 5;
 export const MAX_FOLDER_ROWS = 5;
+export const MAX_FOLDER_ITEMS = MAX_FOLDER_COLUMNS * MAX_FOLDER_ROWS;
 
 /**
  * The folder grid expands in this order, adding width first and then height:
@@ -43,6 +44,16 @@ export interface DockLayout {
 
 export function emptyDockLayout(): DockLayout {
 	return { version: DOCK_FOLDERS_VERSION, folders: [], top: [] };
+}
+
+/** Whether every key would fit in the folder (keys already inside don't count). */
+export function canAddAppsToFolder(
+	folder: DockFolder | undefined,
+	keys: Iterable<string>
+): boolean {
+	if (!folder) return false;
+	const incoming = [...new Set(keys)].filter((key) => !folder.items.includes(key));
+	return folder.items.length + incoming.length <= MAX_FOLDER_ITEMS;
 }
 
 const cleanKey = (value: unknown) => (typeof value === "string" ? value.trim() : "");
@@ -141,6 +152,7 @@ export function reconcileDockLayout(layout: DockLayout | null, pinKeys: string[]
 		seenFolderIds.add(id);
 		const items: string[] = [];
 		for (const item of folder.items ?? []) {
+			if (items.length >= MAX_FOLDER_ITEMS) break;
 			const key = cleanKey(item);
 			if (!pinSet.has(key) || assigned.has(key)) continue;
 			assigned.add(key);
@@ -231,7 +243,7 @@ export function createFolder(
 	folder: { id: string; name: string; items?: string[]; createdAt?: number },
 	atTopIndex?: number
 ): DockLayout {
-	const items = [...new Set(folder.items ?? [])];
+	const items = [...new Set(folder.items ?? [])].slice(0, MAX_FOLDER_ITEMS);
 	const next = detachKeys(layout, items);
 	const token: DockTopItem = { kind: "folder", id: folder.id };
 	const index =
@@ -253,6 +265,7 @@ export function createFolder(
 export function moveAppToFolder(layout: DockLayout, appKey: string, folderId: string): DockLayout {
 	const folder = layout.folders.find((entry) => entry.id === folderId);
 	if (!folder) return layout;
+	if (folder.items.includes(appKey) || !canAddAppsToFolder(folder, [appKey])) return layout;
 	const next = detachKeys(layout, [appKey]);
 	return {
 		...next,

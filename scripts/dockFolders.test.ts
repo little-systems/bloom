@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
 import {
 	addAppsToFolder,
+	canAddAppsToFolder,
 	createFolder,
 	emptyDockLayout,
 	folderGridShape,
+	MAX_FOLDER_ITEMS,
 	mergeAppsIntoNewFolder,
 	moveAppToFolder,
 	moveAppToNewFolder,
@@ -21,6 +23,50 @@ import {
 } from "../src/dockFolders";
 
 const keys = ["a", "b", "c", "d"];
+
+test("folder capacity is hard-capped at 25 apps", () => {
+	const keys25 = Array.from({ length: 26 }, (_, i) => `app${i}`);
+	const full = reconcileDockLayout(
+		{
+			version: 1,
+			folders: [{ id: "f1", name: "Full", items: keys25, createdAt: 1 }],
+			top: [{ kind: "folder", id: "f1" }]
+		},
+		keys25
+	);
+	expect(full.folders[0].items).toHaveLength(MAX_FOLDER_ITEMS);
+	expect(full.folders[0].items).not.toContain("app25");
+	expect(full.top).toContainEqual({ kind: "app", key: "app25" });
+
+	const almost = reconcileDockLayout(
+		{
+			version: 1,
+			folders: [{ id: "f1", name: "Full", items: keys25.slice(0, 24), createdAt: 1 }],
+			top: [
+				{ kind: "folder", id: "f1" },
+				{ kind: "app", key: "app24" },
+				{ kind: "app", key: "app25" }
+			]
+		},
+		keys25
+	);
+	expect(canAddAppsToFolder(almost.folders[0], ["app24"])).toBe(true);
+	expect(canAddAppsToFolder(almost.folders[0], ["app24", "app25"])).toBe(false);
+	const with24 = moveAppToFolder(almost, "app24", "f1");
+	expect(with24.folders[0].items).toHaveLength(25);
+	const rejected = moveAppToFolder(with24, "app25", "f1");
+	expect(rejected.folders[0].items).toHaveLength(25);
+	expect(rejected.top).toContainEqual({ kind: "app", key: "app25" });
+	// re-adding an existing member is a no-op
+	expect(moveAppToFolder(with24, "app0", "f1")).toEqual(with24);
+	// createFolder never creates an oversized folder
+	const created = createFolder(reconcileDockLayout(null, keys25), {
+		id: "f2",
+		name: "Big",
+		items: keys25
+	});
+	expect(created.folders[0].items).toHaveLength(25);
+});
 
 test("folder grid grows horizontally then vertically up to 5×5", () => {
 	expect(folderGridShape(0)).toEqual({ columns: 1, rows: 1 });

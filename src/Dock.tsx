@@ -52,7 +52,9 @@ import {
 	DOCK_FOLDERS_SETTING,
 	addAppsToFolder as addAppsToFolderLayout,
 	createFolder as createFolderLayout,
+	canAddAppsToFolder,
 	emptyDockLayout,
+	MAX_FOLDER_ITEMS,
 	mergeAppsIntoNewFolder,
 	moveAppToFolder as moveAppToFolderLayout,
 	moveAppToNewFolder as moveAppToNewFolderLayout,
@@ -387,6 +389,7 @@ const Dock = memo(function Dock() {
 	};
 	const folderPanelRef = useRef<HTMLDivElement>(null);
 	const folderOpenedByDragRef = useRef(false);
+	const folderFocusActivatedRef = useRef(false);
 	const folderHoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const openFolder = dockLayout.folders.find((folder) => folder.id === openFolderId) ?? null;
 	const folderOpen = !!openFolder;
@@ -415,6 +418,18 @@ const Dock = memo(function Dock() {
 	const [toast, setToast] = useState<string | null>(null);
 	const iconPickerTargetRef = useRef<string | null>(null);
 	const toastTimerRef = useRef<any>(null);
+	const showDockToast = (message: string, duration = 4000) => {
+		if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+		setToast(message);
+		toastTimerRef.current = setTimeout(() => setToast(null), duration);
+	};
+	const canAddToFolder = (folderId: string, keys: string[]): boolean => {
+		const folder = layoutRef.current.folders.find((entry) => entry.id === folderId);
+		if (!folder) return false;
+		if (canAddAppsToFolder(folder, keys)) return true;
+		showDockToast(t("dock.folders.full"));
+		return false;
+	};
 	const dockRef = useRef<HTMLDivElement>(null);
 	const trayButtonRef = useRef<HTMLButtonElement>(null);
 	const [trayPopupLayout, setTrayPopupLayout] = useState({ left: 0, width: 0 });
@@ -1130,6 +1145,7 @@ const Dock = memo(function Dock() {
 		if (!movedKeys.length) return [];
 		let layout = layoutRef.current;
 		if (target?.folderId) {
+			if (!canAddToFolder(target.folderId, movedKeys)) return [];
 			layout = addAppsToFolderLayout(layout, target.folderId, movedKeys);
 		} else {
 			const tokens = added.map((app) => ({ kind: "app" as const, key: itemKey(app) }));
@@ -1156,8 +1172,10 @@ const Dock = memo(function Dock() {
 		const existing = pinsRef.current.find((a) => isSameApp(a, app));
 		if (existing) {
 			if (target?.folderId) {
+				const existingKey = itemKey(existing);
+				if (!canAddToFolder(target.folderId, [existingKey])) return;
 				updateDockLayout(
-					addAppsToFolderLayout(layoutRef.current, target.folderId, [itemKey(existing)])
+					addAppsToFolderLayout(layoutRef.current, target.folderId, [existingKey])
 				);
 			}
 			return;
@@ -1378,6 +1396,7 @@ const Dock = memo(function Dock() {
 		const closingId = openFolderIdRef.current ?? openFolderId;
 		if (closingId) hideFolderIconDuringMorph(closingId, 170);
 		clearFolderHoverTimer();
+		folderFocusActivatedRef.current = false;
 		setOpenFolderId(null);
 		setRenamingFolderId(null);
 		setFolderDropTarget(null);
@@ -1417,6 +1436,7 @@ const Dock = memo(function Dock() {
 		setPreviewData(null);
 		setHoveredApp(null);
 		folderOpenedByDragRef.current = !!options?.fromDrag;
+		folderFocusActivatedRef.current = false;
 		const previousId = openFolderIdRef.current ?? openFolderId;
 		if (previousId && previousId !== folderId) {
 			hideFolderIconDuringMorph(previousId, 170);
@@ -1484,6 +1504,7 @@ const Dock = memo(function Dock() {
 	};
 
 	const moveAppToFolderById = (appKey: string, folderId: string) => {
+		if (!canAddToFolder(folderId, [appKey])) return;
 		updateDockLayout(moveAppToFolderLayout(layoutRef.current, appKey, folderId));
 	};
 
@@ -1524,18 +1545,20 @@ const Dock = memo(function Dock() {
 		updateDockLayout(reorderFolderItemsLayout(layoutRef.current, folderId, orderedKeys));
 	};
 
-	const addAppToFolder = async (app: AppInfo, folderId: string) => {
+	const addAppToFolder = async (app: AppInfo, folderId: string): Promise<boolean> => {
 		if (!pinsRef.current || !layoutRef.current.folders.some((entry) => entry.id === folderId))
-			return;
+			return false;
 		const existing = pinsRef.current.find((pin) => isSameApp(pin, app));
 		if (existing) {
-			updateDockLayout(
-				addAppsToFolderLayout(layoutRef.current, folderId, [itemKey(existing)])
-			);
-			return;
+			const key = itemKey(existing);
+			if (!canAddToFolder(folderId, [key])) return false;
+			updateDockLayout(addAppsToFolderLayout(layoutRef.current, folderId, [key]));
+			return true;
 		}
 		const pin = await resolvePinForApp(app);
+		if (!canAddToFolder(folderId, [itemKey(pin)])) return false;
 		insertPins([pin], { folderId });
+		return true;
 	};
 
 	/** Drops a folder member below the panel onto the dock, returning it to the
@@ -1773,12 +1796,26 @@ const Dock = memo(function Dock() {
 	useEffect(() => {
 		// Opening a folder by click or keyboard makes the dock activatable so
 		// Escape, the rename field and arrow navigation work. Hover-opening
-		// during an OS file drag must not steal foreground from the drag source.
-		if (!openFolderId || folderOpenedByDragRef.current) return;
+		// during an OS file drag must not steal foreground from the drag source,
+		// unless a rename is started from that panel.
+		if (!openFolderId) return;
+		const shouldActivate =
+			!folderOpenedByDragRef.current ||
+			renamingFolderId === openFolderId ||
+			folderFocusActivatedRef.current;
+		if (!shouldActivate) return;
+		folderFocusActivatedRef.current = true;
 		const request = ++popupFocusRequest.current;
+		const focusInput = renamingFolderId === openFolderId;
 		invoke("set_dock_keyboard_focus", { active: true })
 			.then(() => {
-				if (popupFocusRequest.current === request) folderPanelRef.current?.focus();
+				if (popupFocusRequest.current !== request) return;
+				const input = focusInput
+					? folderPanelRef.current?.querySelector<HTMLInputElement>(
+							".folder-rename-input"
+						)
+					: null;
+				(input ?? folderPanelRef.current)?.focus();
 			})
 			.catch(() => {});
 		return () => {
@@ -1788,7 +1825,7 @@ const Dock = memo(function Dock() {
 				}
 			}, 0);
 		};
-	}, [openFolderId]);
+	}, [openFolderId, renamingFolderId]);
 
 	useEffect(() => {
 		if (!openFolderId) return;
@@ -2473,7 +2510,11 @@ const Dock = memo(function Dock() {
 				(token) => token.kind === "app" && token.key === dragged.appKey
 			);
 		if (dragged?.kind === "app" && folderDropId) {
-			updateDockLayout(moveAppToFolderLayout(layoutRef.current, dragged.appKey, folderDropId));
+			if (canAddToFolder(folderDropId, [dragged.appKey])) {
+				updateDockLayout(
+					moveAppToFolderLayout(layoutRef.current, dragged.appKey, folderDropId)
+				);
+			}
 		} else if (mergeIntoFolder) {
 			const id = newFolderId(layoutRef.current.folders.map((folder) => folder.id));
 			const merged = mergeAppsIntoNewFolder(
@@ -4349,7 +4390,8 @@ const Dock = memo(function Dock() {
 						onAdd={(app: AppInfo) => {
 							if (addTargetFolderId) {
 								const folderId = addTargetFolderId;
-								void addAppToFolder(app, folderId).then(() => {
+								void addAppToFolder(app, folderId).then((added) => {
+									if (!added) return;
 									setShowAddPopup(false);
 									setAddTargetFolderId(null);
 									openFolderPanel(folderId);
@@ -4415,6 +4457,7 @@ function AddAppPopup({
 }) {
 	useTranslation();
 	const targetItems = useMemo(() => new Set(targetFolder?.items ?? []), [targetFolder]);
+	const targetFull = !!targetFolder && targetFolder.items.length >= MAX_FOLDER_ITEMS;
 	const inTargetFolder = useCallback(
 		(app: AppInfo) => {
 			if (!targetFolder) return false;
@@ -4565,7 +4608,7 @@ function AddAppPopup({
 			} else if (e.key === "Enter") {
 				e.preventDefault();
 				const target = flat[selectedIndex];
-				if (!target) return;
+				if (!target || targetFull) return;
 				// Already in the target folder / on the dock: dismiss, never pin twice.
 				if (targetFolder ? inTargetFolder(target) : pinnedMatch(target)) onClose();
 				else onAdd(target);
@@ -4594,7 +4637,8 @@ function AddAppPopup({
 		onAdd,
 		pinnedMatch,
 		targetFolder,
-		inTargetFolder
+		inTargetFolder,
+		targetFull
 	]);
 
 	const fetchedPathsRef = useRef<Set<string>>(new Set());
@@ -4695,8 +4739,10 @@ function AddAppPopup({
 				onClick={(e) => e.stopPropagation()}
 			>
 				{targetFolder && (
-					<div className="popup-target-banner">
-						{t("dock.folders.addAppsTo", { name: folderName(targetFolder) })}
+					<div className={`popup-target-banner${targetFull ? " is-full" : ""}`}>
+						{targetFull
+							? t("dock.folders.full")
+							: t("dock.folders.addAppsTo", { name: folderName(targetFolder) })}
 					</div>
 				)}
 				<div className="popup-search-row">
@@ -4746,8 +4792,9 @@ function AddAppPopup({
 											key={`${app.path}::${app.name}`}
 											data-idx={gi}
 											data-app-path={app.path}
-											className={`popup-app-row${gi === selectedIndex ? " selected" : ""}${marked ? " is-pinned" : ""}`}
+											className={`popup-app-row${gi === selectedIndex ? " selected" : ""}${marked ? " is-pinned" : ""}${targetFull ? " is-disabled" : ""}`}
 											onClick={() => {
+												if (targetFull) return;
 												if (marked) onClose();
 												else onAdd(app);
 											}}

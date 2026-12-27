@@ -283,6 +283,7 @@
 			"addApps": "Add apps",
 			"addAppsTo": "Add to {{name}}",
 			"close": "Close folder",
+			"full": "This folder is full (25 apps max)",
 			"rename": "Rename folder",
 			"renameLabel": "Folder name",
 			"emptyTitle": "This folder is empty",
