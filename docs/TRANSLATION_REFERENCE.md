@@ -277,9 +277,11 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.desktopWidgets.galleryOpen` | Drag a card onto the desktop, or click it to add it in the next free spot. |
 | `settings.desktopWidgets.openGallery` | Open Gallery |
 | `settings.desktopWidgets.closeGallery` | Close Gallery |
-| `settings.desktopWidgets.glass` | Glass Blur |
-| `settings.desktopWidgets.glassDesc` | Frosted blur of what is behind each card. Falls back to solid surfaces when unavailable. |
 | `settings.desktopWidgets.addTitle` | Add a Widget |
+| `settings.desktopWidgets.controlHint` | Drag widgets on the desktop to move them on the grid. Right-click a widget to switch between square and tile. |
+| `settings.desktopWidgets.sizeLabel` | Size of {{name}} widget |
+| `settings.desktopWidgets.square` | Square |
+| `settings.desktopWidgets.tile` | Tile |
 | `settings.desktopWidgets.clock` | Clock |
 | `settings.desktopWidgets.calendar` | Calendar |
 | `settings.desktopWidgets.empty` | No widgets on the desktop yet. Add one above or drag one from the gallery. |
@@ -290,7 +292,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.desktopWidgets.placementRight` | Right edge |
 | `settings.desktopWidgets.remove` | Remove {{name}} |
 | `settings.desktopWidgets.reset` | Reset Widget Layout |
-| `settings.desktopWidgets.resetDesc` | Restore Clock above Calendar on the right side of the desktop. |
+| `settings.desktopWidgets.resetDesc` | Restore the Calendar tile above the Clock square in the right-hand grid column. |
 
 ## Settings → Overlays
 

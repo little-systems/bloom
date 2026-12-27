@@ -221,9 +221,11 @@
 			"galleryOpen": "Drag a card onto the desktop, or click it to add it in the next free spot.",
 			"openGallery": "Open Gallery",
 			"closeGallery": "Close Gallery",
-			"glass": "Glass Blur",
-			"glassDesc": "Frosted blur of what is behind each card. Falls back to solid surfaces when unavailable.",
 			"addTitle": "Add a Widget",
+			"controlHint": "Drag widgets on the desktop to move them on the grid. Right-click a widget to switch between square and tile.",
+			"sizeLabel": "Size of {{name}} widget",
+			"square": "Square",
+			"tile": "Tile",
 			"clock": "Clock",
 			"calendar": "Calendar",
 			"empty": "No widgets on the desktop yet. Add one above or drag one from the gallery.",
@@ -234,7 +236,7 @@
 			"placementRight": "Right edge",
 			"remove": "Remove {{name}}",
 			"reset": "Reset Widget Layout",
-			"resetDesc": "Restore Clock above Calendar on the right side of the desktop."
+			"resetDesc": "Restore the Calendar tile above the Clock square in the right-hand grid column."
 		},
 		"overlays": {
 			"volume": "Volume HUD",

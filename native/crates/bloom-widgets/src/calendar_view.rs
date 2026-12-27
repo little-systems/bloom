@@ -1,28 +1,29 @@
-//! Calendar widget painter and hit geometry. All coordinates are DIPs in a 304-wide card whose
-//! height follows the displayed month's row count.
+//! Calendar widget painter and hit geometry for the square (200×200) and tile (360×200)
+//! footprints. All coordinates are DIPs. The card height is fixed; months needing fewer than six
+//! rows simply leave breathing room at the bottom.
 
 use windows::Win32::Graphics::Direct2D::ID2D1DeviceContext;
 use windows::Win32::Graphics::DirectWrite::IDWriteFactory;
 
 use crate::calendar::{
-    calendar_offset, calendar_rows, days_in_month, LocalTime, MONTHS, WEEKDAYS_SHORT_SUN0,
+    calendar_offset, days_in_month, LocalTime, MONTHS, MONTHS_SHORT, WEEKDAYS_SHORT_SUN0,
 };
-use crate::geometry::{Rect, CALENDAR_ROW_DIP, CALENDAR_WIDTH_DIP};
+use crate::geometry::{widget_size_dip, Rect};
 use crate::gfx::Gfx;
+use crate::layout::{WidgetKind, WidgetSize};
 use crate::paint::{chevron, fill_circle, fill_round, stroke_round, text, Align};
 use crate::settings::WidgetSettings;
 use crate::theme::Palette;
 
-pub const PAD: f32 = 18.0;
 pub const HEADER_Y: f32 = 12.0;
-pub const HEADER_H: f32 = 28.0;
-pub const NAV_W: f32 = 64.0;
-pub const TODAY_W: f32 = 46.0;
-pub const WEEKDAY_Y: f32 = 50.0;
-pub const WEEKDAY_H: f32 = 16.0;
-pub const GRID_Y: f32 = 70.0;
-pub const DAY_W: f32 = 28.0;
-pub const DAY_H: f32 = 26.0;
+pub const HEADER_H: f32 = 24.0;
+pub const NAV_W: f32 = 44.0;
+pub const TODAY_W: f32 = 34.0;
+pub const WEEKDAY_Y: f32 = 40.0;
+pub const WEEKDAY_H: f32 = 12.0;
+pub const GRID_Y: f32 = 54.0;
+pub const ROW_H: f32 = 22.0;
+pub const DAY_CELL: f32 = 22.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CalAction {
@@ -37,17 +38,45 @@ pub enum CalendarHit {
     Drag,
 }
 
-fn nav_x() -> f32 {
-    CALENDAR_WIDTH_DIP - PAD - NAV_W
+#[derive(Clone, Copy, Debug)]
+struct CalMetrics {
+    width: f32,
+    pad_x: f32,
+    grid_w: f32,
+    col_w: f32,
+    small: bool,
 }
 
-fn today_rect() -> Rect {
-    Rect::new(nav_x() - 6.0 - TODAY_W, HEADER_Y + 2.0, TODAY_W, 24.0)
+fn metrics(size: WidgetSize) -> CalMetrics {
+    let width = widget_size_dip(WidgetKind::Calendar, size).0;
+    let small = size == WidgetSize::Square;
+    let (pad_x, grid_w) = if small {
+        (12.0, width - 24.0)
+    } else {
+        (40.0, 280.0)
+    };
+    CalMetrics {
+        width,
+        pad_x,
+        grid_w,
+        col_w: grid_w / 7.0,
+        small,
+    }
+}
+
+fn nav_rect(m: CalMetrics) -> Rect {
+    Rect::new(m.pad_x + m.grid_w - NAV_W, HEADER_Y, NAV_W, HEADER_H)
+}
+
+fn today_rect(m: CalMetrics) -> Rect {
+    let nav = nav_rect(m);
+    Rect::new(nav.x - 4.0 - TODAY_W, HEADER_Y + 1.0, TODAY_W, 22.0)
 }
 
 /// Hit test in widget-local DIPs. Navigation buttons win; everything else drags the widget.
-pub fn hit_calendar(x: f32, y: f32) -> CalendarHit {
-    let nav = Rect::new(nav_x(), HEADER_Y, NAV_W, HEADER_H);
+pub fn hit_calendar(size: WidgetSize, x: f32, y: f32) -> CalendarHit {
+    let m = metrics(size);
+    let nav = nav_rect(m);
     if nav.contains(x, y) {
         return CalendarHit::Action(if x < nav.x + NAV_W / 2.0 {
             CalAction::Prev
@@ -55,7 +84,7 @@ pub fn hit_calendar(x: f32, y: f32) -> CalendarHit {
             CalAction::Next
         });
     }
-    if today_rect().contains(x, y) {
+    if today_rect(m).contains(x, y) {
         return CalendarHit::Action(CalAction::Today);
     }
     CalendarHit::Drag
@@ -75,51 +104,43 @@ pub fn paint_calendar(
     now: &LocalTime,
     view_year: i32,
     view_month: u32,
+    size: WidgetSize,
     settings: &WidgetSettings,
     hover: Option<CalAction>,
 ) {
     let palette = Palette::from_settings(settings);
-    let w = CALENDAR_WIDTH_DIP;
-    let h = crate::geometry::calendar_size_dip(calendar_rows(
-        view_year,
-        view_month,
-        settings.monday_first,
-    ))
-    .1;
+    let m = metrics(size);
     let current = is_current_month(now, view_year, view_month);
     let hover = hover.filter(|action| match action {
         CalAction::Today => !current,
         _ => true,
     });
 
-    // Heading: "December 2026".
-    let heading_right = if current {
-        nav_x() - 6.0
+    // Heading: full month name on tiles, short month on squares to leave room for Today + nav.
+    let nav = nav_rect(m);
+    let today = today_rect(m);
+    let heading_right = if current { nav.x - 6.0 } else { today.x - 4.0 };
+    let month_name = if m.small {
+        MONTHS_SHORT[(view_month.clamp(1, 12) - 1) as usize]
     } else {
-        today_rect().x - 6.0
+        MONTHS[(view_month.clamp(1, 12) - 1) as usize]
     };
-    let heading = format!(
-        "{} {}",
-        MONTHS[(view_month.clamp(1, 12) - 1) as usize],
-        view_year
-    );
+    let heading = format!("{month_name} {view_year}");
     text(
         dc,
         dw,
         &heading,
-        PAD,
+        m.pad_x,
         HEADER_Y,
-        (heading_right - PAD).max(40.0),
+        (heading_right - m.pad_x).max(30.0),
         HEADER_H,
-        13.5,
+        if m.small { 11.0 } else { 12.5 },
         600,
-        palette.ink(0.95),
+        palette.ink(0.92),
         Align::Left,
     );
 
-    // Today pill appears only while browsing another month.
     if !current {
-        let today = today_rect();
         if hover == Some(CalAction::Today) {
             fill_round(
                 dc,
@@ -127,8 +148,8 @@ pub fn paint_calendar(
                 today.y,
                 today.w,
                 today.h,
-                7.0,
-                palette.ink(0.12),
+                6.0,
+                palette.ink(0.10),
             );
         }
         text(
@@ -139,48 +160,37 @@ pub fn paint_calendar(
             today.y,
             today.w,
             today.h,
-            10.5,
+            9.5,
             500,
-            palette.ink(0.78),
+            palette.ink(0.72),
             Align::Center,
         );
     }
 
     // Prev / next pill.
-    let nx = nav_x();
-    let nav = Rect::new(nx, HEADER_Y, NAV_W, HEADER_H);
-    let hovered_nav = matches!(hover, Some(CalAction::Prev | CalAction::Next));
-    fill_round(
-        dc,
-        nav.x,
-        nav.y,
-        nav.w,
-        nav.h,
-        14.0,
-        palette.ink(if hovered_nav { 0.075 } else { 0.05 }),
-    );
-    stroke_round(dc, nav.x, nav.y, nav.w, nav.h, 14.0, 1.0, palette.ink(0.11));
+    fill_round(dc, nav.x, nav.y, nav.w, nav.h, 12.0, palette.ink(0.035));
+    stroke_round(dc, nav.x, nav.y, nav.w, nav.h, 12.0, 1.0, palette.ink(0.08));
     let cy = HEADER_Y + HEADER_H / 2.0;
-    let prev_cx = nx + 16.0;
-    let next_cx = nx + NAV_W - 16.0;
+    let prev_cx = nav.x + 11.0;
+    let next_cx = nav.x + NAV_W - 11.0;
     if hover == Some(CalAction::Prev) {
-        fill_circle(dc, prev_cx, cy, 11.5, palette.ink(0.14));
+        fill_circle(dc, prev_cx, cy, 9.5, palette.ink(0.12));
     }
     if hover == Some(CalAction::Next) {
-        fill_circle(dc, next_cx, cy, 11.5, palette.ink(0.14));
+        fill_circle(dc, next_cx, cy, 9.5, palette.ink(0.12));
     }
     chevron(
         dc,
         gfx,
         prev_cx,
         cy,
-        11.0,
+        8.5,
         -1.0,
-        2.0,
+        1.9,
         palette.ink(if hover == Some(CalAction::Prev) {
-            0.98
+            0.95
         } else {
-            0.64
+            0.58
         }),
     );
     chevron(
@@ -188,19 +198,17 @@ pub fn paint_calendar(
         gfx,
         next_cx,
         cy,
-        11.0,
+        8.5,
         1.0,
-        2.0,
+        1.9,
         palette.ink(if hover == Some(CalAction::Next) {
-            0.98
+            0.95
         } else {
-            0.64
+            0.58
         }),
     );
 
     // Weekday heading.
-    let grid_w = w - 2.0 * PAD;
-    let col_w = grid_w / 7.0;
     let first_col = if settings.monday_first { 1 } else { 0 };
     for i in 0..7 {
         let name = WEEKDAYS_SHORT_SUN0[(i + first_col) % 7];
@@ -208,29 +216,37 @@ pub fn paint_calendar(
             dc,
             dw,
             name,
-            PAD + i as f32 * col_w,
+            m.pad_x + i as f32 * m.col_w,
             WEEKDAY_Y,
-            col_w,
+            m.col_w,
             WEEKDAY_H,
-            9.5,
+            if m.small { 8.0 } else { 9.0 },
             600,
             palette.ink(0.42),
             Align::Center,
         );
     }
 
-    // Day grid.
+    // Day grid: fixed cells, six rows maximum, today uses the neutral Bloom highlight (no accent).
     let offset = calendar_offset(view_year, view_month, settings.monday_first);
     let total = days_in_month(view_year, view_month);
     for day in 1..=total {
         let pos = offset + day as usize - 1;
         let row = (pos / 7) as f32;
         let col = (pos % 7) as f32;
-        let cell_x = PAD + col * col_w + (col_w - DAY_W) / 2.0;
-        let cell_y = GRID_Y + row * CALENDAR_ROW_DIP + 2.0;
+        let cell_x = m.pad_x + col * m.col_w + (m.col_w - DAY_CELL) / 2.0;
+        let cell_y = GRID_Y + row * ROW_H;
         let is_today = current && day == now.day;
         if is_today {
-            fill_round(dc, cell_x, cell_y, DAY_W, DAY_H, 8.0, palette.accent);
+            fill_round(
+                dc,
+                cell_x,
+                cell_y,
+                DAY_CELL,
+                DAY_CELL,
+                7.0,
+                palette.highlight,
+            );
         }
         text(
             dc,
@@ -238,21 +254,20 @@ pub fn paint_calendar(
             &day.to_string(),
             cell_x,
             cell_y,
-            DAY_W,
-            DAY_H,
-            11.5,
+            DAY_CELL,
+            DAY_CELL,
+            if m.small { 10.5 } else { 11.5 },
             if is_today { 600 } else { 400 },
             if is_today {
-                palette.on_accent
+                palette.on_highlight
             } else {
                 palette.ink(0.86)
             },
             Align::Center,
         );
     }
-
-    // Keep `h` used in debug builds as the authoritative card height.
-    debug_assert!(h >= GRID_Y + CALENDAR_ROW_DIP);
+    // Six 22-DIP rows end at 186 DIPs, leaving 14 DIPs inside the 200-DIP card height.
+    debug_assert!(nav.right() <= m.width);
 }
 
 #[cfg(test)]
@@ -260,28 +275,51 @@ mod tests {
     use super::*;
 
     #[test]
-    fn nav_hit_splits_prev_and_next() {
-        let y = HEADER_Y + HEADER_H / 2.0;
-        assert_eq!(
-            hit_calendar(nav_x() + 2.0, y),
-            CalendarHit::Action(CalAction::Prev)
-        );
-        assert_eq!(
-            hit_calendar(nav_x() + NAV_W / 2.0, y),
-            CalendarHit::Action(CalAction::Next)
-        );
-        assert_eq!(hit_calendar(nav_x() + NAV_W + 1.0, y), CalendarHit::Drag);
+    fn nav_hit_splits_prev_and_next_for_both_sizes() {
+        for size in WidgetSize::ALL {
+            let m = metrics(size);
+            let nav = nav_rect(m);
+            let y = nav.y + nav.h / 2.0;
+            assert_eq!(
+                hit_calendar(size, nav.x + 2.0, y),
+                CalendarHit::Action(CalAction::Prev)
+            );
+            assert_eq!(
+                hit_calendar(size, nav.x + NAV_W / 2.0, y),
+                CalendarHit::Action(CalAction::Next)
+            );
+            assert_eq!(hit_calendar(size, nav.right() + 1.0, y), CalendarHit::Drag);
+        }
     }
 
     #[test]
     fn today_button_and_grid_drag_regions() {
-        let t = today_rect();
-        assert_eq!(
-            hit_calendar(t.x + t.w / 2.0, t.y + t.h / 2.0),
-            CalendarHit::Action(CalAction::Today)
-        );
-        assert_eq!(hit_calendar(60.0, 150.0), CalendarHit::Drag);
-        assert_eq!(hit_calendar(18.0, 80.0), CalendarHit::Drag);
+        for size in WidgetSize::ALL {
+            let m = metrics(size);
+            let t = today_rect(m);
+            assert_eq!(
+                hit_calendar(size, t.x + t.w / 2.0, t.y + t.h / 2.0),
+                CalendarHit::Action(CalAction::Today)
+            );
+            assert_eq!(hit_calendar(size, m.width / 2.0, 150.0), CalendarHit::Drag);
+            assert_eq!(hit_calendar(size, m.pad_x, GRID_Y + 8.0), CalendarHit::Drag);
+        }
+    }
+
+    #[test]
+    fn metrics_fit_six_rows_and_both_footprints() {
+        for size in WidgetSize::ALL {
+            let m = metrics(size);
+            let last_row_bottom = (0..6).fold(0.0_f32, |max, row| {
+                max.max(GRID_Y + row as f32 * ROW_H + DAY_CELL)
+            });
+            assert!(last_row_bottom <= crate::geometry::WIDGET_HEIGHT_DIP);
+            let heading_current = nav_rect(m).x - 6.0 - m.pad_x;
+            let heading_browsing = today_rect(m).x - 4.0 - m.pad_x;
+            assert!(heading_current > 90.0);
+            assert!(heading_browsing > 80.0);
+            assert_eq!(m.width, widget_size_dip(WidgetKind::Calendar, size).0);
+        }
     }
 
     #[test]

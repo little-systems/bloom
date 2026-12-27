@@ -12,9 +12,7 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use windows::core::{w, Interface, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Dwm::{
-    DwmSetWindowAttribute, DWMWA_EXCLUDED_FROM_PEEK, DWMWA_USE_HOSTBACKDROPBRUSH,
-};
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_EXCLUDED_FROM_PEEK};
 use windows::Win32::Graphics::Gdi::UpdateWindow;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetLocalTime;
@@ -38,8 +36,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOWNOACTIVATE, WINDOWPOS, WINEVENT_OUTOFCONTEXT,
     WINEVENT_SKIPOWNPROCESS, WM_APP, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND,
     WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCHITTEST,
-    WM_TIMER, WM_WINDOWPOSCHANGING, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
-    WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
+    WM_RBUTTONUP, WM_TIMER, WM_WINDOWPOSCHANGING, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::UI::Composition::{ContainerVisual, SpriteVisual, Visual};
 use windows_numerics::{Vector2, Vector3};
@@ -55,12 +53,11 @@ use crate::desktop::{
 use crate::fonts;
 use crate::gallery_view::{self, GalleryHit};
 use crate::geometry::{
-    placement_from_px, widget_rect_px, widget_size_dip, widget_size_px, DisplayMetrics, Rect,
-    SNAP_DIP,
+    placement_from_px, widget_rect_px, widget_size_px, DisplayMetrics, Rect, SNAP_DIP,
 };
 use crate::gfx::{Gfx, Layer};
 use crate::glass::{Glass, Shape};
-use crate::layout::{WidgetInstance, WidgetKind, WidgetLayout};
+use crate::layout::{WidgetInstance, WidgetKind, WidgetLayout, WidgetSize};
 use crate::motion::Spring;
 use crate::service::{Command, StartConfig, WidgetEvent};
 use crate::settings::WidgetSettings;
@@ -70,8 +67,8 @@ const SHOW_CLASS: PCWSTR = w!("BloomWidgetsShow");
 const INPUT_CLASS: PCWSTR = w!("BloomWidgetsInput");
 const TIMER_ID: usize = 1;
 const REASSERT_TIMER_ID: usize = 2;
-const WIDGET_RADIUS_DIP: f32 = 22.0;
-const GALLERY_RADIUS_DIP: f32 = 24.0;
+const WIDGET_RADIUS_DIP: f32 = 24.0;
+const GALLERY_RADIUS_DIP: f32 = 20.0;
 const WM_APP_WAKE: u32 = crate::service::WM_APP_WAKE;
 const WM_APP_REASSERT: u32 = WM_APP + 2;
 /// WM_MOUSELEAVE (defined in Win32::UI::Controls in windows-rs; kept local so this module does
@@ -108,6 +105,7 @@ enum InputEvent {
     Leave,
     LDown(i32, i32),
     LUp(i32, i32),
+    RUp(i32, i32),
     Timer,
     /// Put the host back in the desktop layer, then run `followups` short delayed passes so the
     /// shell's Win+D / Show Desktop animation cannot finish by raising itself above the widgets.
@@ -218,6 +216,10 @@ unsafe extern "system" fn wnd_proc(
             push_event(hwnd, InputEvent::LUp(loword_x(lparam), hiword_y(lparam)));
             LRESULT(0)
         }
+        WM_RBUTTONUP => {
+            push_event(hwnd, InputEvent::RUp(loword_x(lparam), hiword_y(lparam)));
+            LRESULT(0)
+        }
         WM_TIMER => {
             if wparam.0 == TIMER_ID {
                 push_event(hwnd, InputEvent::Timer);
@@ -269,9 +271,19 @@ fn snap_spring() -> Spring {
     Spring::from_framer(420.0, 32.0, 1.0)
 }
 
+/// Newly added Clock widgets start as squares and Calendar widgets as wide tiles; both can be
+/// toggled afterwards.
+fn default_size(kind: WidgetKind) -> WidgetSize {
+    match kind {
+        WidgetKind::Clock => WidgetSize::Square,
+        WidgetKind::Calendar => WidgetSize::Tile,
+    }
+}
+
 struct WidgetView {
     id: String,
     kind: WidgetKind,
+    size: WidgetSize,
     glass: Glass,
     content: Layer,
     year: i32,
@@ -324,14 +336,10 @@ pub(crate) struct Host {
     hover: Option<(String, CalAction)>,
     drag: Option<WidgetDrag>,
     now: LocalTime,
-    live: bool,
-    live_supported: bool,
-    solid: bool,
     /// Remaining delayed desktop-layer reassert passes after a foreground change.
     reassert_left: u8,
     layout_shared: Arc<RwLock<WidgetLayout>>,
     gallery_shared: Arc<AtomicBool>,
-    blur_shared: Arc<AtomicBool>,
     on_event: Box<dyn Fn(WidgetEvent) + Send>,
     _target: Box<dyn std::any::Any>,
 }
@@ -389,7 +397,7 @@ impl Host {
     }
 
     fn paint_view(&self, view: &WidgetView) -> Result<(), String> {
-        let (w, h) = widget_size_dip(view.kind, view.year, view.month, self.settings.monday_first);
+        let (w, h) = crate::geometry::widget_size_dip(view.kind, view.size);
         let hover = match (&self.hover, view.kind) {
             (Some((id, action)), WidgetKind::Calendar) if id == &view.id => Some(*action),
             _ => None,
@@ -399,7 +407,9 @@ impl Host {
         let settings = &self.settings;
         let gfx = &self.gfx;
         err(view.content.paint(w, h, scale, |dc| match view.kind {
-            WidgetKind::Clock => clock_view::paint_clock(dc, &gfx.dwrite, gfx, &now, settings),
+            WidgetKind::Clock => {
+                clock_view::paint_clock(dc, &gfx.dwrite, gfx, &now, view.size, settings)
+            }
             WidgetKind::Calendar => calendar_view::paint_calendar(
                 dc,
                 &gfx.dwrite,
@@ -407,6 +417,7 @@ impl Host {
                 &now,
                 view.year,
                 view.month,
+                view.size,
                 settings,
                 hover,
             ),
@@ -451,25 +462,37 @@ impl Host {
 
     fn create_view(&self, instance: &WidgetInstance) -> Result<WidgetView, String> {
         let palette = self.palette();
-        let glass = err(Glass::new(
-            &self.gfx,
-            self.overlay_size(),
-            self.display.scale,
-            self.live,
-            palette.dark,
-            self.settings.opacity,
-        ))?;
+        let glass = err(Glass::new(&self.gfx, self.overlay_size()))?;
+        err(glass.apply_theme(&palette))?;
         let content = err(self.gfx.layer())?;
         err(glass.attach_content(&err(content.visual.cast::<Visual>())?))?;
         Ok(WidgetView {
             id: instance.id.clone(),
             kind: instance.kind,
+            size: instance.size,
             glass,
             content,
             year: self.now.year,
             month: self.now.month,
             rect: Rect::default(),
         })
+    }
+
+    /// Quantizes every layout placement onto the display grid (and nearby edges). Called once at
+    /// startup and after external layout replacement so saved/starter layouts also align.
+    fn quantize_layout(&mut self) {
+        let scale = self.display.scale;
+        for widget in &mut self.layout.widgets {
+            let rect = widget_rect_px(self.display, widget.kind, widget.size, &widget.placement);
+            widget.placement = placement_from_px(
+                self.display,
+                widget.kind,
+                widget.size,
+                rect.x,
+                rect.y,
+                SNAP_DIP * scale,
+            );
+        }
     }
 
     /// Reconciles widget views with `self.layout`: prunes removed, creates added, updates sizes and
@@ -491,15 +514,12 @@ impl Host {
                     .create_view(instance)
                     .map_err(|e| format!("create view {}: {e}", instance.id))?,
             };
-            let rect = widget_rect_px(
-                self.display,
-                view.kind,
-                &instance.placement,
-                view.year,
-                view.month,
-                self.settings.monday_first,
-            );
+            let rect = widget_rect_px(self.display, view.kind, view.size, &instance.placement);
             view.rect = rect;
+            view.size = instance.size;
+            view.glass
+                .apply_theme(&self.palette())
+                .map_err(|e| e.to_string())?;
             let shape = self.widget_shape(rect);
             err(view.glass.move_to(shape, [None; 5]))
                 .map_err(|e| format!("move view {}: {e}", view.id))?;
@@ -588,7 +608,7 @@ impl Host {
         let scale = self.display.scale;
         let lx = (x - view.rect.x) / scale;
         let ly = (y - view.rect.y) / scale;
-        match calendar_view::hit_calendar(lx, ly) {
+        match calendar_view::hit_calendar(view.size, lx, ly) {
             CalendarHit::Action(action) => Some((view.id.clone(), action)),
             CalendarHit::Drag => None,
         }
@@ -685,39 +705,11 @@ impl Host {
         if (next_year, next_month) == (year, month) {
             return Ok(());
         }
-        let id = self.views[index].id.clone();
-        if self
-            .hover
-            .as_ref()
-            .is_some_and(|(hover_id, _)| hover_id == &id)
-        {
-            self.hover = None;
-        }
-        let instance = self.layout.get(&id).cloned();
-        let (placement, kind) = match instance {
-            Some(instance) => (instance.placement, instance.kind),
-            None => return Ok(()),
-        };
-        {
-            let view = &mut self.views[index];
-            view.year = next_year;
-            view.month = next_month;
-            view.rect = widget_rect_px(
-                self.display,
-                kind,
-                &placement,
-                view.year,
-                view.month,
-                self.settings.monday_first,
-            );
-        }
-        let rect = self.views[index].rect;
-        let shape = self.widget_shape(rect);
-        let glass = &self.views[index].glass;
-        // Height changes need the input region updated at the new target size immediately.
-        err(glass.move_to(shape, [None; 5]))?;
+        let view = &mut self.views[index];
+        view.year = next_year;
+        view.month = next_month;
+        // Both footprints are fixed height, so only the painted content changes.
         self.paint_view(&self.views[index])?;
-        self.refresh_region();
         Ok(())
     }
 
@@ -726,29 +718,27 @@ impl Host {
         kind: WidgetKind,
         drop_center: Option<(f32, f32)>,
     ) -> Result<(), String> {
+        let size = default_size(kind);
+        let scale = self.display.scale;
         let placement = match drop_center {
             Some((cx, cy)) => {
-                let (w_px, h_px) = widget_size_px(
-                    self.display,
-                    kind,
-                    self.now.year,
-                    self.now.month,
-                    self.settings.monday_first,
-                );
+                let (w_px, h_px) = widget_size_px(self.display, kind, size);
                 placement_from_px(
                     self.display,
                     kind,
+                    size,
                     cx - w_px / 2.0,
                     cy - h_px / 2.0,
-                    self.now.year,
-                    self.now.month,
-                    self.settings.monday_first,
-                    SNAP_DIP * self.display.scale,
+                    SNAP_DIP * scale,
                 )
             }
-            None => crate::geometry::default_new_position(self.layout.widgets.len()),
+            None => {
+                let initial = crate::geometry::default_new_position(self.layout.widgets.len());
+                let rect = widget_rect_px(self.display, kind, size, &initial);
+                placement_from_px(self.display, kind, size, rect.x, rect.y, SNAP_DIP * scale)
+            }
         };
-        self.layout.add(kind, placement);
+        self.layout.add(kind, size, placement);
         self.sync_views().map_err(|e| format!("sync views: {e}"))?;
         if self.gallery.open {
             self.close_gallery()
@@ -880,28 +870,13 @@ impl Host {
         let Some(index) = self.view_index(&id) else {
             return Ok(());
         };
-        let (kind, year, month) = {
+        let (kind, size) = {
             let view = &self.views[index];
-            (view.kind, view.year, view.month)
+            (view.kind, view.size)
         };
-        let placement = placement_from_px(
-            self.display,
-            kind,
-            x - grab_dx,
-            y - grab_dy,
-            year,
-            month,
-            self.settings.monday_first,
-            0.0,
-        );
-        let rect = widget_rect_px(
-            self.display,
-            kind,
-            &placement,
-            year,
-            month,
-            self.settings.monday_first,
-        );
+        // Live drag previews stay on the layout grid (snap_px = 0 keeps edge-mode changes for drop).
+        let placement = placement_from_px(self.display, kind, size, x - grab_dx, y - grab_dy, 0.0);
+        let rect = widget_rect_px(self.display, kind, size, &placement);
         self.views[index].rect = rect;
         let shape = self.widget_shape(rect);
         err(self.views[index].glass.move_to(shape, [None; 5]))
@@ -919,7 +894,7 @@ impl Host {
         if view.kind == WidgetKind::Calendar {
             let lx = (x - view.rect.x) / scale;
             let ly = (y - view.rect.y) / scale;
-            if let CalendarHit::Action(action) = calendar_view::hit_calendar(lx, ly) {
+            if let CalendarHit::Action(action) = calendar_view::hit_calendar(view.size, lx, ly) {
                 return self.apply_calendar_action(index, action);
             }
         }
@@ -954,28 +929,19 @@ impl Host {
             self.refresh_region();
             return Ok(());
         };
-        let (kind, year, month, raw_x, raw_y) = {
+        let (kind, size, raw_x, raw_y) = {
             let view = &self.views[index];
-            (view.kind, view.year, view.month, view.rect.x, view.rect.y)
+            (view.kind, view.size, view.rect.x, view.rect.y)
         };
         let placement = placement_from_px(
             self.display,
             kind,
+            size,
             raw_x,
             raw_y,
-            year,
-            month,
-            self.settings.monday_first,
             SNAP_DIP * self.display.scale,
         );
-        let rect = widget_rect_px(
-            self.display,
-            kind,
-            &placement,
-            year,
-            month,
-            self.settings.monday_first,
-        );
+        let rect = widget_rect_px(self.display, kind, size, &placement);
         self.views[index].rect = rect;
         let shape = self.widget_shape(rect);
         let spring = snap_spring();
@@ -987,6 +953,68 @@ impl Host {
         self.commit_layout();
         let next = self.widget_hover_at(x, y);
         self.set_hover(next)?;
+        Ok(())
+    }
+
+    /// Right-click toggles a widget between its square and wide-tile footprints.
+    fn on_widget_right_click(&mut self, x: f32, y: f32) -> Result<(), String> {
+        if self.drag.is_some() {
+            return Ok(());
+        }
+        let Some(index) = self.view_at(x, y) else {
+            return Ok(());
+        };
+        let id = self.views[index].id.clone();
+        let size = self.views[index].size.toggled();
+        self.set_widget_size(&id, size, true)
+    }
+
+    /// Resizes a widget in place: the old top-left stays put (quantized to the grid), and the
+    /// compositor animates the footprint while the content is repainted for the new size.
+    fn set_widget_size(&mut self, id: &str, size: WidgetSize, commit: bool) -> Result<(), String> {
+        let Some(index) = self.view_index(id) else {
+            return Ok(());
+        };
+        if self.views[index].size == size {
+            return Ok(());
+        }
+        let (kind, old_rect) = {
+            let view = &self.views[index];
+            (view.kind, view.rect)
+        };
+        let placement = placement_from_px(
+            self.display,
+            kind,
+            size,
+            old_rect.x,
+            old_rect.y,
+            SNAP_DIP * self.display.scale,
+        );
+        let rect = widget_rect_px(self.display, kind, size, &placement);
+        self.layout.set_size(id, size, placement);
+        if self
+            .hover
+            .as_ref()
+            .is_some_and(|(hover_id, _)| hover_id == id)
+        {
+            self.hover = None;
+        }
+        {
+            let view = &mut self.views[index];
+            view.size = size;
+            view.rect = rect;
+        }
+        self.paint_view(&self.views[index])?;
+        let shape = self.widget_shape(rect);
+        let spring = snap_spring();
+        err(self.views[index].glass.move_to(
+            shape,
+            [Some(spring), Some(spring), Some(spring), Some(spring), None],
+        ))?;
+        self.refresh_region();
+        if commit {
+            self.commit_layout();
+        }
         Ok(())
     }
 
@@ -1044,6 +1072,13 @@ impl Host {
                     self.on_widget_up(x as f32, y as f32)
                 }
             }
+            InputEvent::RUp(x, y) => {
+                if !self.gallery.open {
+                    self.on_widget_right_click(x as f32, y as f32)
+                } else {
+                    Ok(())
+                }
+            }
         }
     }
 
@@ -1074,27 +1109,12 @@ impl Host {
         Ok(())
     }
 
-    /// Applies theme/glass settings, which can change card sizes (`monday_first`) and blur state.
+    /// Applies theme and clock/calendar settings. Theme changes update the flat surface fill,
+    /// opacity and text colours; calendar weekday ordering can change grid padding via repaint.
     fn apply_settings(&mut self, settings: WidgetSettings) -> Result<(), String> {
-        let live = settings.blur && !self.solid && self.live_supported;
-        let live_changed = live != self.live;
         self.settings = settings;
-        self.live = live;
-        self.blur_shared.store(live, Ordering::SeqCst);
         let palette = self.palette();
-        for view in &self.views {
-            err(view.glass.apply_theme(palette.dark, self.settings.opacity))?;
-            if live_changed {
-                err(view.glass.set_live(live))?;
-            }
-        }
-        err(self
-            .gallery
-            .glass
-            .apply_theme(palette.dark, self.settings.opacity))?;
-        if live_changed {
-            err(self.gallery.glass.set_live(live))?;
-        }
+        err(self.gallery.glass.apply_theme(&palette))?;
         self.sync_views()?;
         self.paint_gallery()?;
         if let Some(drag) = &self.gallery.drag {
@@ -1116,6 +1136,7 @@ impl Host {
                     }
                 }
                 self.layout = sanitized;
+                self.quantize_layout();
                 self.sync_views()?;
                 self.publish_layout();
                 self.refresh_region();
@@ -1151,6 +1172,10 @@ impl Host {
                 }
                 Ok(false)
             }
+            Command::SetWidgetSize { id, size } => {
+                self.set_widget_size(&id, size, true)?;
+                Ok(false)
+            }
             Command::ResetLayout => {
                 if self.drag.take().is_some() {
                     unsafe {
@@ -1158,6 +1183,7 @@ impl Host {
                     }
                 }
                 self.layout = WidgetLayout::starter();
+                self.quantize_layout();
                 self.sync_views()?;
                 self.refresh_region();
                 self.commit_layout();
@@ -1178,9 +1204,8 @@ pub(crate) fn run(
     on_event: impl Fn(WidgetEvent) + Send + 'static,
     layout_shared: Arc<RwLock<WidgetLayout>>,
     gallery_shared: Arc<AtomicBool>,
-    blur_shared: Arc<AtomicBool>,
     running_shared: Arc<AtomicBool>,
-    init_tx: SyncSender<Result<(u32, bool), String>>,
+    init_tx: SyncSender<Result<u32, String>>,
 ) -> Result<(), String> {
     let mut init_tx = Some(init_tx);
     let result = run_inner(
@@ -1189,7 +1214,6 @@ pub(crate) fn run(
         Box::new(on_event),
         layout_shared,
         gallery_shared,
-        blur_shared,
         running_shared,
         &mut init_tx,
     );
@@ -1208,9 +1232,8 @@ fn run_inner(
     on_event: Box<dyn Fn(WidgetEvent) + Send>,
     layout_shared: Arc<RwLock<WidgetLayout>>,
     gallery_shared: Arc<AtomicBool>,
-    blur_shared: Arc<AtomicBool>,
     running_shared: Arc<AtomicBool>,
-    init_tx: &mut Option<SyncSender<Result<(u32, bool), String>>>,
+    init_tx: &mut Option<SyncSender<Result<u32, String>>>,
 ) -> Result<(), String> {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -1292,16 +1315,9 @@ fn run_inner(
     };
 
     let on = windows::core::BOOL(1);
-    let backdrop_supported = unsafe {
-        DwmSetWindowAttribute(
-            show,
-            DWMWA_USE_HOSTBACKDROPBRUSH,
-            &on as *const _ as *const _,
-            std::mem::size_of::<windows::core::BOOL>() as u32,
-        )
-        .is_ok()
-    };
     unsafe {
+        // Keep the widgets out of taskbar window peeks; the surface is a flat DirectComposition
+        // card fill (no host-backdrop blur).
         let _ = DwmSetWindowAttribute(
             show,
             DWMWA_EXCLUDED_FROM_PEEK,
@@ -1329,9 +1345,7 @@ fn run_inner(
     let now = now_local();
     let settings = config.settings.clone();
     let palette = Palette::from_settings(&settings);
-    let live = settings.blur && !config.solid && backdrop_supported;
     let overlay = (display.width as f32, display.height as f32);
-    let scale = display.scale;
 
     // Scrim: full-monitor dim while the gallery is raised.
     let scrim = err(gfx.compositor.CreateSpriteVisual())?;
@@ -1350,14 +1364,8 @@ fn run_inner(
     err(scrim.SetIsVisible(false))?;
     err(err(root.Children())?.InsertAtTop(&scrim))?;
 
-    let gallery_glass = err(Glass::new(
-        &gfx,
-        overlay,
-        scale,
-        live,
-        palette.dark,
-        settings.opacity,
-    ))?;
+    let gallery_glass = err(Glass::new(&gfx, overlay))?;
+    err(gallery_glass.apply_theme(&palette))?;
     let gallery_content = err(gfx.layer())?;
     err(gallery_glass.attach_content(&err(gallery_content.visual.cast::<Visual>())?))?;
     err(gallery_glass.set_visible(false))?;
@@ -1391,19 +1399,15 @@ fn run_inner(
         hover: None,
         drag: None,
         now,
-        live,
-        live_supported: backdrop_supported,
-        solid: config.solid,
         reassert_left: 0,
         layout_shared,
         gallery_shared: gallery_shared.clone(),
-        blur_shared: blur_shared.clone(),
         on_event,
         _target: Box::new(target),
     };
 
+    host.quantize_layout();
     host.publish_layout();
-    blur_shared.store(host.live, Ordering::SeqCst);
     host.sync_views()?;
     host.refresh_region();
 
@@ -1415,7 +1419,6 @@ fn run_inner(
     send_to_desktop(input);
     host.emit(WidgetEvent::Started {
         layout: host.layout.clone(),
-        blur_active: host.live,
     });
     if config.start_gallery {
         host.open_gallery()?;
@@ -1430,7 +1433,7 @@ fn run_inner(
     let thread_id = unsafe { GetCurrentThreadId() };
     running_shared.store(true, Ordering::SeqCst);
     if let Some(tx) = init_tx.take() {
-        let _ = tx.send(Ok((thread_id, host.live)));
+        let _ = tx.send(Ok(thread_id));
     }
 
     let mut quit = false;
@@ -1506,7 +1509,6 @@ fn run_inner(
         let _ = DestroyWindow(show);
     }
     gallery_shared.store(false, Ordering::SeqCst);
-    blur_shared.store(false, Ordering::SeqCst);
     running_shared.store(false, Ordering::SeqCst);
     drop(queue);
     Ok(())

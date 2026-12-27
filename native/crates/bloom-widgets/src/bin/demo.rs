@@ -1,7 +1,7 @@
 //! Standalone demo host for manual visual checks.
 //!
 //! Examples (from `native/`):
-//!   cargo run --release -p bloom-widgets -- --solid --duration 10
+//!   cargo run --release -p bloom-widgets -- --duration 10
 //!   cargo run --release -p bloom-widgets -- --gallery --duration 10
 //!   cargo run --release -p bloom-widgets -- --settings "C:\path\to\settings.json"
 
@@ -14,18 +14,14 @@ use bloom_widgets::{StartConfig, WidgetsHandle};
 
 struct Args {
     duration: Option<Duration>,
-    solid: bool,
     gallery: bool,
-    no_blur: bool,
     settings_path: Option<std::path::PathBuf>,
 }
 
 fn parse_args() -> Result<Args, String> {
     let mut args = Args {
         duration: None,
-        solid: false,
         gallery: false,
-        no_blur: false,
         settings_path: None,
     };
     let mut iter = std::env::args().skip(1);
@@ -38,9 +34,7 @@ fn parse_args() -> Result<Args, String> {
                 let secs: f32 = value.parse().map_err(|_| "invalid duration".to_string())?;
                 args.duration = Some(Duration::from_secs_f32(secs.max(0.2)));
             }
-            "--solid" => args.solid = true,
             "--gallery" => args.gallery = true,
-            "--no-blur" => args.no_blur = true,
             "--settings" => {
                 let value = iter
                     .next()
@@ -48,9 +42,7 @@ fn parse_args() -> Result<Args, String> {
                 args.settings_path = Some(std::path::PathBuf::from(value));
             }
             "--help" | "-h" => {
-                println!(
-                    "bloom-widgets-demo [--duration SECS] [--solid] [--no-blur] [--gallery] [--settings PATH]"
-                );
+                println!("bloom-widgets-demo [--duration SECS] [--gallery] [--settings PATH]");
                 std::process::exit(0);
             }
             other => return Err(format!("unknown argument: {other}")),
@@ -85,23 +77,19 @@ fn main() {
         }
     };
     let flat = load_flat_settings(args.settings_path.clone());
-    let mut settings = WidgetSettings::from_getter(|key| {
+    let settings = WidgetSettings::from_getter(|key| {
         flat.get(key)
             .and_then(|value| value.as_str().map(str::to_owned))
     });
-    if args.no_blur {
-        settings.blur = false;
-    }
     let saved = flat
         .get(bloom_widgets::LAYOUT_KEY)
         .and_then(|value| value.as_str());
     let mut layout = WidgetLayout::parse(saved);
     if layout.is_empty() {
         layout = WidgetLayout::starter();
-        println!("layout: using starter Clock + Calendar");
+        println!("layout: using starter Calendar tile + Clock square");
     }
     let mut config = StartConfig::new(layout, settings);
-    config.solid = args.solid;
     config.start_gallery = args.gallery;
 
     let handle = match WidgetsHandle::start(config, |event| match serde_json::to_string(&event) {
@@ -116,10 +104,9 @@ fn main() {
     };
     let status = handle.status();
     println!(
-        "ready: widgets={} gallery_open={} blur_active={}",
+        "ready: widgets={} gallery_open={}",
         status.layout.widgets.len(),
-        status.gallery_open,
-        status.blur_active
+        status.gallery_open
     );
 
     match args.duration {

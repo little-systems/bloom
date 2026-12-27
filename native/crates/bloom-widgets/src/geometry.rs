@@ -1,16 +1,15 @@
-//! Placement math: normalized layout coordinates <-> physical pixels, edge snapping and hit boxes.
-//! Pure functions, independent of Win32 and DirectComposition.
+//! Placement math: normalized layout coordinates <-> physical pixels, the 20-DIP layout grid,
+//! edge snapping and hit boxes. Pure functions, independent of Win32 and DirectComposition.
 
-use crate::calendar::calendar_rows;
-use crate::layout::{Edge, Placement, WidgetKind};
+use crate::layout::{Edge, Placement, WidgetKind, WidgetSize};
 
-pub const CLOCK_WIDTH_DIP: f32 = 280.0;
-pub const CLOCK_HEIGHT_DIP: f32 = 112.0;
-pub const CALENDAR_WIDTH_DIP: f32 = 304.0;
-/// Header + weekday row + bottom padding around the 30-DIP rows.
-pub const CALENDAR_CHROME_DIP: f32 = 82.0;
-pub const CALENDAR_ROW_DIP: f32 = 30.0;
-/// Snap distance in DIPs.
+/// Both widget footprints are 200 DIPs tall; tiles are wide, squares are square.
+pub const TILE_WIDTH_DIP: f32 = 360.0;
+pub const SQUARE_SIDE_DIP: f32 = 200.0;
+pub const WIDGET_HEIGHT_DIP: f32 = 200.0;
+/// Widget positions are quantized to this grid, measured from the display work-area origin.
+pub const GRID_DIP: f32 = 20.0;
+/// Edge attraction threshold in DIPs.
 pub const SNAP_DIP: f32 = 24.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -35,7 +34,7 @@ impl Rect {
     }
 
     pub fn contains(self, x: f32, y: f32) -> bool {
-        x >= self.x && y >= self.y && x < self.right() && y < self.bottom()
+        x >= self.x && x < self.right() && y >= self.y && y < self.bottom()
     }
 }
 
@@ -94,32 +93,25 @@ impl DisplayMetrics {
             self.work_h as f32,
         )
     }
+
+    /// Physical pixels per layout grid step on this display.
+    pub fn grid_px(self) -> f32 {
+        (GRID_DIP * self.scale).max(1.0)
+    }
 }
 
-pub fn calendar_size_dip(rows: usize) -> (f32, f32) {
-    (
-        CALENDAR_WIDTH_DIP,
-        CALENDAR_CHROME_DIP + CALENDAR_ROW_DIP * rows as f32,
-    )
-}
-
-/// Widget size in DIPs for the month currently displayed by a Calendar.
-pub fn widget_size_dip(kind: WidgetKind, year: i32, month: u32, monday_first: bool) -> (f32, f32) {
-    match kind {
-        WidgetKind::Clock => (CLOCK_WIDTH_DIP, CLOCK_HEIGHT_DIP),
-        WidgetKind::Calendar => calendar_size_dip(calendar_rows(year, month, monday_first)),
+/// Widget footprint in DIPs. Both kinds share the tile/square footprints for now; the kind
+/// parameter keeps the call sites ready for widget-specific sizes later.
+pub fn widget_size_dip(_kind: WidgetKind, size: WidgetSize) -> (f32, f32) {
+    match size {
+        WidgetSize::Tile => (TILE_WIDTH_DIP, WIDGET_HEIGHT_DIP),
+        WidgetSize::Square => (SQUARE_SIDE_DIP, SQUARE_SIDE_DIP),
     }
 }
 
 /// Physical size of a widget on `display` (rounded outwards so no painted edge is clipped).
-pub fn widget_size_px(
-    display: DisplayMetrics,
-    kind: WidgetKind,
-    year: i32,
-    month: u32,
-    monday_first: bool,
-) -> (f32, f32) {
-    let (w, h) = widget_size_dip(kind, year, month, monday_first);
+pub fn widget_size_px(display: DisplayMetrics, kind: WidgetKind, size: WidgetSize) -> (f32, f32) {
+    let (w, h) = widget_size_dip(kind, size);
     ((w * display.scale).round(), (h * display.scale).round())
 }
 
@@ -131,17 +123,20 @@ fn clamp_finite(value: f32, low: f32, high: f32) -> f32 {
     }
 }
 
+fn snap_to_grid(value: f32, origin: f32, grid: f32, low: f32, high: f32) -> f32 {
+    let snapped = origin + ((value - origin) / grid).round() * grid;
+    snapped.clamp(low, high)
+}
+
 /// Top-left of a widget in host-window client pixels.
 pub fn widget_rect_px(
     display: DisplayMetrics,
     kind: WidgetKind,
+    size: WidgetSize,
     placement: &Placement,
-    year: i32,
-    month: u32,
-    monday_first: bool,
 ) -> Rect {
     let work = display.work_rect();
-    let (w, h) = widget_size_px(display, kind, year, month, monday_first);
+    let (w, h) = widget_size_px(display, kind, size);
     let x_range = (work.w - w).max(0.0);
     let y_range = (work.h - h).max(0.0);
     match placement.clone().normalized() {
@@ -155,30 +150,38 @@ pub fn widget_rect_px(
     }
 }
 
-/// Converts a raw drag/drop top-left (host-window client pixels) into a placement, snapping to the
-/// nearest screen edge when within `snap_px`. Widgets are always clamped inside the work area.
-#[allow(clippy::too_many_arguments)]
+/// Converts a raw drag/drop top-left (host-window client pixels) into a placement.
+///
+/// The top-left is always quantized to the display's 20-DIP grid, clamped to the work area, and
+/// then snapped to the nearest screen edge when within `snap_px` (pass `0.0` for live drag
+/// previews, `SNAP_DIP * scale` on release/drop). Edge placements keep the along-edge position on
+/// the same grid.
 pub fn placement_from_px(
     display: DisplayMetrics,
     kind: WidgetKind,
+    size: WidgetSize,
     raw_x: f32,
     raw_y: f32,
-    year: i32,
-    month: u32,
-    monday_first: bool,
     snap_px: f32,
 ) -> Placement {
     let work = display.work_rect();
-    let (w, h) = widget_size_px(display, kind, year, month, monday_first);
+    let (w, h) = widget_size_px(display, kind, size);
     let x_range = (work.w - w).max(1.0);
     let y_range = (work.h - h).max(1.0);
-    let x = clamp_finite(raw_x, work.x, work.x + x_range);
-    let y = clamp_finite(raw_y, work.y, work.y + y_range);
+    let grid = display.grid_px();
+    let x_min = work.x;
+    let x_max = work.x + x_range;
+    let y_min = work.y;
+    let y_max = work.y + y_range;
+    let raw_x = clamp_finite(raw_x, x_min, x_max);
+    let raw_y = clamp_finite(raw_y, y_min, y_max);
+    let x = snap_to_grid(raw_x, work.x, grid, x_min, x_max);
+    let y = snap_to_grid(raw_y, work.y, grid, y_min, y_max);
 
-    let left = x - work.x;
-    let right = (work.x + x_range) - x;
-    let top = y - work.y;
-    let bottom = (work.y + y_range) - y;
+    let left = x - x_min;
+    let right = x_max - x;
+    let top = y - y_min;
+    let bottom = y_max - y;
     let nearest = [
         (left, Edge::Left),
         (right, Edge::Right),
@@ -199,27 +202,11 @@ pub fn placement_from_px(
     Placement::floating((x - work.x) / x_range, (y - work.y) / y_range)
 }
 
-/// Top-left for a newly added widget when it is not dropped at a specific point.
+/// Top-left for a newly added widget when it is not dropped at a specific point. The host
+/// quantizes the result through [`placement_from_px`] before saving.
 pub fn default_new_position(index: usize) -> Placement {
     let slot = (index % 4) as f32;
     Placement::floating(0.58 + slot * 0.06, 0.18 + slot * 0.07)
-}
-
-/// Topmost widget under a point, in layout order (last widget wins, matching paint order).
-pub fn widget_at<'a>(
-    layout: &'a crate::layout::WidgetLayout,
-    rects: &[(String, Rect)],
-    x: f32,
-    y: f32,
-) -> Option<&'a crate::layout::WidgetInstance> {
-    for (id, rect) in rects.iter().rev() {
-        if rect.contains(x, y) {
-            if let Some(widget) = layout.get(id) {
-                return Some(widget);
-            }
-        }
-    }
-    None
 }
 
 #[cfg(test)]
@@ -227,8 +214,28 @@ mod tests {
     use super::*;
 
     fn display() -> DisplayMetrics {
-        // 1920x1080 at 125% with a 48 px taskbar at the bottom.
+        // 1920x1080 at 125% with a 48 px taskbar at the bottom. Grid = 25 px.
         DisplayMetrics::new(0, 0, 1920, 1080, 0, 0, 1920, 1032, 1.25)
+    }
+
+    #[test]
+    fn tile_and_square_footprints_share_a_height() {
+        assert_eq!(
+            widget_size_dip(WidgetKind::Clock, WidgetSize::Tile),
+            (360.0, 200.0)
+        );
+        assert_eq!(
+            widget_size_dip(WidgetKind::Clock, WidgetSize::Square),
+            (200.0, 200.0)
+        );
+        assert_eq!(
+            widget_size_dip(WidgetKind::Calendar, WidgetSize::Tile),
+            (360.0, 200.0)
+        );
+        assert_eq!(
+            widget_size_px(display(), WidgetKind::Clock, WidgetSize::Square),
+            (250.0, 250.0)
+        );
     }
 
     #[test]
@@ -237,22 +244,18 @@ mod tests {
         let left = widget_rect_px(
             d,
             WidgetKind::Clock,
+            WidgetSize::Tile,
             &Placement::floating(0.0, 0.0),
-            2026,
-            12,
-            false,
         );
         let right = widget_rect_px(
             d,
             WidgetKind::Clock,
+            WidgetSize::Tile,
             &Placement::floating(1.0, 1.0),
-            2026,
-            12,
-            false,
         );
         assert_eq!((left.x, left.y), (0.0, 0.0));
         assert_eq!((right.right(), right.bottom()), (1920.0, 1032.0));
-        assert_eq!((right.w, right.h), (350.0, 140.0));
+        assert_eq!((right.w, right.h), (450.0, 250.0));
     }
 
     #[test]
@@ -261,77 +264,78 @@ mod tests {
         let right_mid = widget_rect_px(
             d,
             WidgetKind::Clock,
+            WidgetSize::Tile,
             &Placement::edge(Edge::Right, 0.5),
-            2026,
-            12,
-            false,
         );
         assert_eq!(right_mid.right(), 1920.0);
-        assert!((right_mid.y - (1032.0 - 140.0) / 2.0).abs() < 0.01);
+        assert!((right_mid.y - (1032.0 - 250.0) / 2.0).abs() < 0.01);
         let bottom_end = widget_rect_px(
             d,
             WidgetKind::Calendar,
+            WidgetSize::Tile,
             &Placement::edge(Edge::Bottom, 1.0),
-            2026,
-            12,
-            false,
         );
         assert_eq!(bottom_end.bottom(), 1032.0);
         assert_eq!(bottom_end.right(), 1920.0);
-        assert_eq!((bottom_end.w, bottom_end.h), (380.0, 290.0)); // 5 rows * 30 + 82 = 232 DIP
+        assert_eq!((bottom_end.w, bottom_end.h), (450.0, 250.0));
     }
 
     #[test]
-    fn dropping_near_an_edge_snaps_to_it() {
+    fn dropping_snaps_to_the_grid_and_nearby_edges() {
         let d = display();
-        // 10 px from the right edge at 125% scale (< 24 DIP = 30 px).
-        let placement = placement_from_px(
-            d,
-            WidgetKind::Clock,
-            1920.0 - 350.0 - 10.0,
-            400.0,
-            2026,
-            12,
-            false,
-            30.0,
-        );
-        assert_eq!(
-            placement,
-            Placement::edge(Edge::Right, 400.0 / (1032.0 - 140.0))
-        );
-        // Far from any edge stays floating at the same normalized position.
-        let mid = placement_from_px(d, WidgetKind::Clock, 600.0, 300.0, 2026, 12, false, 30.0);
-        assert_eq!(
-            mid,
-            Placement::floating(600.0 / (1920.0 - 350.0), 300.0 / (1032.0 - 140.0))
-        );
+        // Raw y = 400 is already on the 25 px grid. x = 1460 snaps to 1450, 20 px from the right
+        // edge, which is inside the 30 px (24 DIP) edge threshold.
+        let placement =
+            placement_from_px(d, WidgetKind::Clock, WidgetSize::Tile, 1460.0, 400.0, 30.0);
+        let expected_offset = 400.0 / (1032.0 - 250.0);
+        match placement {
+            Placement::Edge { edge, offset } => {
+                assert_eq!(edge, Edge::Right);
+                assert!((offset - expected_offset).abs() < 1e-5);
+            }
+            other => panic!("expected right edge, got {other:?}"),
+        }
+
+        // Mid-screen drop quantizes 612 -> 600 and 318 -> 325 on a 25 px grid.
+        let mid = placement_from_px(d, WidgetKind::Clock, WidgetSize::Tile, 612.0, 318.0, 30.0);
+        let rect = widget_rect_px(d, WidgetKind::Clock, WidgetSize::Tile, &mid);
+        assert_eq!((rect.x, rect.y), (600.0, 325.0));
+        assert!(matches!(mid, Placement::Floating { .. }));
+    }
+
+    #[test]
+    fn grid_scale_follows_monitor_dpi() {
+        let d = DisplayMetrics::new(0, 0, 1920, 1080, 0, 0, 1920, 1040, 1.0);
+        let p = placement_from_px(d, WidgetKind::Clock, WidgetSize::Square, 612.0, 318.0, 0.0);
+        let rect = widget_rect_px(d, WidgetKind::Clock, WidgetSize::Square, &p);
+        assert_eq!((rect.x, rect.y), (620.0, 320.0));
     }
 
     #[test]
     fn dragging_outside_is_clamped_inside_the_work_area() {
         let d = display();
-        let p = placement_from_px(d, WidgetKind::Clock, 5000.0, -400.0, 2026, 12, false, 0.0);
+        let p = placement_from_px(d, WidgetKind::Clock, WidgetSize::Tile, 5000.0, -400.0, 0.0);
         assert_eq!(p, Placement::Floating { x: 1.0, y: 0.0 });
-        let rect = widget_rect_px(d, WidgetKind::Clock, &p, 2026, 12, false);
+        let rect = widget_rect_px(d, WidgetKind::Clock, WidgetSize::Tile, &p);
         assert_eq!(rect.right(), 1920.0);
         assert_eq!(rect.y, 0.0);
     }
 
     #[test]
-    fn calendar_height_follows_row_count() {
-        // Dec 2026: 5 rows; Feb 2026 Sunday-first: 4 rows; Monday-first: 5 rows.
-        assert_eq!(
-            calendar_size_dip(calendar_rows(2026, 12, false)),
-            (304.0, 232.0)
-        );
-        assert_eq!(
-            calendar_size_dip(calendar_rows(2026, 2, false)),
-            (304.0, 202.0)
-        );
-        assert_eq!(
-            calendar_size_dip(calendar_rows(2026, 2, true)),
-            (304.0, 232.0)
-        );
+    fn edge_placements_stay_on_the_grid_after_round_trip() {
+        let d = display();
+        let snapped =
+            placement_from_px(d, WidgetKind::Clock, WidgetSize::Square, 20.0, 317.0, 30.0);
+        assert!(matches!(
+            snapped,
+            Placement::Edge {
+                edge: Edge::Left,
+                ..
+            }
+        ));
+        let rect = widget_rect_px(d, WidgetKind::Clock, WidgetSize::Square, &snapped);
+        assert_eq!(rect.x, 0.0);
+        assert_eq!(rect.y % d.grid_px(), 0.0);
     }
 
     #[test]

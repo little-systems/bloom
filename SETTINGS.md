@@ -142,16 +142,18 @@ Both HUDs stay vertical; the position only chooses the screen edge, and both can
 ### Desktop Widgets
 
 Desktop widgets are drawn by Bloom's native Rust host (no WebView) on the desktop layer above the wallpaper
-and icons, below normal app windows.
+and icons, below normal app windows. Cards use Bloom's flat theme surface (`bloom-theme-opacity` fill, no
+backdrop blur or shadow), text/muted/border tokens and neutral today highlight; custom/adaptive themes derive
+the background from `bloom-theme-color`, `bloom-theme-saturation` and `bloom-theme-brightness`.
 
-| Key                     | Type                 | Default | Description                                                                                                                                          |
-| ----------------------- | -------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `bloom-widgets-enabled` | `"true"` / `"false"` | `"false"` | Show desktop widgets. Enabling with no saved layout seeds the starter Clock + Calendar layout; disabling destroys the native host and frees its windows. |
-| `bloom-widgets-blur`    | `"true"` / `"false"` | `"true"`  | Frosted host-backdrop blur behind widget cards. Falls back to solid Bloom surfaces when the window manager does not support host backdrop.             |
-| `bloom-widgets`         | JSON string          | (unset)   | Widget layout, saved by Bloom on drag/snap/add/remove/reset. Version 1 schema: `{"version":1,"widgets":[{"id":"clock-1","kind":"clock","display":"primary","placement":{"mode":"floating","x":0.78,"y":0.08}}]}`. Placement is either floating (`x`, `y` normalized over the free travel range of the display's work area) or edge-docked (`{"mode":"edge","edge":"right","offset":0.5}`). Known kinds in this release: `clock`, `calendar`; unknown kinds are ignored on load. |
+| Key                     | Type                 | Default   | Description                                                                                                                                                                                                                                                                                                              |
+| ----------------------- | -------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `bloom-widgets-enabled` | `"true"` / `"false"` | `"false"` | Show desktop widgets. Enabling with no saved layout seeds the starter Calendar tile + Clock square layout; disabling destroys the native host and frees its windows.                                                                                                                                                      |
+| `bloom-widgets`         | JSON string          | (unset)   | Widget layout, saved by Bloom on drag/snap/add/remove/resize/reset. Version 1 schema: `{"version":1,"widgets":[{"id":"calendar-1","kind":"calendar","size":"tile","display":"primary","placement":{"mode":"floating","x":0.92,"y":0.06}}]}`. `size` is `"tile"` (360×200 DIPs) or `"square"` (200×200 DIPs); missing sizes default to `"tile"`. Placement is floating (`x`, `y` normalized over the free travel range of the display's work area) or edge-docked (`{"mode":"edge","edge":"right","offset":0.5}`). Floating and edge positions are quantized to a 20-DIP grid anchored to the work area and snap to screen edges within 24 DIPs. Known kinds in this release: `clock`, `calendar`; unknown kinds are ignored on load. |
 
 Widgets also read `bloom-time-format-24h`, `bloom-calendar-monday-first`, `bloom-theme-mode`,
-`bloom-theme-color` and `bloom-theme-opacity` live. Changes apply without restarting Bloom.
+`bloom-theme-color`, `bloom-theme-opacity`, `bloom-theme-saturation` and `bloom-theme-brightness` live.
+Changes apply without restarting Bloom.
 
 ### Appearance
 

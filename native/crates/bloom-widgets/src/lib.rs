@@ -40,7 +40,7 @@ mod paint;
 #[cfg(windows)]
 mod theme;
 
-pub use layout::{Edge, Placement, WidgetInstance, WidgetKind, WidgetLayout};
+pub use layout::{Edge, Placement, WidgetInstance, WidgetKind, WidgetLayout, WidgetSize};
 pub use service::{Command, StartConfig, WidgetEvent, WidgetsHandle, WidgetsStatus};
 pub use settings::{ThemeMode, WidgetSettings};
-pub use settings::{BLUR_KEY, ENABLED_KEY, LAYOUT_KEY};
+pub use settings::{ENABLED_KEY, LAYOUT_KEY};

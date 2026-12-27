@@ -78,6 +78,11 @@ pub const MONTHS: [&str; 12] = [
     "December",
 ];
 
+/// Short month names for compact square cards.
+pub const MONTHS_SHORT: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
 /// English short weekday names, Sunday first.
 pub const WEEKDAYS_SHORT_SUN0: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 

@@ -1,24 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import {
-	Calendar,
-	Clock,
-	LayoutGrid,
-	Plus,
-	RotateCcw,
-	Sparkles,
-	X,
-	Layers
-} from "lucide-react";
+import { Calendar, Clock, LayoutGrid, Plus, RotateCcw, Sparkles, X } from "lucide-react";
 import { t, useTranslation } from "../i18n";
 import { listen } from "../tauriEvent";
 import { SettingRow } from "./SettingRow";
 
 type WidgetKind = "clock" | "calendar";
+type WidgetSize = "tile" | "square";
 
 interface WidgetInstance {
 	id: string;
 	kind: WidgetKind;
+	size: WidgetSize;
 	display: string;
 	placement:
 		| { mode: "floating"; x: number; y: number }
@@ -29,14 +22,11 @@ interface WidgetsStatus {
 	running: boolean;
 	layout: { version: number; widgets: WidgetInstance[] };
 	galleryOpen: boolean;
-	blurActive: boolean;
 }
 
 interface WidgetsTabProps {
 	widgetsEnabled: boolean;
 	toggleWidgets: () => void;
-	widgetsGlass: boolean;
-	toggleWidgetsGlass: () => void;
 }
 
 function placementLabel(widget: WidgetInstance): string {
@@ -57,12 +47,7 @@ function kindLabel(kind: WidgetKind): string {
 	return kind === "clock" ? t("settings.desktopWidgets.clock") : t("settings.desktopWidgets.calendar");
 }
 
-export function WidgetsTab({
-	widgetsEnabled,
-	toggleWidgets,
-	widgetsGlass,
-	toggleWidgetsGlass
-}: WidgetsTabProps) {
+export function WidgetsTab({ widgetsEnabled, toggleWidgets }: WidgetsTabProps) {
 	useTranslation();
 	const [status, setStatus] = useState<WidgetsStatus | null>(null);
 	const [galleryOpen, setGalleryOpen] = useState(false);
@@ -123,6 +108,7 @@ export function WidgetsTab({
 					icon={LayoutGrid}
 					label={t("settings.desktopWidgets.enable")}
 					desc={t("settings.desktopWidgets.enableDesc")}
+					divider={widgetsEnabled}
 				>
 					<label className="toggle-switch">
 						<input type="checkbox" checked={widgetsEnabled} onChange={toggleWidgets} />
@@ -140,6 +126,7 @@ export function WidgetsTab({
 								? t("settings.desktopWidgets.galleryOpen")
 								: t("settings.desktopWidgets.galleryDesc")
 						}
+						divider={false}
 					>
 						<button
 							type="button"
@@ -158,24 +145,6 @@ export function WidgetsTab({
 					</SettingRow>
 				)}
 
-				{widgetsEnabled && (
-					<SettingRow
-						previewId="desktop-widgets-glass"
-						icon={Layers}
-						label={t("settings.desktopWidgets.glass")}
-						desc={t("settings.desktopWidgets.glassDesc")}
-						divider={false}
-					>
-						<label className="toggle-switch">
-							<input
-								type="checkbox"
-								checked={widgetsGlass}
-								onChange={toggleWidgetsGlass}
-							/>
-							<span className="slider"></span>
-						</label>
-					</SettingRow>
-				)}
 			</div>
 
 			{widgetsEnabled && (
@@ -183,6 +152,7 @@ export function WidgetsTab({
 					<div className="setting-group-label">
 						{t("settings.desktopWidgets.addTitle")}
 					</div>
+					<p className="widget-hint">{t("settings.desktopWidgets.controlHint")}</p>
 					<div className="setting-group widget-manager">
 						<div className="widget-add-row">
 							<button
@@ -227,6 +197,46 @@ export function WidgetsTab({
 											<span className="widget-instance-placement">
 												{placementLabel(widget)}
 											</span>
+										</div>
+										<div
+											className="widget-size-toggle"
+											role="group"
+											aria-label={t("settings.desktopWidgets.sizeLabel", {
+												name: kindLabel(widget.kind)
+											})}
+										>
+											<button
+												type="button"
+												className={widget.size === "square" ? "active" : ""}
+												aria-pressed={widget.size === "square"}
+												disabled={!running}
+												onClick={() =>
+													run(() =>
+														invoke("widgets_set_size", {
+															id: widget.id,
+															size: "square"
+														})
+													)
+												}
+											>
+												{t("settings.desktopWidgets.square")}
+											</button>
+											<button
+												type="button"
+												className={widget.size === "tile" ? "active" : ""}
+												aria-pressed={widget.size === "tile"}
+												disabled={!running}
+												onClick={() =>
+													run(() =>
+														invoke("widgets_set_size", {
+															id: widget.id,
+															size: "tile"
+														})
+													)
+												}
+											>
+												{t("settings.desktopWidgets.tile")}
+											</button>
 										</div>
 										<button
 											type="button"

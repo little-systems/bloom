@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 
 pub const ENABLED_KEY: &str = "bloom-widgets-enabled";
 pub const LAYOUT_KEY: &str = "bloom-widgets";
-pub const BLUR_KEY: &str = "bloom-widgets-blur";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -25,11 +24,6 @@ impl ThemeMode {
             _ => ThemeMode::Dark,
         }
     }
-
-    /// Light surfaces use dark ink; all other modes keep Bloom's dark glass base.
-    pub fn is_light(self) -> bool {
-        matches!(self, ThemeMode::Light)
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -37,12 +31,15 @@ pub struct WidgetSettings {
     pub time24h: bool,
     pub monday_first: bool,
     pub theme_mode: ThemeMode,
-    /// Accent colour from `bloom-theme-color` (or Bloom's default #007aff).
+    /// Accent colour from `bloom-theme-color` (or the system accent for adaptive mode, supplied
+    /// by the embedding shell).
     pub accent: [u8; 3],
-    /// `bloom-theme-opacity` (0.1..=1.0, default 0.8).
+    /// `bloom-theme-opacity` (0.1..=1.0, default 0.8): the flat surface alpha used by Bloom.
     pub opacity: f32,
-    /// Live host-backdrop blur; the host falls back to solid fill if unsupported.
-    pub blur: bool,
+    /// `bloom-theme-saturation` (0.0..=1.0, default 0.5) for custom/adaptive themes.
+    pub saturation: f32,
+    /// `bloom-theme-brightness` (0.0..=1.0, default 0.15) for custom/adaptive themes.
+    pub brightness: f32,
 }
 
 impl Default for WidgetSettings {
@@ -53,9 +50,18 @@ impl Default for WidgetSettings {
             theme_mode: ThemeMode::Dark,
             accent: [0, 122, 255],
             opacity: 0.8,
-            blur: true,
+            saturation: 0.5,
+            brightness: 0.15,
         }
     }
+}
+
+fn parse_unit(value: Option<String>, fallback: f32) -> f32 {
+    value
+        .and_then(|text| text.parse::<f32>().ok())
+        .filter(|value| value.is_finite())
+        .map(|value| value.clamp(0.0, 1.0))
+        .unwrap_or(fallback)
 }
 
 impl WidgetSettings {
@@ -77,7 +83,8 @@ impl WidgetSettings {
             theme_mode: ThemeMode::from_setting(get("bloom-theme-mode").as_deref()),
             accent,
             opacity,
-            blur: get(BLUR_KEY).as_deref() != Some("false"),
+            saturation: parse_unit(get("bloom-theme-saturation"), default.saturation),
+            brightness: parse_unit(get("bloom-theme-brightness"), default.brightness),
         }
     }
 }
@@ -122,39 +129,46 @@ mod tests {
     fn missing_keys_use_bloom_defaults() {
         let settings = settings_from_pairs(&[]);
         assert_eq!(settings, WidgetSettings::default());
-        assert!(settings.blur);
         assert!(!settings.time24h);
         assert!(!settings.monday_first);
+        assert!((settings.opacity - 0.8).abs() < 0.001);
+        assert!((settings.saturation - 0.5).abs() < 0.001);
+        assert!((settings.brightness - 0.15).abs() < 0.001);
     }
 
     #[test]
-    fn reads_time_calendar_theme_and_blur() {
+    fn reads_time_calendar_and_theme_values() {
         let settings = settings_from_pairs(&[
             ("bloom-time-format-24h", "true"),
             ("bloom-calendar-monday-first", "true"),
             ("bloom-theme-mode", "light"),
             ("bloom-theme-color", "#ff9f0a"),
             ("bloom-theme-opacity", "0.65"),
-            ("bloom-widgets-blur", "false"),
+            ("bloom-theme-saturation", "0.9"),
+            ("bloom-theme-brightness", "0.35"),
         ]);
         assert!(settings.time24h);
         assert!(settings.monday_first);
         assert_eq!(settings.theme_mode, ThemeMode::Light);
-        assert!(settings.theme_mode.is_light());
         assert_eq!(settings.accent, [255, 159, 10]);
         assert!((settings.opacity - 0.65).abs() < 0.001);
-        assert!(!settings.blur);
+        assert!((settings.saturation - 0.9).abs() < 0.001);
+        assert!((settings.brightness - 0.35).abs() < 0.001);
     }
 
     #[test]
-    fn invalid_values_fall_back_and_opacity_clamps() {
+    fn invalid_values_fall_back_and_ranges_clamp() {
         let settings = settings_from_pairs(&[
             ("bloom-theme-color", "not-a-colour"),
             ("bloom-theme-opacity", "9"),
+            ("bloom-theme-saturation", "-2"),
+            ("bloom-theme-brightness", "4"),
             ("bloom-theme-mode", "weird"),
         ]);
         assert_eq!(settings.accent, WidgetSettings::default().accent);
         assert_eq!(settings.opacity, 1.0);
+        assert_eq!(settings.saturation, 0.0);
+        assert_eq!(settings.brightness, 1.0);
         assert_eq!(settings.theme_mode, ThemeMode::Dark);
         assert_eq!(parse_hex_color("#0af"), Some([0, 170, 255]));
         assert_eq!(parse_hex_color("007AFF"), None);

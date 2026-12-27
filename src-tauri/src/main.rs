@@ -289,6 +289,7 @@ fn main() {
             widgets::widgets_close_gallery,
             widgets::widgets_add,
             widgets::widgets_remove,
+            widgets::widgets_set_size,
             widgets::widgets_reset_layout
         ])
         .setup(|app| {

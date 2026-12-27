@@ -394,8 +394,6 @@ function SettingsApp() {
 						<WidgetsTab
 							widgetsEnabled={settings.widgetsEnabled}
 							toggleWidgets={settings.toggleWidgets}
-							widgetsGlass={settings.widgetsGlass}
-							toggleWidgetsGlass={settings.toggleWidgetsGlass}
 						/>
 					)}
 					{activeTab === "overlays" && (

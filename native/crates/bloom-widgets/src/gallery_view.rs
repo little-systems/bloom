@@ -1,5 +1,5 @@
-//! Native widget gallery painter and hit geometry. The gallery lives on the widget host's own
-//! raised surface, so cards can be dragged straight onto the desktop without cross-window DnD.
+//! Native widget gallery painter and hit geometry. The gallery is a flat Bloom-styled drawer on the
+//! widget host's raised surface, so cards can be dragged straight onto the desktop.
 
 use windows::Win32::Graphics::Direct2D::ID2D1DeviceContext;
 use windows::Win32::Graphics::DirectWrite::IDWriteFactory;
@@ -10,7 +10,6 @@ use crate::gfx::Gfx;
 use crate::layout::WidgetKind;
 use crate::paint::{
     calendar_icon, chevron, close_icon, fill_circle, fill_round, line, stroke_round, text, Align,
-    Color, WHITE,
 };
 use crate::settings::WidgetSettings;
 use crate::theme::Palette;
@@ -23,6 +22,8 @@ pub const CARD_Y: f32 = 68.0;
 pub const CARD_GAP: f32 = 12.0;
 pub const GHOST_W: f32 = 132.0;
 pub const GHOST_H: f32 = 88.0;
+
+const PAD: f32 = 18.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GalleryHit {
@@ -39,8 +40,6 @@ pub fn card_rect(kind: WidgetKind) -> Rect {
     };
     Rect::new(PAD + index * (CARD_W + CARD_GAP), CARD_Y, CARD_W, CARD_H)
 }
-
-const PAD: f32 = 18.0;
 
 fn close_rect() -> Rect {
     Rect::new(WIDTH - 34.0, 10.0, 24.0, 24.0)
@@ -80,9 +79,9 @@ pub fn paint_gallery(
         12.0,
         220.0,
         24.0,
-        16.0,
+        15.0,
         600,
-        palette.ink(0.96),
+        palette.ink(0.95),
         Align::Left,
     );
     text(
@@ -90,12 +89,12 @@ pub fn paint_gallery(
         dw,
         "Drag a widget onto the desktop",
         PAD,
-        37.0,
+        36.0,
         270.0,
         16.0,
         10.5,
         500,
-        palette.ink(0.58),
+        palette.muted(),
         Align::Left,
     );
 
@@ -106,7 +105,7 @@ pub fn paint_gallery(
             close.x + close.w / 2.0,
             close.y + close.h / 2.0,
             12.0,
-            palette.ink(0.14),
+            palette.ink(0.10),
         );
     }
     close_icon(
@@ -116,7 +115,7 @@ pub fn paint_gallery(
         close.y + close.h / 2.0,
         9.0,
         1.8,
-        palette.ink(if close_hover { 0.95 } else { 0.62 }),
+        palette.ink(if close_hover { 0.95 } else { 0.58 }),
     );
 
     for kind in WidgetKind::ALL {
@@ -128,8 +127,8 @@ pub fn paint_gallery(
             r.y,
             r.w,
             r.h,
-            14.0,
-            palette.ink(if is_hovered { 0.115 } else { 0.055 }),
+            12.0,
+            palette.ink(if is_hovered { 0.09 } else { 0.045 }),
         );
         stroke_round(
             dc,
@@ -137,13 +136,9 @@ pub fn paint_gallery(
             r.y,
             r.w,
             r.h,
-            14.0,
+            12.0,
             1.0,
-            if is_hovered {
-                palette.accent.fade(0.75)
-            } else {
-                palette.ink(0.11)
-            },
+            palette.ink(if is_hovered { 0.20 } else { 0.08 }),
         );
         line(
             dc,
@@ -153,7 +148,7 @@ pub fn paint_gallery(
             r.x + r.w - 14.0,
             r.y + 94.0,
             1.0,
-            palette.ink(0.09),
+            palette.ink(0.08),
         );
         let label = match kind {
             WidgetKind::Clock => "Clock",
@@ -183,9 +178,9 @@ pub fn paint_gallery(
                     r.y + 17.0,
                     r.w - 24.0,
                     46.0,
-                    30.0,
+                    28.0,
                     600,
-                    palette.ink(0.96),
+                    palette.ink(0.95),
                     Align::Center,
                 );
                 let date = format!(
@@ -204,7 +199,7 @@ pub fn paint_gallery(
                     18.0,
                     9.5,
                     500,
-                    palette.ink(0.56),
+                    palette.muted(),
                     Align::Center,
                 );
             }
@@ -233,7 +228,7 @@ pub fn paint_gallery(
                     20.0,
                     10.0,
                     500,
-                    palette.ink(0.62),
+                    palette.muted(),
                     Align::Center,
                 );
             }
@@ -241,8 +236,7 @@ pub fn paint_gallery(
     }
 }
 
-/// Paints the drag ghost (132 x 88 DIPs). It intentionally uses a solid dark surface so it stays
-/// readable while floating over any application or wallpaper.
+/// Paints the drag ghost (132 x 88 DIPs) on the flat Bloom surface color.
 pub fn paint_ghost(
     dc: &ID2D1DeviceContext,
     dw: &IDWriteFactory,
@@ -251,17 +245,9 @@ pub fn paint_ghost(
     now: &LocalTime,
     settings: &WidgetSettings,
 ) {
-    let accent = Palette::from_settings(settings).accent;
-    fill_round(
-        dc,
-        0.0,
-        0.0,
-        GHOST_W,
-        GHOST_H,
-        18.0,
-        Color::rgb(0.055, 0.06, 0.085).fade(0.96),
-    );
-    stroke_round(dc, 0.0, 0.0, GHOST_W, GHOST_H, 18.0, 1.5, accent.fade(0.85));
+    let palette = Palette::from_settings(settings);
+    fill_round(dc, 0.0, 0.0, GHOST_W, GHOST_H, 16.0, palette.bg.fade(0.96));
+    stroke_round(dc, 0.0, 0.0, GHOST_W, GHOST_H, 16.0, 1.0, palette.ink(0.20));
     let label = match kind {
         WidgetKind::Clock => "Clock",
         WidgetKind::Calendar => "Calendar",
@@ -275,8 +261,8 @@ pub fn paint_ghost(
         GHOST_W - 28.0,
         20.0,
         10.5,
-        600,
-        WHITE.fade(0.86),
+        500,
+        palette.ink(0.62),
         Align::Left,
     );
     match kind {
@@ -290,23 +276,23 @@ pub fn paint_ghost(
                 14.0,
                 GHOST_W - 28.0,
                 42.0,
-                28.0,
+                26.0,
                 600,
-                WHITE.fade(0.98),
+                palette.ink(0.95),
                 Align::Left,
             );
         }
         WidgetKind::Calendar => {
-            calendar_icon(dc, gfx, 16.0, 20.0, 34.0, 30.0, WHITE.fade(0.92));
+            calendar_icon(dc, gfx, 16.0, 20.0, 34.0, 30.0, palette.ink(0.90));
             chevron(
                 dc,
                 gfx,
                 GHOST_W - 22.0,
                 34.0,
-                11.0,
+                10.0,
                 1.0,
-                2.0,
-                WHITE.fade(0.6),
+                1.9,
+                palette.ink(0.55),
             );
         }
     }

@@ -8,7 +8,7 @@ use windows_numerics::Vector2;
 
 use crate::gfx::Gfx;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Color {
     pub r: f32,
     pub g: f32,
@@ -46,8 +46,6 @@ impl Color {
         }
     }
 }
-
-pub const WHITE: Color = Color::rgb(1.0, 1.0, 1.0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Align {

@@ -37,6 +37,42 @@ impl WidgetKind {
     }
 }
 
+/// Two widget footprints: a wide tile and a square. Both are 200 DIPs tall and their widths are
+/// multiples of the 20-DIP layout grid.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WidgetSize {
+    #[default]
+    Tile,
+    Square,
+}
+
+impl WidgetSize {
+    pub const ALL: [WidgetSize; 2] = [WidgetSize::Tile, WidgetSize::Square];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            WidgetSize::Tile => "tile",
+            WidgetSize::Square => "square",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "tile" | "wide" | "long" => Some(WidgetSize::Tile),
+            "square" => Some(WidgetSize::Square),
+            _ => None,
+        }
+    }
+
+    pub fn toggled(self) -> Self {
+        match self {
+            WidgetSize::Tile => WidgetSize::Square,
+            WidgetSize::Square => WidgetSize::Tile,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Edge {
@@ -115,15 +151,22 @@ impl Placement {
 pub struct WidgetInstance {
     pub id: String,
     pub kind: WidgetKind,
+    pub size: WidgetSize,
     pub display: String,
     pub placement: Placement,
 }
 
 impl WidgetInstance {
-    pub fn new(id: impl Into<String>, kind: WidgetKind, placement: Placement) -> Self {
+    pub fn new(
+        id: impl Into<String>,
+        kind: WidgetKind,
+        size: WidgetSize,
+        placement: Placement,
+    ) -> Self {
         Self {
             id: id.into(),
             kind,
+            size,
             display: DEFAULT_DISPLAY.to_string(),
             placement: placement.normalized(),
         }
@@ -151,20 +194,23 @@ impl WidgetLayout {
         }
     }
 
-    /// First-run layout: Clock above Calendar on the right side of the desktop.
+    /// First-run layout: Calendar tile above a Clock square in the right-hand grid column.
+    /// The host quantizes both placements onto the display's 20-DIP grid on startup.
     pub fn starter() -> Self {
         Self {
             version: LAYOUT_VERSION,
             widgets: vec![
                 WidgetInstance::new(
-                    "clock-1",
-                    WidgetKind::Clock,
-                    Placement::floating(0.78, 0.08),
-                ),
-                WidgetInstance::new(
                     "calendar-1",
                     WidgetKind::Calendar,
-                    Placement::floating(0.78, 0.28),
+                    WidgetSize::Tile,
+                    Placement::floating(0.92, 0.06),
+                ),
+                WidgetInstance::new(
+                    "clock-1",
+                    WidgetKind::Clock,
+                    WidgetSize::Square,
+                    Placement::floating(0.928, 0.42),
                 ),
             ],
         }
@@ -204,6 +250,11 @@ impl WidgetLayout {
             else {
                 continue;
             };
+            let size = obj
+                .get("size")
+                .and_then(Value::as_str)
+                .and_then(WidgetSize::parse)
+                .unwrap_or_default();
             let Some(placement) = obj
                 .get("placement")
                 .cloned()
@@ -234,6 +285,7 @@ impl WidgetLayout {
             layout.widgets.push(WidgetInstance {
                 id,
                 kind,
+                size,
                 display,
                 placement: placement.normalized(),
             });
@@ -242,13 +294,17 @@ impl WidgetLayout {
     }
 
     /// Appends a widget with a fresh `kind-N` id and returns that id.
-    pub fn add(&mut self, kind: WidgetKind, placement: Placement) -> String {
+    pub fn add(&mut self, kind: WidgetKind, size: WidgetSize, placement: Placement) -> String {
         let mut n = self.widgets.len() + 1;
         loop {
             let candidate = format!("{}-{n}", kind.as_str());
             if !self.widgets.iter().any(|widget| widget.id == candidate) {
-                self.widgets
-                    .push(WidgetInstance::new(candidate.clone(), kind, placement));
+                self.widgets.push(WidgetInstance::new(
+                    candidate.clone(),
+                    kind,
+                    size,
+                    placement,
+                ));
                 return candidate;
             }
             n += 1;
@@ -273,6 +329,16 @@ impl WidgetLayout {
             false
         }
     }
+
+    pub fn set_size(&mut self, id: &str, size: WidgetSize, placement: Placement) -> bool {
+        if let Some(widget) = self.widgets.iter_mut().find(|widget| widget.id == id) {
+            widget.size = size;
+            widget.placement = placement.normalized();
+            true
+        } else {
+            false
+        }
+    }
 }
 
 #[cfg(test)]
@@ -280,11 +346,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn starter_layout_round_trips() {
+    fn starter_layout_round_trips_with_both_sizes() {
         let starter = WidgetLayout::starter();
         let parsed = WidgetLayout::parse(Some(&starter.to_json()));
         assert_eq!(parsed, starter);
         assert_eq!(parsed.widgets.len(), 2);
+        assert_eq!(parsed.widgets[0].kind, WidgetKind::Calendar);
+        assert_eq!(parsed.widgets[0].size, WidgetSize::Tile);
+        assert_eq!(parsed.widgets[1].kind, WidgetKind::Clock);
+        assert_eq!(parsed.widgets[1].size, WidgetSize::Square);
     }
 
     #[test]
@@ -292,26 +362,41 @@ mod tests {
         let raw = r#"{
             "version": 1,
             "widgets": [
-                {"id": "a", "kind": "clock", "display": "primary", "placement": {"mode": "floating", "x": 0.2, "y": 0.3}},
+                {"id": "a", "kind": "clock", "size": "square", "display": "primary", "placement": {"mode": "floating", "x": 0.2, "y": 0.3}},
                 {"id": "b", "kind": "weather", "placement": {"mode": "floating", "x": 0.2, "y": 0.3}},
                 {"id": "c", "kind": "calendar", "placement": {"mode": "edge", "edge": "left", "offset": 0.5}},
                 "nonsense",
-                {"id": "a", "kind": "calendar", "placement": {"mode": "floating", "x": 4.0, "y": -2.0}}
+                {"id": "a", "kind": "calendar", "size": "giant", "placement": {"mode": "floating", "x": 4.0, "y": -2.0}}
             ]
         }"#;
         let layout = WidgetLayout::parse(Some(raw));
         assert_eq!(layout.widgets.len(), 3);
         assert_eq!(layout.widgets[0].id, "a");
+        assert_eq!(layout.widgets[0].size, WidgetSize::Square);
+        // Missing or unknown sizes fall back to the wide tile for old/external layouts.
         assert_eq!(layout.widgets[1].id, "c");
+        assert_eq!(layout.widgets[1].size, WidgetSize::Tile);
         assert_eq!(
             layout.widgets[1].placement,
             Placement::edge(Edge::Left, 0.5)
         );
         assert_eq!(layout.widgets[2].id, "a-2");
+        assert_eq!(layout.widgets[2].size, WidgetSize::Tile);
         assert_eq!(
             layout.widgets[2].placement,
             Placement::Floating { x: 1.0, y: 0.0 }
         );
+    }
+
+    #[test]
+    fn size_aliases_and_toggling() {
+        assert_eq!(WidgetSize::parse("tile"), Some(WidgetSize::Tile));
+        assert_eq!(WidgetSize::parse("wide"), Some(WidgetSize::Tile));
+        assert_eq!(WidgetSize::parse("long"), Some(WidgetSize::Tile));
+        assert_eq!(WidgetSize::parse(" SQUARE "), Some(WidgetSize::Square));
+        assert_eq!(WidgetSize::parse("huge"), None);
+        assert_eq!(WidgetSize::Tile.toggled(), WidgetSize::Square);
+        assert_eq!(WidgetSize::Square.toggled(), WidgetSize::Tile);
     }
 
     #[test]
@@ -325,12 +410,21 @@ mod tests {
     #[test]
     fn add_uses_unique_ids_and_remove_reports_changes() {
         let mut layout = WidgetLayout::empty();
-        let first = layout.add(WidgetKind::Clock, Placement::floating(0.1, 0.1));
-        let second = layout.add(WidgetKind::Clock, Placement::floating(0.2, 0.2));
+        let first = layout.add(
+            WidgetKind::Clock,
+            WidgetSize::Square,
+            Placement::floating(0.1, 0.1),
+        );
+        let second = layout.add(
+            WidgetKind::Clock,
+            WidgetSize::Tile,
+            Placement::floating(0.2, 0.2),
+        );
         assert_ne!(first, second);
         assert!(layout.remove(&first));
         assert!(!layout.remove(&first));
         assert_eq!(layout.widgets.len(), 1);
+        assert_eq!(layout.widgets[0].size, WidgetSize::Tile);
     }
 
     #[test]

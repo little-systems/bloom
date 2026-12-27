@@ -13,7 +13,7 @@ use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{PostThreadMessageW, WM_APP};
 
 use crate::host;
-use crate::layout::{WidgetKind, WidgetLayout};
+use crate::layout::{WidgetKind, WidgetLayout, WidgetSize};
 use crate::settings::WidgetSettings;
 
 /// Thread message used to wake the host UI thread after a command is queued.
@@ -26,8 +26,6 @@ pub struct StartConfig {
     /// Start with the native gallery raised (used by the demo and "Open widget gallery" on a cold
     /// host).
     pub start_gallery: bool,
-    /// Ignore `settings.blur` and paint solid surfaces (demo `--solid`, diagnostics).
-    pub solid: bool,
 }
 
 impl StartConfig {
@@ -36,7 +34,6 @@ impl StartConfig {
             layout,
             settings,
             start_gallery: false,
-            solid: false,
         }
     }
 }
@@ -45,7 +42,7 @@ impl StartConfig {
 pub enum Command {
     /// Replace the persisted layout (from settings sync/import/reset).
     SetLayout(WidgetLayout),
-    /// Apply theme, clock/calendar and glass settings.
+    /// Apply theme and clock/calendar settings.
     SetSettings(WidgetSettings),
     /// Raise the native gallery so the user can drag a widget onto the desktop.
     OpenGallery,
@@ -57,7 +54,12 @@ pub enum Command {
     RemoveWidget {
         id: String,
     },
-    /// Restore the starter Clock + Calendar layout (persisted through LayoutChanged).
+    /// Switch a widget between its square and wide-tile footprints.
+    SetWidgetSize {
+        id: String,
+        size: WidgetSize,
+    },
+    /// Restore the starter Calendar tile + Clock square layout (persisted through LayoutChanged).
     ResetLayout,
     /// Stop the host thread and destroy its native windows.
     Shutdown,
@@ -72,9 +74,9 @@ pub enum Command {
 pub enum WidgetEvent {
     Started {
         layout: WidgetLayout,
-        blur_active: bool,
     },
-    /// User-originated change (drag/snap/add/remove) that the settings owner should persist.
+    /// User-originated change (drag/snap/add/remove/resize/reset) that the settings owner should
+    /// persist. Never emitted as an echo of `SetLayout`.
     LayoutChanged {
         layout: WidgetLayout,
     },
@@ -94,7 +96,6 @@ pub struct WidgetsStatus {
     pub running: bool,
     pub layout: WidgetLayout,
     pub gallery_open: bool,
-    pub blur_active: bool,
 }
 
 pub struct WidgetsHandle {
@@ -103,7 +104,6 @@ pub struct WidgetsHandle {
     join: Mutex<Option<JoinHandle<()>>>,
     layout: Arc<RwLock<WidgetLayout>>,
     gallery_open: Arc<AtomicBool>,
-    blur_active: Arc<AtomicBool>,
     running: Arc<AtomicBool>,
 }
 
@@ -114,16 +114,14 @@ impl WidgetsHandle {
         on_event: impl Fn(WidgetEvent) + Send + 'static,
     ) -> Result<Self, String> {
         let (tx, rx) = mpsc::channel::<Command>();
-        let (init_tx, init_rx) = mpsc::sync_channel::<Result<(u32, bool), String>>(1);
+        let (init_tx, init_rx) = mpsc::sync_channel::<Result<u32, String>>(1);
 
         let layout = Arc::new(RwLock::new(config.layout.clone()));
         let gallery_open = Arc::new(AtomicBool::new(config.start_gallery));
-        let blur_active = Arc::new(AtomicBool::new(false));
         let running = Arc::new(AtomicBool::new(false));
 
         let thread_layout = layout.clone();
         let thread_gallery = gallery_open.clone();
-        let thread_blur = blur_active.clone();
         let thread_running = running.clone();
 
         let join = thread::Builder::new()
@@ -135,7 +133,6 @@ impl WidgetsHandle {
                     on_event,
                     thread_layout,
                     thread_gallery,
-                    thread_blur.clone(),
                     thread_running.clone(),
                     init_tx,
                 );
@@ -148,8 +145,8 @@ impl WidgetsHandle {
             })
             .map_err(|e| format!("could not spawn widgets host: {e}"))?;
 
-        let (thread_id, blur) = match init_rx.recv_timeout(Duration::from_secs(15)) {
-            Ok(Ok(info)) => info,
+        let thread_id = match init_rx.recv_timeout(Duration::from_secs(15)) {
+            Ok(Ok(thread_id)) => thread_id,
             Ok(Err(error)) => {
                 let _ = join.join();
                 return Err(error);
@@ -159,7 +156,6 @@ impl WidgetsHandle {
                 return Err("widgets host timed out while starting".into());
             }
         };
-        blur_active.store(blur, Ordering::SeqCst);
 
         Ok(Self {
             tx,
@@ -167,7 +163,6 @@ impl WidgetsHandle {
             join: Mutex::new(Some(join)),
             layout,
             gallery_open,
-            blur_active,
             running,
         })
     }
@@ -194,7 +189,6 @@ impl WidgetsHandle {
                 .map(|layout| layout.clone())
                 .unwrap_or_else(|e| e.into_inner().clone()),
             gallery_open: self.gallery_open.load(Ordering::SeqCst),
-            blur_active: self.blur_active.load(Ordering::SeqCst),
         }
     }
 

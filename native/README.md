@@ -5,7 +5,7 @@ have **no Tauri dependency**; Tauri is one embedding host among others.
 
 | Crate | Purpose |
 | --- | --- |
-| [`crates/bloom-widgets`](crates/bloom-widgets/README.md) | Native desktop widgets: layout/persistence model, mpsc runtime API, DirectComposition/Direct2D desktop-layer host, native gallery, Clock + Calendar |
+| [`crates/bloom-widgets`](crates/bloom-widgets/README.md) | Native desktop widgets: flat Bloom-styled layout/runtime, mpsc API, DirectComposition/Direct2D desktop-layer host, grid snapping, square/tile sizes, native gallery, Clock + Calendar |
 
 ## Commands
 
@@ -14,7 +14,7 @@ From `native/`:
 ```sh
 cargo test
 cargo clippy --all-targets -- -D warnings
-cargo run --release -p bloom-widgets -- --no-blur --duration 10
+cargo run --release -p bloom-widgets -- --duration 10
 cargo run --release -p bloom-widgets -- --gallery --duration 10
 ```
 

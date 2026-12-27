@@ -11,7 +11,6 @@ use windows::core::*;
 use windows::Foundation::Size;
 use windows::Graphics::DirectX::{DirectXAlphaMode, DirectXPixelFormat};
 use windows::Win32::Foundation::{HMODULE, POINT};
-use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::Direct3D::*;
 use windows::Win32::Graphics::Direct3D11::*;
@@ -169,50 +168,5 @@ impl Layer {
             interop.EndDraw()?;
             Ok(())
         }
-    }
-
-    /// Pixels that scale with the visual, for nine-grid shadows.
-    pub fn stretch(&self) -> Result<()> {
-        self.brush.SetStretch(CompositionStretch::Fill)
-    }
-
-    /// Paint premultiplied BGRA pixels 1:1 (nearest-neighbor) into the surface.
-    pub fn paint_pixels(&self, w: u32, h: u32, bgra: &[u8]) -> Result<()> {
-        assert_eq!(bgra.len(), (w * h * 4) as usize);
-        self.paint(w as f32, h as f32, 1.0, |dc| unsafe {
-            let props = D2D1_BITMAP_PROPERTIES1 {
-                pixelFormat: D2D1_PIXEL_FORMAT {
-                    format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
-                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-                },
-                dpiX: 96.0,
-                dpiY: 96.0,
-                ..Default::default()
-            };
-            if let Ok(bmp) = dc.CreateBitmap(
-                D2D_SIZE_U {
-                    width: w,
-                    height: h,
-                },
-                Some(bgra.as_ptr() as _),
-                w * 4,
-                &props,
-            ) {
-                let dst = D2D_RECT_F {
-                    left: 0.0,
-                    top: 0.0,
-                    right: w as f32,
-                    bottom: h as f32,
-                };
-                dc.DrawBitmap(
-                    &bmp,
-                    Some(&dst),
-                    1.0,
-                    D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
-                    None,
-                    None,
-                );
-            }
-        })
     }
 }
