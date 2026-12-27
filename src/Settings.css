@@ -385,7 +385,6 @@ body {
 
 .settings-preview-player { color: var(--bloom-text, #fff); }
 
-.settings-preview-art-button,
 .settings-preview-compact-controls button,
 .settings-preview-classic-controls button {
 	border: 0;
@@ -396,7 +395,6 @@ body {
 }
 
 .settings-preview-art-button { display: block; border-radius: 10px; }
-.settings-preview-art-button:focus-visible,
 .settings-preview-compact-controls button:focus-visible,
 .settings-preview-classic-controls button:focus-visible,
 .settings-preview-dock-item button:focus-visible { outline: 2px solid var(--bloom-accent, #007aff); outline-offset: 2px; }
@@ -1609,4 +1607,38 @@ button.widget-pill--available:disabled {
 	font-size: 11px;
 	padding: 10px 16px;
 	color: #df7f72;
+}
+
+/* Recent custom Start icons: the remove button shows on hover or keyboard focus. */
+.start-icon-recent {
+	position: relative;
+}
+
+.start-icon-forget {
+	position: absolute;
+	top: -6px;
+	right: -6px;
+	width: 18px;
+	height: 18px;
+	padding: 0;
+	border: none;
+	border-radius: 50%;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	background: rgba(40, 40, 40, 0.95);
+	color: rgba(255, 255, 255, 0.85);
+	cursor: pointer;
+	opacity: 0;
+	transition: opacity 0.15s ease;
+}
+
+.start-icon-recent:hover .start-icon-forget,
+.start-icon-forget:focus-visible {
+	opacity: 1;
+}
+
+.start-icon-forget:hover {
+	background: #e5484d;
+	color: #fff;
 }

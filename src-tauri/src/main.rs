@@ -11,6 +11,7 @@ mod dock_drop;
 mod dock_extras;
 mod i18n;
 mod jack;
+mod media_session;
 mod night_light;
 mod onboarding;
 mod quick_toggles;
@@ -190,6 +191,9 @@ fn main() {
             clear_icon_cache,
             set_custom_icon,
             remove_custom_icon,
+            list_start_icons,
+            remember_start_icon,
+            forget_start_icon,
             get_custom_icons,
             set_menu_open,
             focus_window,

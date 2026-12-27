@@ -193,6 +193,8 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.dock.startIconDesc` | Choose the dock start button icon |
 | `settings.dock.startIconCustom` | Custom icon |
 | `settings.dock.startIconReset` | Reset to default |
+| `settings.dock.startIconUpload` | Upload an icon or drop it here |
+| `settings.dock.startIconForget` | Remove from this list |
 | `settings.dock.iconBloom` | Bloom |
 | `settings.dock.iconColorful` | Colorful |
 | `settings.dock.iconGolden` | Golden |
@@ -407,6 +409,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | Reference key | English text |
 | --- | --- |
 | `notch.music.artAlt` | Art |
+| `notch.music.openSourceApp` | Open the app playing this |
 | `notch.music.volume` | Volume |
 | `notch.music.audioOutput` | Audio Output |
 

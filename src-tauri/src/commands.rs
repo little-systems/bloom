@@ -2314,6 +2314,20 @@ fn web_app_id_for_pin(path: &str, name: &str, installed: &[AppInfo]) -> Option<S
         .map(|app| app.path.clone())
 }
 
+/// The program of an app pinned by its shell id, from the installed-apps scan.
+/// The id often doesn't name it ("com.nvidia.nvapp" starts "NVIDIA App.exe"),
+/// and without it the app's window can't be matched to its pin.
+fn executable_for_pin(pin: &AppInfo, installed: &[AppInfo]) -> Option<String> {
+    if pin.executable.is_some() || pin.path.contains(['\\', '/']) {
+        return None;
+    }
+    installed
+        .iter()
+        .find(|app| app.path.eq_ignore_ascii_case(&pin.path))?
+        .executable
+        .clone()
+}
+
 /// Apps pinned while running were saved under their executable's name
 /// ("WhatsApp.Root", "localsend_app"). Gives those their Start menu name, once
 /// the installed-apps scan has results: the dock loads its pins again when the
@@ -2335,6 +2349,9 @@ fn refresh_pinned_names(mut apps: Vec<AppInfo>) -> Vec<AppInfo> {
         for app in &mut apps {
             if let Some(id) = web_app_id_for_pin(&app.path, &app.name, &installed) {
                 app.path = id;
+            }
+            if let Some(exe) = executable_for_pin(app, &installed) {
+                app.executable = Some(exe);
             }
         }
     }
@@ -2590,6 +2607,153 @@ pub async fn remove_custom_icon(
     }
     schedule_icon_cache_save(app);
     Ok(())
+}
+
+/// How many uploaded Start icons the picker keeps offering.
+const START_ICON_HISTORY_LIMIT: usize = 10;
+/// Uploads larger than this are used as the Start icon but not kept.
+const START_ICON_MAX_BYTES: usize = 2 * 1024 * 1024;
+const START_ICON_TYPES: [(&str, &str); 6] = [
+    ("png", "image/png"),
+    ("jpg", "image/jpeg"),
+    ("bmp", "image/bmp"),
+    ("ico", "image/x-icon"),
+    ("ico", "image/vnd.microsoft.icon"),
+    ("svg", "image/svg+xml"),
+];
+
+/// A custom Start icon the user uploaded before. `src` is a data URL.
+#[derive(serde::Serialize)]
+pub struct StartIcon {
+    id: String,
+    src: String,
+}
+
+fn start_icons_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    let dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| e.to_string())?
+        .join("start_icons");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
+/// File names are a hash of the image, so uploading the same file again
+/// reuses its entry. FNV-1a keeps the names stable across Rust versions.
+fn start_icon_id(bytes: &[u8]) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+fn is_start_icon_id(id: &str) -> bool {
+    id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// The saved Start icons, oldest first.
+fn read_start_icons(dir: &std::path::Path) -> Vec<(std::time::SystemTime, std::path::PathBuf)> {
+    let mut files: Vec<_> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            let id = path.file_stem()?.to_str()?;
+            let ext = path.extension()?.to_str()?;
+            if !is_start_icon_id(id) || !START_ICON_TYPES.iter().any(|(e, _)| *e == ext) {
+                return None;
+            }
+            let modified = entry.metadata().ok()?.modified().ok()?;
+            Some((modified, path))
+        })
+        .collect();
+    files.sort_by_key(|(modified, _)| *modified);
+    files
+}
+
+fn list_start_icons_in(dir: &std::path::Path) -> Vec<StartIcon> {
+    use base64::Engine;
+
+    read_start_icons(dir)
+        .into_iter()
+        .rev()
+        .take(START_ICON_HISTORY_LIMIT)
+        .filter_map(|(_, path)| {
+            let id = path.file_stem()?.to_str()?.to_string();
+            let ext = path.extension()?.to_str()?;
+            let mime = START_ICON_TYPES.iter().find(|(e, _)| *e == ext)?.1;
+            let bytes = std::fs::read(&path).ok()?;
+            let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+            Some(StartIcon {
+                id,
+                src: format!("data:{mime};base64,{data}"),
+            })
+        })
+        .collect()
+}
+
+/// The custom Start icons uploaded before, newest first.
+#[tauri::command]
+pub fn list_start_icons(app: AppHandle) -> Result<Vec<StartIcon>, String> {
+    Ok(list_start_icons_in(&start_icons_dir(&app)?))
+}
+
+/// Keeps an uploaded Start icon (a data URL) so the picker can offer it again,
+/// dropping the oldest ones past the history limit. Returns the new list.
+#[tauri::command]
+pub fn remember_start_icon(app: AppHandle, data_url: String) -> Result<Vec<StartIcon>, String> {
+    use base64::Engine;
+
+    let (header, data) = data_url
+        .strip_prefix("data:")
+        .and_then(|rest| rest.split_once(','))
+        .ok_or("Invalid data URL")?;
+    let mime = header
+        .strip_suffix(";base64")
+        .ok_or("Only base64 data URLs are supported")?;
+    let ext = START_ICON_TYPES
+        .iter()
+        .find(|(_, m)| m.eq_ignore_ascii_case(mime))
+        .ok_or("Unsupported image type")?
+        .0;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|e| format!("Invalid base64: {e}"))?;
+    if bytes.is_empty() || bytes.len() > START_ICON_MAX_BYTES {
+        return Err("Image is empty or too large".into());
+    }
+
+    let dir = start_icons_dir(&app)?;
+    let file = dir.join(format!("{}.{ext}", start_icon_id(&bytes)));
+    if !file.exists() {
+        crate::utils::atomic_write_file(&file, &bytes)?;
+    }
+
+    let files = read_start_icons(&dir);
+    let extra = files.len().saturating_sub(START_ICON_HISTORY_LIMIT);
+    for (_, old) in files.into_iter().take(extra) {
+        let _ = std::fs::remove_file(old);
+    }
+    Ok(list_start_icons_in(&dir))
+}
+
+/// Removes an uploaded Start icon from the picker. Returns the new list.
+#[tauri::command]
+pub fn forget_start_icon(app: AppHandle, id: String) -> Result<Vec<StartIcon>, String> {
+    if !is_start_icon_id(&id) {
+        return Err("Invalid icon id".into());
+    }
+    let dir = start_icons_dir(&app)?;
+    for (_, path) in read_start_icons(&dir) {
+        if path.file_stem().and_then(|stem| stem.to_str()) == Some(id.as_str()) {
+            std::fs::remove_file(&path).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(list_start_icons_in(&dir))
 }
 
 #[tauri::command]
@@ -3067,112 +3231,181 @@ pub fn media_seek(position_ms: f64) {
     }
 }
 
+/// Brings the player behind the media session Bloom displays to the front.
+///
+/// The target is the session the media worker selected and published in
+/// `SELECTED_MEDIA_SOURCE`, never Windows' own current session, which can be a
+/// different app. Only an existing window is activated; no process is started.
+/// Returns whether a window was activated.
 #[tauri::command]
-pub fn open_media_source_app() {
-    unsafe {
-        use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
-        use windows::Win32::Foundation::{HWND, LPARAM};
-        use windows::Win32::System::Threading::OpenProcess;
-        use windows::Win32::UI::WindowsAndMessaging::{
-            EnumWindows, FindWindowW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-            SetForegroundWindow, ShowWindow, SW_RESTORE,
-        };
+pub async fn open_media_source_app() -> bool {
+    let aumid = SELECTED_MEDIA_SOURCE.lock().ok().and_then(|id| id.clone());
+    let Some(aumid) = aumid.filter(|id| !id.trim().is_empty()) else {
+        return false;
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        // Reading a window's AppUserModelID goes through the shell property
+        // store, which needs COM on this pooled thread. The guard balances only
+        // the initialization it made itself.
+        let _com = crate::utils::ComGuard::new();
+        unsafe { activate_source_window(&aumid) }
+    })
+    .await
+    .unwrap_or(false)
+}
 
-        let mgr = match GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
-            .and_then(|op| op.join())
-        {
-            Ok(m) => m,
-            Err(_) => return,
-        };
-        let session = match mgr.GetCurrentSession() {
-            Ok(s) => s,
-            Err(_) => return,
-        };
-        let app_id = match session.SourceAppUserModelId() {
-            Ok(id) => id.to_string(),
-            Err(_) => return,
-        };
-        if app_id.is_empty() {
-            return;
+/// Brings the player with this AppUserModelID to the front: its visible
+/// window, or, for a player hidden in the notification area, its own tray
+/// icon so the app restores itself. Nothing is ever launched. The order is in
+/// [`crate::media_session::activate_source`].
+unsafe fn activate_source_window(aumid: &str) -> bool {
+    struct Desktop<'a> {
+        aumid: &'a str,
+    }
+    impl crate::media_session::SourceActivator for Desktop<'_> {
+        type Window = HWND;
+        fn visible_window(&mut self) -> Option<HWND> {
+            unsafe { find_visible_source_window(self.aumid) }
         }
-
-        // First try: FindWindow with the AppUserModelId directly (works for UWP)
-        let h_app_id = windows::core::HSTRING::from(&app_id);
-        if let Ok(hwnd) = FindWindowW(None, windows::core::PCWSTR(h_app_id.as_ptr())) {
-            if !hwnd.is_invalid() {
-                if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
-                    let _ = ShowWindow(hwnd, SW_RESTORE);
-                }
-                let _ = SetForegroundWindow(hwnd);
-                return;
-            }
+        fn activate(&mut self, window: HWND) -> bool {
+            unsafe { activate_window(window) }
         }
-
-        // Second try: find window by process name extracted from app_id
-        let process_name = app_id.split('.').next().unwrap_or(&app_id).to_lowercase();
-
-        struct EnumData {
-            process_name: String,
-            found_hwnd: Option<HWND>,
+        fn tray_icon(&mut self) -> Option<String> {
+            unsafe { source_tray_icon(self.aumid) }
         }
-
-        unsafe extern "system" fn enum_callback(hwnd: HWND, lparam: LPARAM) -> windows::core::BOOL {
-            let data = &mut *(lparam.0 as *mut EnumData);
-            if !IsWindowVisible(hwnd).as_bool() {
-                return windows::core::BOOL(1);
-            }
-            let mut pid = 0u32;
-            GetWindowThreadProcessId(hwnd, Some(&mut pid));
-            if pid == 0 {
-                return windows::core::BOOL(1);
-            }
-
-            if let Ok(proc) = OpenProcess(
-                windows::Win32::System::Threading::PROCESS_QUERY_LIMITED_INFORMATION,
-                false,
-                pid,
-            ) {
-                let mut buf = [0u16; 260];
-                let mut size = buf.len() as u32;
-                let ok = windows::Win32::System::Threading::QueryFullProcessImageNameW(
-                    proc,
-                    windows::Win32::System::Threading::PROCESS_NAME_FORMAT(0),
-                    windows::core::PWSTR(buf.as_mut_ptr()),
-                    &mut size,
-                );
-                let _ = windows::Win32::Foundation::CloseHandle(proc);
-                if ok.is_ok() {
-                    let path = String::from_utf16_lossy(&buf[..size as usize]);
-                    let file_name = path
-                        .rsplit('\\')
-                        .next()
-                        .unwrap_or("")
-                        .to_lowercase()
-                        .replace(".exe", "");
-                    if file_name == data.process_name {
-                        data.found_hwnd = Some(hwnd);
-                        return windows::core::BOOL(0);
-                    }
-                }
-            }
-            windows::core::BOOL(1)
+        fn invoke_tray_icon(&mut self, key: &str) -> bool {
+            crate::tray::interact(key, false).is_ok()
         }
-
-        let mut data = EnumData {
-            process_name,
-            found_hwnd: None,
-        };
-        let callback: unsafe extern "system" fn(HWND, LPARAM) -> windows::core::BOOL =
-            enum_callback;
-        let _ = EnumWindows(Some(callback), LPARAM(&mut data as *mut EnumData as isize));
-
-        if let Some(hwnd) = data.found_hwnd {
-            if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
-                let _ = ShowWindow(hwnd, SW_RESTORE);
-            }
-            let _ = SetForegroundWindow(hwnd);
+        fn wait(&mut self) {
+            std::thread::sleep(crate::media_session::TRAY_RESTORE_POLL_INTERVAL);
         }
     }
+    crate::media_session::activate_source(
+        &mut Desktop { aumid },
+        crate::media_session::TRAY_RESTORE_POLLS,
+    )
+}
+
+/// A visible, titled, unowned top-level window of the app with this
+/// AppUserModelID. A window whose own or process AUMID matches (packaged and
+/// Store apps, including those hosted by ApplicationFrameHost) wins over a
+/// window of a process whose executable matches (unpackaged apps like
+/// `Spotify.exe`). Hidden windows are never returned.
+unsafe fn find_visible_source_window(aumid: &str) -> Option<HWND> {
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindow, GetWindowTextLengthW, GetWindowThreadProcessId, IsWindowVisible, GW_OWNER,
+    };
+
+    struct Search {
+        aumid: String,
+        by_aumid: Option<HWND>,
+        by_exe: Option<HWND>,
+    }
+
+    unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> windows::core::BOOL {
+        let search = &mut *(lparam.0 as *mut Search);
+        let owned = GetWindow(hwnd, GW_OWNER)
+            .map(|owner| !owner.is_invalid())
+            .unwrap_or(false);
+        if !IsWindowVisible(hwnd).as_bool() || owned || GetWindowTextLengthW(hwnd) == 0 {
+            return windows::core::BOOL(1);
+        }
+        let matches = |id: &str| crate::media_session::aumid_matches(id, &search.aumid);
+        if get_window_app_user_model_id(hwnd).is_some_and(|id| matches(&id)) {
+            search.by_aumid = Some(hwnd);
+            return windows::core::BOOL(0);
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == 0 {
+            return windows::core::BOOL(1);
+        }
+        if let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+            let process_id = process_app_user_model_id(process);
+            let _ = windows::Win32::Foundation::CloseHandle(process);
+            if process_id.is_some_and(|id| matches(&id)) {
+                search.by_aumid = Some(hwnd);
+                return windows::core::BOOL(0);
+            }
+        }
+        if search.by_exe.is_none() {
+            if let Some(exe) = process_image_path(pid) {
+                if crate::media_session::source_matches_executable(&search.aumid, &exe, None) {
+                    search.by_exe = Some(hwnd);
+                }
+            }
+        }
+        windows::core::BOOL(1)
+    }
+
+    let mut search = Search {
+        aumid: aumid.to_string(),
+        by_aumid: None,
+        by_exe: None,
+    };
+    let callback: unsafe extern "system" fn(HWND, LPARAM) -> windows::core::BOOL = visit;
+    let _ = EnumWindows(Some(callback), LPARAM(&mut search as *mut Search as isize));
+
+    search.by_aumid.or(search.by_exe)
+}
+
+/// Restores a minimised window and brings it to the front. Returns whether the
+/// window actually became the foreground window.
+unsafe fn activate_window(hwnd: HWND) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        BringWindowToTop, FlashWindow, GetForegroundWindow, IsIconic, SetForegroundWindow,
+        ShowWindow, SW_RESTORE,
+    };
+    if IsIconic(hwnd).as_bool() {
+        bring_restore_position_on_screen(hwnd);
+        let _ = ShowWindow(hwnd, SW_RESTORE);
+    }
+    if SetForegroundWindow(hwnd).as_bool() && GetForegroundWindow() == hwnd {
+        return true;
+    }
+    // Windows may refuse foreground activation; uncover the window, retry once,
+    // then request attention instead of silently claiming focus.
+    let _ = BringWindowToTop(hwnd);
+    if GetForegroundWindow() == hwnd
+        || (SetForegroundWindow(hwnd).as_bool() && GetForegroundWindow() == hwnd)
+    {
+        return true;
+    }
+    let _ = FlashWindow(hwnd, true);
+    false
+}
+
+/// The single live notification icon of the app with this AppUserModelID, via
+/// the dock's tray discovery (Windows 11; none elsewhere). A packaged app's
+/// icon is matched by its owning process's AUMID, an unpackaged one's by its
+/// executable. Ambiguous matches give none.
+unsafe fn source_tray_icon(aumid: &str) -> Option<String> {
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+
+    let owner_aumid = |handles: &[isize]| -> Option<String> {
+        handles.iter().find_map(|&handle| {
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(HWND(handle as *mut _), Some(&mut pid));
+            if pid == 0 {
+                return None;
+            }
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+            let id = process_app_user_model_id(process);
+            let _ = windows::Win32::Foundation::CloseHandle(process);
+            id
+        })
+    };
+    let apps = crate::tray::enumerate();
+    let matching = apps.iter().filter(|app| {
+        crate::media_session::source_matches_executable(
+            aumid,
+            &app.path,
+            owner_aumid(&app.window_handles).as_deref(),
+        )
+    });
+    crate::media_session::choose_tray_icon(matching.map(|app| app.tray_ids.as_slice()))
 }
 
 #[tauri::command]
@@ -4608,6 +4841,25 @@ pub fn setup_settings_watcher(app: AppHandle) {
 }
 
 #[cfg(test)]
+mod start_icon_tests {
+    use super::{is_start_icon_id, start_icon_id};
+
+    #[test]
+    fn ids_are_stable_hex_names() {
+        assert_eq!(start_icon_id(b""), "cbf29ce484222325");
+        assert_eq!(start_icon_id(b"a"), "af63dc4c8601ec8c");
+        assert!(is_start_icon_id(&start_icon_id(b"icon")));
+    }
+
+    #[test]
+    fn rejects_ids_that_are_not_file_hashes() {
+        assert!(!is_start_icon_id("../settings.json"));
+        assert!(!is_start_icon_id("cbf29ce48422232"));
+        assert!(!is_start_icon_id("cbf29ce484222325.png"));
+    }
+}
+
+#[cfg(test)]
 mod app_runtime_tests {
     use super::is_app_runtime;
 
@@ -4790,6 +5042,32 @@ mod pwa_icon_tests {
             hwnd: None,
             executable: None,
             all_hwnds: None,
+        }
+    }
+
+    #[test]
+    fn fills_in_the_program_of_apps_pinned_by_id() {
+        let app = |path: &str, executable: Option<&str>| AppInfo {
+            name: "NVIDIA App".into(),
+            path: path.into(),
+            icon: None,
+            is_running: false,
+            hwnd: None,
+            executable: executable.map(str::to_string),
+            all_hwnds: None,
+        };
+        let installed = [app("com.nvidia.nvapp", Some("NVIDIA App.exe"))];
+        assert_eq!(
+            executable_for_pin(&app("com.nvidia.nvapp", None), &installed).as_deref(),
+            Some("NVIDIA App.exe")
+        );
+        // A program the pin already has stays, and other apps get none.
+        for pin in [
+            app("com.nvidia.nvapp", Some("other.exe")),
+            app("com.example.other", None),
+            app("C:\\Apps\\NVIDIA App.exe", None),
+        ] {
+            assert_eq!(executable_for_pin(&pin, &installed), None);
         }
     }
 
