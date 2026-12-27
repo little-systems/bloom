@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "./tauriEvent";
 import { reloadIfMirrorWasStale } from "./hooks/settingsMirror";
 import { mirrorSetting } from "./hooks/settingsEvents";
 

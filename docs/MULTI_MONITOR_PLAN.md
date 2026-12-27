@@ -128,6 +128,11 @@ Implementation notes:
   peek notches and non-fixed docks reserve nothing. Explorer restart (`TaskbarCreated`), display
   topology/DPI changes and wake/reconnect events re-register every active AppBar; shutdown,
   restart and crash paths release all of them.
+- Targeted backend events (`emit_to(label, ...)`) are paired with window-scoped frontend
+  listeners (`src/tauriEvent.ts`). Tauri's plain `listen()` defaults to `EventTarget::Any`
+  and would otherwise receive every other window's targeted events too (for example, the two
+  docks receiving each other's overlap events and flickering in smart mode, or every overlay
+  reacting to another display's HUD event). Global `emit` events still reach every window.
 - Scaling is per window: each window's physical rect comes from its bound display, and CSS pixels
   are converted with that webview's reported `devicePixelRatio` (which includes Windows display
   scaling, Windows text scaling and, for the dock, its WebView page zoom for `bloom-scale`).

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
-import { listen, type Event } from "@tauri-apps/api/event";
+import type { Event } from "@tauri-apps/api/event";
+import { listen } from "../tauriEvent";
 import { mirrorSetting } from "./settingsEvents";
 
 type SettingSetter = (value: any) => void;

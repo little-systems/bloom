@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback, type ComponentType } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "../tauriEvent";
 import {
 	Sun,
 	Moon,

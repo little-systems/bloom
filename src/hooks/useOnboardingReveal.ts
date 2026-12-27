@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "../tauriEvent";
 
 /** Keep the real surface visible while its walkthrough card is nearby. */
 export function useOnboardingReveal(surface: "island" | "dock") {

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "../tauriEvent";
 import type { MonitorInfo } from "../monitors";
 
 /** Live list of connected displays, refreshed on monitor topology changes. */

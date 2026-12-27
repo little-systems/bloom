@@ -1,5 +1,5 @@
 import { useEffect, useReducer, useRef, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "../tauriEvent";
 import { invoke } from "@tauri-apps/api/core";
 import {
 	agentAlertReducer,

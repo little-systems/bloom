@@ -12,7 +12,7 @@ import {
 import { motion, AnimatePresence } from "framer-motion";
 import { invoke } from "@tauri-apps/api/core";
 import { ChevronDown, ChevronUp, FolderPlus } from "lucide-react";
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "./tauriEvent";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import "./Dock.css";
 import { EdgeSurface } from "./components/EdgeSurface";
