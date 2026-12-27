@@ -10,6 +10,7 @@ import {
 	Sparkles
 } from "lucide-react";
 import { SettingRow } from "./SettingRow";
+import { SettingsSelect } from "./SettingsSelect";
 
 interface AppearanceTabProps {
 	themeMode: string;
@@ -62,16 +63,17 @@ export function AppearanceTab({
 					label={t("settings.appearance.themeMode")}
 					desc={t("settings.appearance.themeModeDesc")}
 				>
-					<select
-						className="settings-select"
+					<SettingsSelect
 						value={themeMode}
-						onChange={(e) => handleThemeModeChange(e.target.value)}
-					>
-						<option value="dark">{t("settings.appearance.themeDark")}</option>
-						<option value="light">{t("settings.appearance.themeLight")}</option>
-						<option value="custom">{t("settings.appearance.themeCustom")}</option>
-						<option value="adaptive">{t("settings.appearance.themeAdaptive")}</option>
-					</select>
+						ariaLabel={t("settings.appearance.themeMode")}
+						options={[
+							{ value: "dark", label: t("settings.appearance.themeDark") },
+							{ value: "light", label: t("settings.appearance.themeLight") },
+							{ value: "custom", label: t("settings.appearance.themeCustom") },
+							{ value: "adaptive", label: t("settings.appearance.themeAdaptive") }
+						]}
+						onChange={handleThemeModeChange}
+					/>
 				</SettingRow>
 
 				{showCustomColor && (

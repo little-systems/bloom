@@ -133,7 +133,12 @@ function SettingsApp() {
 	};
 
 	return (
-		<div className="settings-container" style={{ zoom: settings.scale }} inert={isClosing}>
+		<div
+			className="settings-container"
+			data-settings-scale={settings.scale}
+			style={{ zoom: settings.scale }}
+			inert={isClosing}
+		>
 			<div className="title-bar" data-tauri-drag-region>
 				<span className="title-text" data-tauri-drag-region>
 					{t("settings.title")}

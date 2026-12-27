@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { SettingRow } from "./SettingRow";
 import { MonitorPicker } from "./MonitorPicker";
+import { SettingsSelect } from "./SettingsSelect";
 import type { MonitorSelectionMode } from "../monitors";
 import {
 	KNOWN_FOLDER_OPTIONS,
@@ -106,8 +107,12 @@ const startIconTileStyle = (active: boolean): CSSProperties => ({
 	width: "48px",
 	height: "48px",
 	borderRadius: "12px",
-	border: active ? "2px solid var(--bloom-accent, #007aff)" : "2px solid rgba(255,255,255,0.1)",
-	background: active ? "rgba(0,122,255,0.15)" : "rgba(255,255,255,0.05)",
+	border: active
+		? "2px solid var(--bloom-text, #ffffff)"
+		: "2px solid color-mix(in srgb, var(--bloom-text, #ffffff) 12%, transparent)",
+	background: active
+		? "color-mix(in srgb, var(--bloom-text, #ffffff) 12%, transparent)"
+		: "color-mix(in srgb, var(--bloom-text, #ffffff) 5%, transparent)",
 	display: "flex",
 	alignItems: "center",
 	justifyContent: "center",
@@ -295,15 +300,16 @@ export function DockTab({
 							label={t("settings.dock.behavior")}
 							desc={t("settings.dock.behaviorDesc")}
 						>
-							<select
-								className="settings-select"
+							<SettingsSelect
 								value={dockMode}
-								onChange={(e) => setDockModeValue(e.target.value)}
-							>
-								<option value="fixed">{t("common.behavior.fixed")}</option>
-								<option value="smart">{t("common.behavior.smart")}</option>
-								<option value="peek">{t("common.behavior.peek")}</option>
-							</select>
+								ariaLabel={t("settings.dock.behavior")}
+								options={[
+									{ value: "fixed", label: t("common.behavior.fixed") },
+									{ value: "smart", label: t("common.behavior.smart") },
+									{ value: "peek", label: t("common.behavior.peek") }
+								]}
+								onChange={setDockModeValue}
+							/>
 						</SettingRow>
 
 						<MonitorPicker
@@ -479,15 +485,16 @@ export function DockTab({
 							label={t("ui.dockTab.dockExtras")}
 							desc={t("ui.dockTab.showDrivesFoldersAndTheRecycleBinBesideTheApps")}
 						>
-							<select
-								className="settings-select"
+							<SettingsSelect
 								value={dockExtrasPosition}
-								onChange={(e) => handleDockExtrasPositionChange(e.target.value)}
-							>
-								<option value="off">{t("notch.commandCenter.off")}</option>
-								<option value="left">{t("common.left")}</option>
-								<option value="right">{t("common.right")}</option>
-							</select>
+								ariaLabel={t("ui.dockTab.dockExtras")}
+								options={[
+									{ value: "off", label: t("notch.commandCenter.off") },
+									{ value: "left", label: t("common.left") },
+									{ value: "right", label: t("common.right") }
+								]}
+								onChange={handleDockExtrasPositionChange}
+							/>
 						</SettingRow>
 
 						{dockExtrasPosition !== "off" && (

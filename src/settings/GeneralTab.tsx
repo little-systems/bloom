@@ -11,6 +11,7 @@ import {
 	Compass
 } from "lucide-react";
 import { SettingRow } from "./SettingRow";
+import { SettingsSelect } from "./SettingsSelect";
 
 interface GeneralTabProps {
 	language: LanguageSetting;
@@ -58,18 +59,18 @@ export function GeneralTab({
 					label={t("settings.general.language")}
 					desc={t("settings.general.languageFallbackDesc")}
 				>
-					<select
-						className="settings-select"
+					<SettingsSelect
 						value={language}
-						onChange={(e) => handleLanguageChange(e.target.value)}
-					>
-						<option value="system">{t("settings.general.languageSystem")}</option>
-						{LOCALES.map((locale) => (
-							<option key={locale.code} value={locale.code}>
-								{locale.nativeName}
-							</option>
-						))}
-					</select>
+						ariaLabel={t("settings.general.language")}
+						options={[
+							{ value: "system", label: t("settings.general.languageSystem") },
+							...LOCALES.map((locale) => ({
+								value: locale.code,
+								label: locale.nativeName
+							}))
+						]}
+						onChange={handleLanguageChange}
+					/>
 				</SettingRow>
 				<SettingRow
 					previewId="launch-at-login"

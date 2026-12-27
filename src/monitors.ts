@@ -68,6 +68,12 @@ export function sameMonitorId(a: string, b: string): boolean {
 	return a.toLowerCase() === b.toLowerCase();
 }
 
+/** Windows display number parsed from a monitor id such as `\.\DISPLAY2`. */
+export function monitorDisplayNumberFromId(id: string): number | null {
+	const match = /(\d+)$/.exec(id.trim());
+	return match ? Number(match[1]) : null;
+}
+
 /** Human-friendly display label, using the Windows display number. */
 export function displayLabel(monitor: MonitorInfo, t: (key: string, opts?: any) => string): string {
 	return t("settings.displays.displayName", { number: monitor.display_number });

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { BellRing } from "lucide-react";
 import { SettingRow } from "./SettingRow";
+import { SettingsSelect } from "./SettingsSelect";
 import { AgentAlert, AgentLogo } from "../components/AgentAlert";
 import { AGENT_NAMES, type Agent, type AgentAlertKind } from "../agentAlerts";
 import { t, useTranslation } from "../i18n";
@@ -134,38 +135,36 @@ export function AgentIntegrations({ enabled, onToggle }: { enabled: boolean; onT
 					/>
 				</div>
 				<div className="agent-preview-controls">
-					<select
-						aria-label={t("agentIntegrations.previewAgent")}
+					<SettingsSelect
+						ariaLabel={t("agentIntegrations.previewAgent")}
 						value={previewAgent}
-						onChange={(e) => setPreviewAgent(e.target.value as Agent)}
-					>
-						{Object.entries(AGENT_NAMES).map(([id, label]) => (
-							<option key={id} value={id}>
-								{label}
-							</option>
-						))}
-					</select>
-					<select
-						aria-label={t("agentIntegrations.previewEvent")}
+						options={Object.entries(AGENT_NAMES).map(([id, label]) => ({
+							value: id,
+							label
+						}))}
+						onChange={(value) => setPreviewAgent(value as Agent)}
+					/>
+					<SettingsSelect
+						ariaLabel={t("agentIntegrations.previewEvent")}
 						value={previewKind === "working" ? previewActivity : previewKind}
-						onChange={(e) => {
-							const value = e.target.value;
+						options={[
+							{ value: "thinking", label: t("agentActivity.thinking") },
+							{ value: "reading", label: t("agentActivity.reading") },
+							{ value: "editing", label: t("agentActivity.editing") },
+							{ value: "running", label: t("agentActivity.running") },
+							{ value: "working", label: t("agentActivity.working") },
+							{ value: "ready", label: t("agentActivity.ready") },
+							{ value: "attention", label: t("agentActivity.attention") },
+							{ value: "error", label: t("agentActivity.error") }
+						]}
+						onChange={(value) => {
 							if (["thinking", "reading", "editing", "running", "working"].includes(value)) {
 								if (previewKind !== "working") setPreviewStarted(Date.now());
 								setPreviewKind("working");
 								setPreviewActivity(value);
 							} else setPreviewKind(value as AgentAlertKind);
 						}}
-					>
-						<option value="thinking">{t("agentActivity.thinking")}</option>
-						<option value="reading">{t("agentActivity.reading")}</option>
-						<option value="editing">{t("agentActivity.editing")}</option>
-						<option value="running">{t("agentActivity.running")}</option>
-						<option value="working">{t("agentActivity.working")}</option>
-						<option value="ready">{t("agentActivity.ready")}</option>
-						<option value="attention">{t("agentActivity.attention")}</option>
-						<option value="error">{t("agentActivity.error")}</option>
-					</select>
+					/>
 					<button type="button" disabled={!enabled} onClick={() => void test()}>
 						{t("agentIntegrations.test")}
 					</button>

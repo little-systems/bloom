@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { SettingRow } from "./SettingRow";
 import { MonitorPicker } from "./MonitorPicker";
+import { SettingsSelect } from "./SettingsSelect";
 import type { MonitorSelectionMode } from "../monitors";
 import { CommandCenterLayoutEditor } from "../components/CommandCenterLayoutEditor";
 import { STATUS_WIDGET_DEFS, StatusWidgetsEditor } from "../components/StatusWidgetsEditor";
@@ -215,15 +216,16 @@ export function NotchTab({
 					label={t("settings.notch.behavior")}
 					desc={t("settings.notch.behaviorDesc")}
 				>
-					<select
-						className="settings-select"
+					<SettingsSelect
 						value={notchMode}
-						onChange={(e) => setNotchModeValue(e.target.value)}
-					>
-						<option value="fixed">{t("common.behavior.fixed")}</option>
-						<option value="smart">{t("common.behavior.smart")}</option>
-						<option value="peek">{t("common.behavior.peek")}</option>
-					</select>
+						ariaLabel={t("settings.notch.behavior")}
+						options={[
+							{ value: "fixed", label: t("common.behavior.fixed") },
+							{ value: "smart", label: t("common.behavior.smart") },
+							{ value: "peek", label: t("common.behavior.peek") }
+						]}
+						onChange={setNotchModeValue}
+					/>
 				</SettingRow>
 
 				{notchMode !== "fixed" && (
@@ -406,17 +408,16 @@ export function NotchTab({
 						label={t("ui.notchTab.defaultPanel")}
 						desc={t("ui.notchTab.openThisPanelWhenYouClickTheNotch")}
 					>
-						<select
-							className="settings-select"
+						<SettingsSelect
 							value={panelOn[notchDefaultPanel] ? notchDefaultPanel : firstPanelOn}
-							onChange={(e) => changeNotchDefaultPanel(e.target.value as NotchPanelChoice)}
-						>
-							{PANEL_CHOICES.map(({ panel, labelKey }) => (
-								<option key={panel} value={panel} disabled={!panelOn[panel]}>
-									{t(labelKey)}
-								</option>
-							))}
-						</select>
+							ariaLabel={t("ui.notchTab.defaultPanel")}
+							options={PANEL_CHOICES.map(({ panel, labelKey }) => ({
+								value: panel,
+								label: t(labelKey),
+								disabled: !panelOn[panel]
+							}))}
+							onChange={(value) => changeNotchDefaultPanel(value as NotchPanelChoice)}
+						/>
 					</SettingRow>
 				)}
 			</div>

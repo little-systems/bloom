@@ -70,8 +70,7 @@
 	justify-content: center;
 	gap: 8px;
 }
-.agent-preview-controls select,
-.agent-preview-controls button,
+.agent-preview-controls button:not(.settings-select),
 .agent-integration button {
 	font: inherit;
 	font-size: 11px;
@@ -80,23 +79,18 @@
 	border-radius: 7px;
 	padding: 7px 10px;
 	background: rgba(127, 127, 127, 0.08);
-}
-.agent-preview-controls select {
-	max-width: 155px;
-}
-.agent-preview-controls select option {
-	background: var(--bg-color, #222);
-}
-.agent-preview-controls button,
-.agent-integration button {
 	cursor: pointer;
 }
-.agent-preview-controls button:disabled,
+.agent-preview-controls .settings-select {
+	max-width: 155px;
+	font-size: 11px;
+}
+.agent-preview-controls button:not(.settings-select):disabled,
 .agent-integration button:disabled {
 	opacity: 0.45;
 	cursor: default;
 }
-.agent-preview-controls button:hover:enabled,
+.agent-preview-controls button:not(.settings-select):hover:enabled,
 .agent-integration button:hover:enabled {
 	background: rgba(127, 127, 127, 0.18);
 }
@@ -142,7 +136,8 @@
 	background: rgba(127, 127, 127, 0.08);
 }
 .agent-integration-error {
-	color: #e77f7f;
+	color: var(--bloom-text, #fff);
+	opacity: 0.78;
 }
 .agent-setup {
 	margin-top: 14px;
@@ -192,12 +187,12 @@
 	color: var(--text-muted, #999);
 }
 .agent-setup-steps .complete .agent-setup-number {
-	border-color: #7db39180;
-	color: #8fc9a5;
+	border-color: color-mix(in srgb, var(--bloom-text, #fff) 42%, transparent);
+	color: var(--bloom-text, #fff);
 }
 .agent-setup-steps .current .agent-setup-number {
-	border-color: #d0ab6f;
-	color: #d0ab6f;
+	border-color: var(--bloom-text, #fff);
+	color: var(--bloom-text, #fff);
 }
 .agent-setup-steps li > div {
 	flex: 1;

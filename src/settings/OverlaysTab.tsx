@@ -1,5 +1,6 @@
 import { Volume2, Sun, ArrowLeftToLine, ArrowRightToLine, MoveHorizontal } from "lucide-react";
 import { SettingRow } from "./SettingRow";
+import { SettingsSelect } from "./SettingsSelect";
 import { t, useTranslation } from "../i18n";
 import { asHudSide, type HudSide } from "../hudSide";
 
@@ -33,14 +34,15 @@ function SideSelect({
 	onChange: (position: HudSide) => void;
 }) {
 	return (
-		<select
-			className="settings-select"
+		<SettingsSelect
 			value={value}
-			onChange={(e) => onChange(asHudSide(e.target.value, fallback))}
-		>
-			<option value="left">{t("common.left")}</option>
-			<option value="right">{t("common.right")}</option>
-		</select>
+			ariaLabel={t("settings.overlays.position")}
+			options={[
+				{ value: "left", label: t("common.left") },
+				{ value: "right", label: t("common.right") }
+			]}
+			onChange={(next) => onChange(asHudSide(next, fallback))}
+		/>
 	);
 }
 

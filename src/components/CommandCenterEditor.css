@@ -21,7 +21,7 @@
 	--cce-dash: rgba(255, 255, 255, 0.24);
 	--cce-badge-bg: rgba(28, 28, 30, 0.92);
 	--cce-badge-border: rgba(255, 255, 255, 0.22);
-	--cce-danger-bg: rgba(255, 69, 58, 0.96);
+	--cce-danger-bg: var(--bloom-text, #ffffff);
 	--cce-focus: rgba(255, 255, 255, 0.65);
 	--cce-lift-shadow: 0 12px 28px rgba(0, 0, 0, 0.42), 0 3px 8px rgba(0, 0, 0, 0.26);
 	position: absolute;
@@ -684,7 +684,8 @@
 
 .cce-remove:hover {
 	background: var(--cce-danger-bg);
-	border-color: rgba(255, 255, 255, 0.3);
+	color: var(--bloom-bg-expanded, #111111);
+	border-color: color-mix(in srgb, var(--bloom-text, #ffffff) 30%, transparent);
 }
 
 .cce-tile-item .cce-remove:active,

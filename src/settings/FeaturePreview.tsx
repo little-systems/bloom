@@ -251,8 +251,8 @@ function NotchPreview({
 					<div className="main-row">
 						<div className="main-row-inner">
 							<div className="power-pulse-content">
-								<BatteryWarning size={16} color={lowBattery ? "#ff453a" : "currentColor"} />
-								<span className="label" style={{ color: lowBattery ? "#ff453a" : "inherit" }}>
+								<BatteryWarning size={16} color="currentColor" />
+								<span className="label" style={{ color: "inherit" }}>
 									{lowBattery ? t("notch.status.lowBattery") : t("notch.status.onBattery")} · 15%
 								</span>
 							</div>
