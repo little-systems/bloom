@@ -1126,6 +1126,22 @@ const Dock = memo(function Dock() {
 		});
 	};
 
+	// A preview is hover UI, not a panel. Activating its app or one of its
+	// thumbnails dismisses it, and clearing the hover state keeps a later
+	// dock-items refresh from re-opening it while the pointer stays on the
+	// icon. Leaving and re-entering the icon starts a fresh hover.
+	const dismissPreview = useCallback(() => {
+		if (previewTimerRef.current) {
+			clearTimeout(previewTimerRef.current);
+			previewTimerRef.current = null;
+		}
+		isPreviewHoveredRef.current = false;
+		hoveredAppRef.current = null;
+		setPreviewData(null);
+		setHoveredApp(null);
+		setPressedApp(null);
+	}, []);
+
 	const handleClosePreview = async (e: React.MouseEvent, hwnd: number) => {
 		e.stopPropagation();
 		try {
@@ -1138,7 +1154,16 @@ const Dock = memo(function Dock() {
 		}
 	};
 
+	const handlePreviewActivate = (e: React.MouseEvent, hwnd: number) => {
+		e.stopPropagation();
+		dismissPreview();
+		invoke("focus_window", { hwnd }).catch((error) => {
+			console.error("Failed to focus window:", error);
+		});
+	};
+
 	const handleAppClick = async (app: AppInfo) => {
+		dismissPreview();
 		if (openFolderId) closeFolder();
 		try {
 			if (app.path === "start") {
@@ -1161,6 +1186,7 @@ const Dock = memo(function Dock() {
 
 	const handleNewInstance = async (app: AppInfo) => {
 		if (!app || app.path === "start") return;
+		dismissPreview();
 		try {
 			await invoke("launch_new_instance", { appPath: app.path, appName: app.name });
 		} catch (e) {
@@ -1355,6 +1381,7 @@ const Dock = memo(function Dock() {
 	const handleContextMenu = (e: React.MouseEvent, app: AppInfo | null, folderId?: string) => {
 		e.stopPropagation();
 		e.preventDefault();
+		dismissPreview();
 		if (!folderId && openFolderId) closeFolder();
 		setContextMenu({ x: e.clientX, y: e.clientY, app, folderId });
 	};
@@ -1362,6 +1389,7 @@ const Dock = memo(function Dock() {
 	const handleFolderContextMenu = (e: React.MouseEvent, folderId: string) => {
 		e.stopPropagation();
 		e.preventDefault();
+		dismissPreview();
 		closeFolder();
 		setContextMenu({ x: e.clientX, y: e.clientY, app: null, folderId });
 	};
@@ -1507,8 +1535,7 @@ const Dock = memo(function Dock() {
 		setAddTargetFolderId(null);
 		setShowTrayPopup(false);
 		setTrayTooltip(null);
-		setPreviewData(null);
-		setHoveredApp(null);
+		dismissPreview();
 		folderOpenedByDragRef.current = !!options?.fromDrag;
 		folderFocusActivatedRef.current = false;
 		const previousId = openFolderIdRef.current ?? openFolderId;
@@ -2688,8 +2715,7 @@ const Dock = memo(function Dock() {
 				topDragClickGuardRef.current = true;
 				setDraggingTopToken(dragged.tokenId);
 				setIsDragging(true);
-				setHoveredApp(null);
-				setPressedApp(null);
+				dismissPreview();
 				setFolderDropTarget(null);
 				setPinInsertIndex(null);
 				clearMergeHover();
@@ -2741,10 +2767,11 @@ const Dock = memo(function Dock() {
 		const handleBlur = () => {
 			closeMenu();
 			closePopup();
+			dismissPreview();
 		};
 		window.addEventListener("blur", handleBlur);
 		return () => window.removeEventListener("blur", handleBlur);
-	}, []);
+	}, [dismissPreview]);
 
 	useEffect(() => {
 		if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
@@ -3299,12 +3326,7 @@ const Dock = memo(function Dock() {
 																					<div
 																						key={prev.hwnd}
 																						className="preview-item"
-																						onClick={(e) => {
-																							e.stopPropagation();
-																							invoke("focus_window", {
-																								hwnd: prev.hwnd
-																							});
-																						}}
+																						onClick={(e) => handlePreviewActivate(e, prev.hwnd)}
 																					>
 																						{prev.image ? (
 																							<img
@@ -3508,8 +3530,7 @@ const Dock = memo(function Dock() {
 										dragMomentum={false}
 										onDragStart={() => {
 											runningDragRef.current = true;
-											setHoveredApp(null);
-											setPressedApp(null);
+											dismissPreview();
 											setFolderDropTarget(null);
 										}}
 										onDrag={(_, info) => {
@@ -3584,7 +3605,7 @@ const Dock = memo(function Dock() {
 																<div
 																	key={prev.hwnd}
 																	className="preview-item"
-																	onClick={(e) => { e.stopPropagation(); invoke("focus_window", { hwnd: prev.hwnd }); }}
+																	onClick={(e) => handlePreviewActivate(e, prev.hwnd)}
 																>
 																	{prev.image ? (
 																		<img
