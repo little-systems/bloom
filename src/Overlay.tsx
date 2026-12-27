@@ -201,6 +201,10 @@ function MixerTile({
 
 // ─── Volume Notch ───────────────────────────────────────────────────────────
 
+// Critically damped so the card settles without the vertical spring overshoot
+// that made the HUD edges appear to drift up and down after it opened.
+const HUD_POP_TRANSITION = { type: "spring", stiffness: 450, damping: 38, mass: 0.7 } as const;
+
 // Mixer panel geometry. The expanded card grows with the number of apps (one
 // narrow column each) up to a max, so a single app doesn't open a wide card.
 // `MIXER_PANEL_PADDING` must match the horizontal padding on .volume-mixer-list.
@@ -454,7 +458,7 @@ function VolumeNotch({
 							transition: { duration: 0.2, ease: [0.32, 0.72, 0, 1] }
 						}
 			}
-			transition={{ type: "spring", stiffness: 450, damping: 25, mass: 0.7 }}
+			transition={HUD_POP_TRANSITION}
 		>
 			<EdgeSurface edge={side} />
 			<motion.div
@@ -626,7 +630,7 @@ function BrightnessNotch({
 				y: "-50%",
 				transition: { duration: 0.2, ease: [0.32, 0.72, 0, 1] }
 			}}
-			transition={{ type: "spring", stiffness: 450, damping: 25, mass: 0.7 }}
+			transition={HUD_POP_TRANSITION}
 		>
 			<div className="brightness-notch">
 				<EdgeSurface edge={side} />
