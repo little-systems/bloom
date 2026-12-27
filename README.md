@@ -76,6 +76,12 @@ A taskbar with a pulse. Bloom moves into the taskbar's place on your desktop, so
 - **Web apps feel at home** — PWAs and browser apps get their own icon and identity instead of disappearing into the browser.
 - **A dock that's yours** — Icon-only minimalism, a divider when you want one, Task View if you use it, custom icons, and a Start button you can dress up or replace with your own art.
 
+### Folders
+
+<img width="860" alt="Opening a dock folder named Procrastination Station: the folder bubble morphs into a grid of six pinned apps, then collapses back into the dock" src="docs/screenshots/dock-folders.gif" />
+
+Group pinned apps into folders. Hold one app over another to make a folder, drag apps in or out, and click the bubble to watch it bloom into a grid of icons. Folders grow up to 5×5 apps, keep their own custom icon, and collapse back into the dock with a chevron in their slot.
+
 ---
 
 ## Make It Yours
