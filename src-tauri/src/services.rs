@@ -1327,6 +1327,8 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
         // Re-check the native flyout every ~1.5s: picks up setting changes and
         // a host window recreated by an Explorer restart.
         let mut osd_sync_ticks = 0u32;
+        let mut taskbar_retry_delay = TASKBAR_RETRY_MIN;
+        let mut taskbar_retry_at = Instant::now();
 
         loop {
             if SHUTTING_DOWN.load(Ordering::Relaxed) {
@@ -1668,10 +1670,16 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                 }
 
                 // Enforce native taskbar hiding (periodic check)
-                if NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed)
-                    && (refresh_taskbar_owner() || any_native_taskbar_visible())
-                {
-                    set_taskbar_visibility(false, false);
+                if NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed) {
+                    if refresh_taskbar_owner() || any_native_taskbar_visible() {
+                        set_taskbar_visibility(false, false);
+                    }
+                    taskbar_retry_delay = TASKBAR_RETRY_MIN;
+                    taskbar_retry_at = now + taskbar_retry_delay;
+                } else if dock_visible && now >= taskbar_retry_at {
+                    retry_taskbar_hide();
+                    taskbar_retry_at = now + taskbar_retry_delay;
+                    taskbar_retry_delay = (taskbar_retry_delay * 2).min(TASKBAR_RETRY_MAX);
                 }
             }
 
@@ -1696,6 +1704,30 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
     });
 
     tx
+}
+
+/// Wait before hiding the native taskbar again after a failed attempt. It
+/// doubles each time, for a PC where hiding never works.
+const TASKBAR_RETRY_MIN: Duration = Duration::from_secs(1);
+const TASKBAR_RETRY_MAX: Duration = Duration::from_secs(30);
+
+/// Hides the native taskbar when the dock should be replacing it but an
+/// earlier attempt failed. An attempt only counts if the taskbar is hidden
+/// right after it, and Explorer can bring it back at that very moment.
+/// `NATIVE_TASKBAR_HIDDEN` then stays off, and everything that keeps the
+/// taskbar hidden depends on it.
+fn retry_taskbar_hide() {
+    if !dock_enabled() || SYSTEM_TRAY_OPEN.load(Ordering::Relaxed) {
+        return;
+    }
+    if set_taskbar_visibility(false, false) {
+        NATIVE_TASKBAR_HIDDEN.store(true, Ordering::Relaxed);
+        // The dock may have been turned off meanwhile, which shows the taskbar.
+        if !dock_enabled() {
+            NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
+            set_taskbar_visibility(true, true);
+        }
+    }
 }
 
 fn dock_span_px(dock: IntRect, scale: f64) -> (i32, i32) {
