@@ -82,6 +82,10 @@ A taskbar with a pulse. Bloom moves into the taskbar's place on your desktop, so
 
 Group pinned apps into folders. Hold one app over another to make a folder, drag apps in or out, and click the bubble to watch it bloom into a grid of icons. Folders grow up to 5×5 apps, keep their own custom icon, and collapse back into the dock with a chevron in their slot.
 
+### Multiple displays
+
+Bloom works across your monitors. Show the Island and Dock on all displays, just the primary display, or pick exactly which screens get each one in **Settings → Notch** and **Settings → Dock**. Every display gets its own Island, Dock and HUDs, with independent DPI and text scaling plus per-display Fixed, Smart and Peek behavior. Saved display choices and overrides stay put when a monitor is unplugged and comes back, and closing, restarting or crashing Bloom returns the native taskbar and screen space on every display.
+
 ---
 
 ## Make It Yours
