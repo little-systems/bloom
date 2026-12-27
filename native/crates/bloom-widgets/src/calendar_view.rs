@@ -44,23 +44,35 @@ struct CalMetrics {
     pad_x: f32,
     grid_w: f32,
     col_w: f32,
+    grid_y: f32,
+    row_h: f32,
+    day_cell: f32,
+    heading_size: f32,
+    weekday_size: f32,
+    day_size: f32,
     small: bool,
 }
 
 fn metrics(size: WidgetSize) -> CalMetrics {
     let width = widget_size_dip(WidgetKind::Calendar, size).0;
     let small = size == WidgetSize::Square;
-    let (pad_x, grid_w) = if small {
-        (12.0, width - 24.0)
+    // The tile uses the width for a roomier seven-column grid instead of leaving wide margins.
+    let (pad_x, grid_w, grid_y, row_h, day_cell, heading_size, weekday_size, day_size) = if small {
+        (12.0, width - 24.0, GRID_Y, ROW_H, DAY_CELL, 11.0, 8.0, 10.5)
     } else {
-        // Keep the month grid (280 DIPs wide) centred in the wider tile.
-        ((width - 280.0) / 2.0, 280.0)
+        (24.0, width - 48.0, 52.0, 23.0, 24.0, 13.5, 9.5, 12.5)
     };
     CalMetrics {
         width,
         pad_x,
         grid_w,
         col_w: grid_w / 7.0,
+        grid_y,
+        row_h,
+        day_cell,
+        heading_size,
+        weekday_size,
+        day_size,
         small,
     }
 }
@@ -135,7 +147,7 @@ pub fn paint_calendar(
         HEADER_Y,
         (heading_right - m.pad_x).max(30.0),
         HEADER_H,
-        if m.small { 11.0 } else { 12.5 },
+        m.heading_size,
         600,
         palette.ink(0.92),
         Align::Left,
@@ -221,7 +233,7 @@ pub fn paint_calendar(
             WEEKDAY_Y,
             m.col_w,
             WEEKDAY_H,
-            if m.small { 8.0 } else { 9.0 },
+            m.weekday_size,
             600,
             palette.ink(0.42),
             Align::Center,
@@ -235,17 +247,17 @@ pub fn paint_calendar(
         let pos = offset + day as usize - 1;
         let row = (pos / 7) as f32;
         let col = (pos % 7) as f32;
-        let cell_x = m.pad_x + col * m.col_w + (m.col_w - DAY_CELL) / 2.0;
-        let cell_y = GRID_Y + row * ROW_H;
+        let cell_x = m.pad_x + col * m.col_w + (m.col_w - m.day_cell) / 2.0;
+        let cell_y = m.grid_y + row * m.row_h;
         let is_today = current && day == now.day;
         if is_today {
             fill_round(
                 dc,
                 cell_x,
                 cell_y,
-                DAY_CELL,
-                DAY_CELL,
-                7.0,
+                m.day_cell,
+                m.day_cell,
+                m.day_cell * 0.32,
                 palette.highlight,
             );
         }
@@ -255,9 +267,9 @@ pub fn paint_calendar(
             &day.to_string(),
             cell_x,
             cell_y,
-            DAY_CELL,
-            DAY_CELL,
-            if m.small { 10.5 } else { 11.5 },
+            m.day_cell,
+            m.day_cell,
+            m.day_size,
             if is_today { 600 } else { 400 },
             if is_today {
                 palette.on_highlight
@@ -267,7 +279,8 @@ pub fn paint_calendar(
             Align::Center,
         );
     }
-    // Six 22-DIP rows end at 186 DIPs, leaving 14 DIPs inside the 200-DIP card height.
+    // Six rows end inside the 200-DIP card height on both footprints.
+    debug_assert!(m.grid_y + 5.0 * m.row_h + m.day_cell <= crate::geometry::WIDGET_HEIGHT_DIP);
     debug_assert!(nav.right() <= m.width);
 }
 
@@ -311,15 +324,14 @@ mod tests {
     fn metrics_fit_six_rows_and_both_footprints() {
         for size in WidgetSize::ALL {
             let m = metrics(size);
-            let last_row_bottom = (0..6).fold(0.0_f32, |max, row| {
-                max.max(GRID_Y + row as f32 * ROW_H + DAY_CELL)
-            });
+            let last_row_bottom = m.grid_y + 5.0 * m.row_h + m.day_cell;
             assert!(last_row_bottom <= crate::geometry::WIDGET_HEIGHT_DIP);
             let heading_current = nav_rect(m).x - 6.0 - m.pad_x;
             let heading_browsing = today_rect(m).x - 4.0 - m.pad_x;
             assert!(heading_current > 90.0);
             assert!(heading_browsing > 80.0);
             assert_eq!(m.width, widget_size_dip(WidgetKind::Calendar, size).0);
+            assert!((m.pad_x + m.grid_w + m.pad_x - m.width).abs() < 0.01);
         }
     }
 

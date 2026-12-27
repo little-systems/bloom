@@ -73,6 +73,10 @@ const INPUT_CLASS: PCWSTR = w!("BloomWidgetsInput");
 const TIMER_ID: usize = 1;
 const REASSERT_TIMER_ID: usize = 2;
 const MORPH_TIMER_ID: usize = 3;
+const GALLERY_TOP_TIMER_ID: usize = 4;
+/// Remove badge centre offset from the card's top-right rounded corner (DIPs), and its hit radius.
+const REMOVE_BADGE_OFFSET_DIP: f32 = 24.0;
+const REMOVE_BADGE_HIT_DIP: f32 = 15.0;
 const WIDGET_RADIUS_DIP: f32 = 24.0;
 const GALLERY_RADIUS_DIP: f32 = 20.0;
 /// Keeps the library drawer above Bloom's bottom dock (56 DIPs tall) with breathing room.
@@ -118,6 +122,8 @@ enum InputEvent {
     Timer,
     /// Retire finished square/tile morph snapshots.
     CleanupMorph,
+    /// Keep the gallery host above the always-on-top dock/notch windows while editing.
+    KeepGalleryTop,
     /// Put the host back in the desktop layer, then run `followups` short delayed passes so the
     /// shell's Win+D / Show Desktop animation cannot finish by raising itself above the widgets.
     Reassert {
@@ -248,6 +254,8 @@ unsafe extern "system" fn wnd_proc(
                 push_event(hwnd, InputEvent::Reassert { followups: 0 });
             } else if wparam.0 == MORPH_TIMER_ID {
                 push_event(hwnd, InputEvent::CleanupMorph);
+            } else if wparam.0 == GALLERY_TOP_TIMER_ID {
+                push_event(hwnd, InputEvent::KeepGalleryTop);
             }
             LRESULT(0)
         }
@@ -366,6 +374,8 @@ pub(crate) struct Host {
     layout: WidgetLayout,
     views: Vec<WidgetView>,
     gallery: GalleryState,
+    /// Widget hovered in edit mode; paints the remove badge on top of that card.
+    edit_hover: Option<String>,
     hover: Option<(String, CalAction)>,
     drag: Option<WidgetDrag>,
     now: LocalTime,
@@ -446,23 +456,38 @@ impl Host {
         let size = view.size;
         let year = view.year;
         let month = view.month;
-        err(view.content.paint(w, h, scale, |dc| match kind {
-            WidgetKind::Clock => {
-                clock_view::paint_clock(dc, &gfx.dwrite, gfx, &now, size, settings)
+        let show_remove = self.gallery.open && self.edit_hover.as_deref() == Some(view.id.as_str());
+        err(view.content.paint(w, h, scale, |dc| {
+            match kind {
+                WidgetKind::Clock => {
+                    clock_view::paint_clock(dc, &gfx.dwrite, gfx, &now, size, settings)
+                }
+                WidgetKind::Calendar => calendar_view::paint_calendar(
+                    dc,
+                    &gfx.dwrite,
+                    gfx,
+                    &now,
+                    year,
+                    month,
+                    size,
+                    settings,
+                    hover,
+                ),
+                WidgetKind::Battery => {
+                    battery_view::paint_battery(dc, &gfx.dwrite, gfx, size, settings, battery)
+                }
             }
-            WidgetKind::Calendar => calendar_view::paint_calendar(
-                dc,
-                &gfx.dwrite,
-                gfx,
-                &now,
-                year,
-                month,
-                size,
-                settings,
-                hover,
-            ),
-            WidgetKind::Battery => {
-                battery_view::paint_battery(dc, &gfx.dwrite, gfx, size, settings, battery)
+            if show_remove {
+                let palette = Palette::from_settings(settings);
+                crate::paint::remove_badge(
+                    dc,
+                    gfx,
+                    w - REMOVE_BADGE_OFFSET_DIP,
+                    REMOVE_BADGE_OFFSET_DIP,
+                    12.0,
+                    palette.ink(0.92),
+                    palette.bg,
+                );
             }
         }))
     }
@@ -625,6 +650,13 @@ impl Host {
         }
 
         self.views = next_views;
+        if self
+            .edit_hover
+            .as_ref()
+            .is_some_and(|id| self.view_index(id).is_none())
+        {
+            self.edit_hover = None;
+        }
         // Paint after the view list is complete so hover lookups see the new set.
         for view in &self.views {
             self.paint_view(view)?;
@@ -678,6 +710,54 @@ impl Host {
         Ok(())
     }
 
+    /// Tracks which widget is hovered in edit mode so its remove badge shows/hides.
+    fn set_edit_hover(&mut self, next: Option<String>) -> Result<(), String> {
+        if self.edit_hover == next {
+            return Ok(());
+        }
+        let previous = self.edit_hover.take();
+        self.edit_hover = next;
+        if let Some(id) = previous {
+            self.repaint_view_by_id(&id)?;
+        }
+        if let Some(id) = self.edit_hover.clone() {
+            if self.view_index(&id).is_some() {
+                self.repaint_view_by_id(&id)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn edit_hover_at(&self, x: f32, y: f32) -> Option<String> {
+        let index = self.view_at(x, y)?;
+        Some(self.views[index].id.clone())
+    }
+
+    fn remove_widget(&mut self, id: &str) -> Result<(), String> {
+        if self.drag.as_ref().is_some_and(|drag| drag.id == id) {
+            self.drag = None;
+            unsafe {
+                let _ = ReleaseCapture();
+            }
+        }
+        if self.edit_hover.as_deref() == Some(id) {
+            self.edit_hover = None;
+        }
+        if self
+            .hover
+            .as_ref()
+            .is_some_and(|(hover_id, _)| hover_id == id)
+        {
+            self.hover = None;
+        }
+        if self.layout.remove(id) {
+            self.sync_views()?;
+            self.refresh_region();
+            self.commit_layout();
+        }
+        Ok(())
+    }
+
     fn widget_hover_at(&self, x: f32, y: f32) -> Option<(String, CalAction)> {
         let index = self.view_at(x, y)?;
         let view = &self.views[index];
@@ -703,6 +783,7 @@ impl Host {
             }
         }
         self.hover = None;
+        self.edit_hover = None;
         self.gallery.open = true;
         self.gallery.hovered = None;
         self.gallery.close_hover = false;
@@ -729,6 +810,9 @@ impl Host {
         raise_for_gallery(self.input);
         unsafe {
             let _ = UpdateWindow(self.input);
+            // The Tauri dock/notch stay always-on-top and can re-raise themselves; keep the edit
+            // mode host at the top of that band until Done so clicks never fall through to them.
+            let _ = SetTimer(Some(self.input), GALLERY_TOP_TIMER_ID, 140, None);
         }
         self.emit(WidgetEvent::GalleryChanged { open: true });
         Ok(())
@@ -746,10 +830,14 @@ impl Host {
         let _ = self.gallery.ghost.visual.SetIsVisible(false);
         let _ = self.gallery.glass.set_visible(false);
         self.gallery.open = false;
+        self.edit_hover = None;
         self.gallery.hovered = None;
         self.gallery.close_hover = false;
         self.gallery_shared.store(false, Ordering::SeqCst);
         self.shared.gallery_open.store(false, Ordering::SeqCst);
+        unsafe {
+            let _ = KillTimer(Some(self.input), GALLERY_TOP_TIMER_ID);
+        }
         // Leave edit mode: put the host back on the desktop layer, then restore the app windows
         // that edit mode minimized so the previous workspace comes back.
         send_to_desktop(self.show);
@@ -969,9 +1057,19 @@ impl Host {
         };
         let scale = self.display.scale;
         let view = &self.views[index];
-        // In edit mode clicking a widget always starts a move; outside edit mode calendar arrows
-        // keep working as buttons.
-        if !self.gallery.open && view.kind == WidgetKind::Calendar {
+        if self.gallery.open {
+            // In edit mode the top-right corner badge removes the widget; anywhere else starts a
+            // move (calendar arrows stay as buttons only outside edit mode).
+            let (w, _) = crate::geometry::widget_size_dip(view.kind, view.size);
+            let lx = (x - view.rect.x) / scale;
+            let ly = (y - view.rect.y) / scale;
+            let dx = lx - (w - REMOVE_BADGE_OFFSET_DIP);
+            let dy = ly - REMOVE_BADGE_OFFSET_DIP;
+            if dx * dx + dy * dy <= REMOVE_BADGE_HIT_DIP * REMOVE_BADGE_HIT_DIP {
+                let id = view.id.clone();
+                return self.remove_widget(&id);
+            }
+        } else if view.kind == WidgetKind::Calendar {
             let lx = (x - view.rect.x) / scale;
             let ly = (y - view.rect.y) / scale;
             if let CalendarHit::Action(action) = calendar_view::hit_calendar(view.size, lx, ly) {
@@ -985,6 +1083,7 @@ impl Host {
             .map(|widget| widget.placement.clone())
             .unwrap_or_else(|| Placement::floating(0.0, 0.0));
         self.hover = None;
+        self.edit_hover = None;
         self.gallery.hovered = None;
         self.drag = Some(WidgetDrag {
             id,
@@ -1010,7 +1109,8 @@ impl Host {
         }
         if !drag.moved {
             if self.gallery.open {
-                return Ok(());
+                let next = self.edit_hover_at(x, y);
+                return self.set_edit_hover(next);
             }
             let next = self.widget_hover_at(x, y);
             return self.set_hover(next);
@@ -1059,6 +1159,8 @@ impl Host {
         self.refresh_region();
         if self.gallery.open {
             self.hover = None;
+            let next = self.edit_hover_at(x, y);
+            self.set_edit_hover(next)?;
         } else {
             let next = self.widget_hover_at(x, y);
             self.set_hover(next)?;
@@ -1115,6 +1217,9 @@ impl Host {
             .is_some_and(|(hover_id, _)| hover_id == id)
         {
             self.hover = None;
+        }
+        if self.edit_hover.as_deref() == Some(id) {
+            self.edit_hover = None;
         }
 
         // Crossfade two content layers: the old footprint stays painted as the outgoing layer, the
@@ -1181,6 +1286,13 @@ impl Host {
                 self.cleanup_morphs();
                 Ok(())
             }
+            InputEvent::KeepGalleryTop => {
+                if self.gallery.open {
+                    raise_for_gallery(self.show);
+                    raise_for_gallery(self.input);
+                }
+                Ok(())
+            }
             InputEvent::Reassert { followups } => {
                 if !self.gallery.open {
                     send_to_desktop(self.show);
@@ -1205,6 +1317,7 @@ impl Host {
                 if self.drag.is_none() && self.gallery.drag.is_none() {
                     if self.gallery.open {
                         self.set_gallery_hover(None, false)?;
+                        self.set_edit_hover(None)?;
                     } else {
                         self.set_hover(None)?;
                     }
@@ -1221,9 +1334,12 @@ impl Host {
                     }
                 } else if self.gallery.open {
                     if self.in_gallery_panel(fx, fy) {
+                        self.set_edit_hover(None)?;
                         self.on_gallery_move(fx, fy)
                     } else {
-                        self.set_gallery_hover(None, false)
+                        self.set_gallery_hover(None, false)?;
+                        let next = self.edit_hover_at(fx, fy);
+                        self.set_edit_hover(next)
                     }
                 } else {
                     self.on_widget_move(fx, fy)
@@ -1351,17 +1467,7 @@ impl Host {
                 Ok(false)
             }
             Command::RemoveWidget { id } => {
-                if self.drag.as_ref().is_some_and(|drag| drag.id == id) {
-                    self.drag = None;
-                    unsafe {
-                        let _ = ReleaseCapture();
-                    }
-                }
-                if self.layout.remove(&id) {
-                    self.sync_views()?;
-                    self.refresh_region();
-                    self.commit_layout();
-                }
+                self.remove_widget(&id)?;
                 Ok(false)
             }
             Command::SetWidgetSize { id, size } => {
@@ -1573,6 +1679,7 @@ fn run_inner(
             minimized_windows: Vec::new(),
         },
         hover: None,
+        edit_hover: None,
         drag: None,
         now,
         battery,

@@ -10,8 +10,10 @@ pub const SQUARE_SIDE_DIP: f32 = 200.0;
 pub const WIDGET_HEIGHT_DIP: f32 = 200.0;
 /// Minimum gap between two widget footprints, macOS-style breathing room.
 pub const GAP_DIP: f32 = 12.0;
+/// Widgets keep the same gap to the work-area edges as they keep from each other.
+pub const EDGE_MARGIN_DIP: f32 = GAP_DIP;
 pub const TILE_WIDTH_DIP: f32 = SQUARE_SIDE_DIP * 2.0 + GAP_DIP;
-/// Widget top-left slots are quantized to this grid, measured from the work-area origin.
+/// Widget top-left slots are quantized to this grid, measured from the inset placement area.
 pub const GRID_DIP: f32 = 4.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -105,6 +107,23 @@ impl DisplayMetrics {
     pub fn gap_px(self) -> f32 {
         (GAP_DIP * self.scale).max(1.0)
     }
+
+    /// Margin kept to every work-area edge, in physical pixels.
+    pub fn margin_px(self) -> f32 {
+        (EDGE_MARGIN_DIP * self.scale).max(1.0)
+    }
+
+    /// Work area inset by the edge margin: the rectangle widgets are placed and clamped inside.
+    pub fn placement_rect(self) -> Rect {
+        let work = self.work_rect();
+        let margin = self.margin_px();
+        Rect::new(
+            work.x + margin,
+            work.y + margin,
+            (work.w - margin * 2.0).max(1.0),
+            (work.h - margin * 2.0).max(1.0),
+        )
+    }
 }
 
 /// Widget footprint in DIPs. Both kinds share the tile/square footprints for now; the kind
@@ -137,21 +156,21 @@ pub fn widget_rect_px(
     size: WidgetSize,
     placement: &Placement,
 ) -> Rect {
-    let work = display.work_rect();
+    let area = display.placement_rect();
     let (w, h) = widget_size_px(display, kind, size);
-    let x_range = (work.w - w).max(0.0);
-    let y_range = (work.h - h).max(0.0);
+    let x_range = (area.w - w).max(0.0);
+    let y_range = (area.h - h).max(0.0);
     let Placement::Floating { x, y } = placement.clone().normalized();
-    Rect::new(work.x + x * x_range, work.y + y * y_range, w, h)
+    Rect::new(area.x + x * x_range, area.y + y * y_range, w, h)
 }
 
-/// Highest valid grid slot column/row for a footprint inside the work area.
+/// Highest valid grid slot column/row for a footprint inside the inset placement area.
 pub fn max_slot(display: DisplayMetrics, kind: WidgetKind, size: WidgetSize) -> (usize, usize) {
-    let work = display.work_rect();
+    let area = display.placement_rect();
     let (w, h) = widget_size_px(display, kind, size);
     let grid = display.grid_px();
-    let cols = ((work.w - w).max(0.0) / grid).floor() as usize;
-    let rows = ((work.h - h).max(0.0) / grid).floor() as usize;
+    let cols = ((area.w - w).max(0.0) / grid).floor() as usize;
+    let rows = ((area.h - h).max(0.0) / grid).floor() as usize;
     (cols, rows)
 }
 
@@ -164,13 +183,13 @@ pub fn slot_rect(
     col: usize,
     row: usize,
 ) -> Rect {
-    let work = display.work_rect();
+    let area = display.placement_rect();
     let (w, h) = widget_size_px(display, kind, size);
     let grid = display.grid_px();
     let (max_col, max_row) = max_slot(display, kind, size);
     let col = col.min(max_col) as f32;
     let row = row.min(max_row) as f32;
-    Rect::new(work.x + col * grid, work.y + row * grid, w, h)
+    Rect::new(area.x + col * grid, area.y + row * grid, w, h)
 }
 
 /// Normalized placement for a grid slot.
@@ -182,13 +201,13 @@ pub fn slot_placement(
     row: usize,
 ) -> Placement {
     let rect = slot_rect(display, kind, size, col, row);
-    let work = display.work_rect();
-    let x_range = (work.w - rect.w).max(1.0);
-    let y_range = (work.h - rect.h).max(1.0);
-    Placement::floating((rect.x - work.x) / x_range, (rect.y - work.y) / y_range)
+    let area = display.placement_rect();
+    let x_range = (area.w - rect.w).max(1.0);
+    let y_range = (area.h - rect.h).max(1.0);
+    Placement::floating((rect.x - area.x) / x_range, (rect.y - area.y) / y_range)
 }
 
-/// Top-left for a free drag preview: continuous pixels clamped inside the work area (no snapping).
+/// Top-left for a free drag preview: continuous pixels clamped inside the inset work area.
 pub fn free_drag_rect(
     display: DisplayMetrics,
     kind: WidgetKind,
@@ -196,10 +215,10 @@ pub fn free_drag_rect(
     raw_x: f32,
     raw_y: f32,
 ) -> Rect {
-    let work = display.work_rect();
+    let area = display.placement_rect();
     let (w, h) = widget_size_px(display, kind, size);
-    let x = clamp_finite(raw_x, work.x, work.x + (work.w - w).max(0.0));
-    let y = clamp_finite(raw_y, work.y, work.y + (work.h - h).max(0.0));
+    let x = clamp_finite(raw_x, area.x, area.x + (area.w - w).max(0.0));
+    let y = clamp_finite(raw_y, area.y, area.y + (area.h - h).max(0.0));
     Rect::new(x, y, w, h)
 }
 
@@ -210,13 +229,13 @@ fn nearest_slot_ignoring_others(
     size: WidgetSize,
     target: Rect,
 ) -> (usize, usize) {
-    let work = display.work_rect();
+    let area = display.placement_rect();
     let grid = display.grid_px();
     let (max_col, max_row) = max_slot(display, kind, size);
-    let col = ((target.x - work.x) / grid)
+    let col = ((target.x - area.x) / grid)
         .round()
         .clamp(0.0, max_col as f32) as usize;
-    let row = ((target.y - work.y) / grid)
+    let row = ((target.y - area.y) / grid)
         .round()
         .clamp(0.0, max_row as f32) as usize;
     (col, row)
@@ -331,16 +350,21 @@ mod tests {
             WidgetSize::Tile,
             &Placement::floating(1.0, 1.0),
         );
-        assert_eq!((left.x, left.y), (0.0, 0.0));
-        assert_eq!((right.right(), right.bottom()), (1920.0, 1032.0));
+        assert_eq!((left.x, left.y), (15.0, 15.0));
+        assert_eq!((right.right(), right.bottom()), (1905.0, 1017.0));
         assert_eq!((right.w, right.h), (515.0, 250.0));
+        // Edge margin equals the gap kept between two widgets.
+        assert_eq!(left.x, d.gap_px());
+        assert_eq!(left.y, d.gap_px());
+        assert_eq!(1920.0 - right.right(), d.gap_px());
+        assert_eq!(1032.0 - right.bottom(), d.gap_px());
     }
 
     #[test]
     fn slots_are_grid_aligned_and_round_trip_through_normalized_placement() {
         let d = display();
         let rect = slot_rect(d, WidgetKind::Calendar, WidgetSize::Tile, 54, 2);
-        assert_eq!((rect.x, rect.y), (270.0, 10.0));
+        assert_eq!((rect.x, rect.y), (285.0, 25.0));
         assert_eq!((rect.w, rect.h), (515.0, 250.0));
         let placement = slot_placement(d, WidgetKind::Calendar, WidgetSize::Tile, 54, 2);
         let round_trip = widget_rect_px(d, WidgetKind::Calendar, WidgetSize::Tile, &placement);
@@ -356,13 +380,13 @@ mod tests {
         let rect = free_drag_rect(d, WidgetKind::Clock, WidgetSize::Square, 612.0, 318.0);
         assert_eq!((rect.x, rect.y), (612.0, 318.0));
         let clamped = free_drag_rect(d, WidgetKind::Clock, WidgetSize::Square, 5000.0, -40.0);
-        assert_eq!((clamped.x, clamped.y), (1670.0, 0.0));
+        assert_eq!((clamped.x, clamped.y), (1655.0, 15.0));
     }
 
     #[test]
     fn nearest_free_slot_never_overlaps_and_keeps_the_gap() {
         let d = display();
-        // One tile at slot (54, 2): x 270..785, y 10..260.
+        // One tile at slot (54, 2): x 285..800, y 25..275.
         let existing = slot_rect(d, WidgetKind::Calendar, WidgetSize::Tile, 54, 2);
         // Dropping another tile right on top of it resolves just below it, with a full 15 px gap.
         let target = free_drag_rect(d, WidgetKind::Calendar, WidgetSize::Tile, 280.0, 20.0);
@@ -375,8 +399,8 @@ mod tests {
         )
         .expect("a free slot exists");
         let placed = slot_rect(d, WidgetKind::Calendar, WidgetSize::Tile, col, row);
-        assert_eq!((col, row), (56, 55));
-        assert_eq!(placed.y, 275.0);
+        assert_eq!((col, row), (53, 55));
+        assert_eq!(placed.y, 290.0);
         assert_eq!(placed.y - existing.bottom(), d.gap_px());
         assert!(!rects_conflict(placed, existing, d.gap_px()));
     }
@@ -385,8 +409,8 @@ mod tests {
     fn nearest_free_slot_keeps_the_gap_beside_a_neighbor() {
         // Shallow work area so there is no closer free slot below the existing widget.
         let d = DisplayMetrics::new(0, 0, 1920, 400, 0, 0, 1920, 350, 1.25);
-        let existing = slot_rect(d, WidgetKind::Clock, WidgetSize::Square, 100, 0); // x 500..750
-                                                                                    // A footprint touching its left side must land left of the gap (col 47, x=235).
+        let existing = slot_rect(d, WidgetKind::Clock, WidgetSize::Square, 100, 0); // x 515..765
+                                                                                    // A footprint near its left side lands left of the gap (col 47, x=250).
         let target = free_drag_rect(d, WidgetKind::Clock, WidgetSize::Square, 450.0, 0.0);
         let (col, row) = nearest_free_slot(
             d,
@@ -417,7 +441,7 @@ mod tests {
     fn grid_scale_follows_monitor_dpi() {
         let d = DisplayMetrics::new(0, 0, 1920, 1080, 0, 0, 1920, 1040, 1.0);
         let rect = slot_rect(d, WidgetKind::Clock, WidgetSize::Square, 31, 16);
-        assert_eq!((rect.x, rect.y), (124.0, 64.0));
+        assert_eq!((rect.x, rect.y), (136.0, 76.0));
         assert_eq!(d.gap_px(), 12.0);
     }
 

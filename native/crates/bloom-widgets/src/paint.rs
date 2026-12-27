@@ -208,6 +208,105 @@ pub fn text(
     }
 }
 
+/// Strokes a full ring centred at `(cx, cy)`.
+pub fn stroke_ring(
+    dc: &ID2D1DeviceContext,
+    gfx: &Gfx,
+    cx: f32,
+    cy: f32,
+    r: f32,
+    width: f32,
+    c: Color,
+) {
+    if let Some(b) = brush(dc, c) {
+        let e = D2D1_ELLIPSE {
+            point: Vector2 { X: cx, Y: cy },
+            radiusX: r,
+            radiusY: r,
+        };
+        unsafe {
+            dc.DrawEllipse(&e, &b, width, &gfx.round);
+        }
+    }
+}
+
+/// Strokes an open circular arc; angles in degrees, 0 = 3 o'clock, positive sweeps clockwise.
+#[allow(clippy::too_many_arguments)]
+pub fn stroke_arc(
+    dc: &ID2D1DeviceContext,
+    gfx: &Gfx,
+    cx: f32,
+    cy: f32,
+    r: f32,
+    start_deg: f32,
+    sweep_deg: f32,
+    width: f32,
+    c: Color,
+) {
+    if sweep_deg.abs() < 0.1 {
+        return;
+    }
+    if sweep_deg.abs() >= 359.5 {
+        stroke_ring(dc, gfx, cx, cy, r, width, c);
+        return;
+    }
+    if c.a <= 0.0 {
+        return;
+    }
+    let Some(b) = brush(dc, c) else { return };
+    let point = |deg: f32| Vector2 {
+        X: cx + r * deg.to_radians().cos(),
+        Y: cy + r * deg.to_radians().sin(),
+    };
+    unsafe {
+        let Ok(factory) = dc.GetFactory() else { return };
+        let Ok(geo) = factory.CreatePathGeometry() else {
+            return;
+        };
+        let Ok(sink) = geo.Open() else { return };
+        sink.SetFillMode(D2D1_FILL_MODE_WINDING);
+        sink.BeginFigure(point(start_deg), D2D1_FIGURE_BEGIN_HOLLOW);
+        sink.AddArc(&D2D1_ARC_SEGMENT {
+            point: point(start_deg + sweep_deg),
+            size: D2D_SIZE_F {
+                width: r,
+                height: r,
+            },
+            rotationAngle: 0.0,
+            sweepDirection: if sweep_deg >= 0.0 {
+                D2D1_SWEEP_DIRECTION_CLOCKWISE
+            } else {
+                D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE
+            },
+            arcSize: if sweep_deg.abs() > 180.0 {
+                D2D1_ARC_SIZE_LARGE
+            } else {
+                D2D1_ARC_SIZE_SMALL
+            },
+        });
+        sink.EndFigure(D2D1_FIGURE_END_OPEN);
+        if sink.Close().is_ok() {
+            dc.DrawGeometry(&geo, &b, width, &gfx.round);
+        }
+    }
+}
+
+/// Neutral remove badge shown on a widget while edit mode is open: a filled circle with an ×.
+pub fn remove_badge(
+    dc: &ID2D1DeviceContext,
+    gfx: &Gfx,
+    cx: f32,
+    cy: f32,
+    radius: f32,
+    fill: Color,
+    glyph: Color,
+) {
+    fill_circle(dc, cx, cy, radius, fill);
+    let h = radius * 0.32;
+    line(dc, gfx, cx - h, cy - h, cx + h, cy + h, 1.8, glyph);
+    line(dc, gfx, cx + h, cy - h, cx - h, cy + h, 1.8, glyph);
+}
+
 /// A small chevron icon centred at `(cx, cy)`; `dir` is -1 for left and +1 for right.
 #[allow(clippy::too_many_arguments)]
 pub fn chevron(

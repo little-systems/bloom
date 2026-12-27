@@ -26,21 +26,24 @@ surface.
   the new shape through the compositor while the old-size painted layer fades out and a fresh layer
   painted for the new size fades in; the old layer is detached by a one-shot cleanup timer.
 - **Three widgets** — all adapting their painter to either footprint:
-  - **Clock** — 12/24-hour time from `bloom-time-format-24h`, local date line, minimal layout.
+  - **Clock** — 12/24-hour time from `bloom-time-format-24h`, local date line, minimal layout. The
+    tile pairs the large digital time/date with an analog dial on the right; the square keeps a
+    calm digital clock.
   - **Calendar** — month grid, Monday-first from `bloom-calendar-monday-first`, today highlight,
-    prev/next browsing and Today. Tiles use full month names; squares use short month names and
-    compact cells so both fit six rows at 200 DIPs tall.
-  - **Battery** — large percentage, status line (`Charging` / `Plugged in` / `On battery` /
-    `No battery`) and a slim neutral level bar, read from Windows `GetSystemPowerStatus` and
-    refreshed on the host's once-a-minute wake (no polling loop).
+    prev/next browsing and Today. Tiles use the full card width for a roomier seven-column month
+    grid; squares use short month names and compact cells so both fit six rows at 200 DIPs tall.
+  - **Battery** — neutral radial charge ring around the percentage with a calm status label
+    (`Charging` / `Plugged in` / `On battery` / `No battery`), read from Windows
+    `GetSystemPowerStatus` and refreshed on the host's once-a-minute wake (no polling loop). The
+    tile puts the ring beside the status; the square centres the ring above the status.
 - **Free drag with slot snapping and a no-overlap gap:** while dragging, a widget follows the cursor
-  continuously (clamped to the work area). On release it snaps to the nearest free slot on a
-  **4-DIP grid** anchored to the work area (scaled by monitor DPI). A slot is valid only when it
-  keeps the consistent **12-DIP gap** from every other widget. If no free slot fits, the widget
-  returns to its previous slot instead of overlapping; growing a tile past a neighbour picks the
-  nearest free slot around it (or leaves the size unchanged when the desktop is full). Saved or
-  externally synced layouts are resolved to non-overlapping slots in layout order on startup and
-  sync.
+  continuously (clamped to the inset work area). On release it snaps to the nearest free slot on a
+  **4-DIP grid** inside a **12-DIP margin** from every work-area edge. A slot is valid only when it
+  keeps the same **12-DIP gap** from every other widget, so widgets never touch the screen edges or
+  each other. If no free slot fits, the widget returns to its previous slot instead of overlapping;
+  growing a tile past a neighbour picks the nearest free slot around it (or leaves the size
+  unchanged when the desktop is full). Saved or externally synced layouts are resolved to
+  non-overlapping slots in layout order on startup and sync.
 - **Desktop edit mode + native library:** opened from **Settings → Widgets** (`Add Widgets…`) or the
   dock context menu (`Add Widgets…`); both auto-enable widgets if they were off and send
   `Command::OpenGallery`. Entering edit mode minimizes ordinary visible app windows and remembers
@@ -48,8 +51,11 @@ surface.
   (492×218 DIPs, 76 DIPs above the work-area bottom to clear the dock) shows Clock, Calendar and
   Battery cards plus a **Done** pill. Drag a card onto the desktop or click it to add it at the next
   free slot; the drawer stays open so several widgets can be added and existing widgets can still
-  be moved or right-click resized. **Done** or clicking empty desktop leaves edit mode, returns the
-  host to the desktop layer and restores the windows edit mode minimized.
+  be moved or right-click resized. Hovering an existing widget shows a neutral top-right **×**
+  badge that removes it on click. **Done** or clicking empty desktop leaves edit mode, returns the
+  host to the desktop layer and restores the windows edit mode minimized. While edit mode is open
+  the host is kept at the top of the topmost band (a short edit-mode-only timer re-raises it), so
+  the always-on-top dock/notch windows can never steal clicks or open Settings by accident.
 - **Persistence through the embedding shell:** `bloom-widgets` is a versioned JSON string under the
   flat settings key `bloom-widgets`; `bloom-widgets-enabled` is a string boolean. Placements are
   stored as normalized floating coordinates so layouts survive DPI and resolution changes. The
@@ -84,8 +90,8 @@ src/
   lib.rs            public re-exports
   service.rs        WidgetsHandle, Command, WidgetEvent, WidgetsStatus, StartConfig
   layout.rs         WidgetKind, WidgetSize, Placement, WidgetInstance, WidgetLayout, forgiving JSON
-  geometry.rs       4-DIP slot grid, 12-DIP gap conflict checks, nearest free slot search,
-                    free drag rect, tile/square footprints, normalized placement math
+  geometry.rs       4-DIP slot grid, 12-DIP gap and edge-margin conflict checks, nearest free
+                    slot search, free drag rect, tile/square footprints, normalized placement math
   calendar.rs       LocalTime, month/weekday arithmetic, clock/date formatting, minute delay
   settings.rs       WidgetSettings parsed from Bloom's flat settings + theme values
   host.rs           native host loop: message pump, input, free drag/drop snap, morph resize,
@@ -98,7 +104,7 @@ src/
   paint.rs          D2D primitives, Inter text, vector glyphs
   clock_view.rs     Clock painter for square/tile
   calendar_view.rs  Calendar painter + hit geometry for square/tile
-  battery_view.rs   Battery info + painter for square/tile
+  battery_view.rs   Battery info + radial charge-ring painter for square/tile
   gallery_view.rs   Native library drawer/ghost painter + hit geometry
   theme.rs          Flat Bloom palette: theme bg/opacity/text/border + HSL custom themes
   fonts.rs          embedded Inter registration (OFL, assets/fonts)
@@ -208,8 +214,9 @@ Delete `src-tauri/src/widgets.rs` and instead:
   instance). Battery status is sampled on the minute wake, not pushed by a power event.
 - English month/weekday labels, "Today" and battery status text; no native tooltips, keyboard
   navigation, or screen-reader/UIA surface yet.
-- Edit-mode library is mouse-driven (cards click/drag; Done or outside click exits). Escape
-  currently requires focusing the non-activating host, so it is not bound yet.
+- Edit mode library is mouse-driven (cards click/drag; hovering a widget shows the remove badge;
+  Done or outside click exits). Escape currently requires focusing the non-activating host, so it
+  is not bound yet.
 - Widgets intentionally use flat Bloom fills; no blur/refraction is applied.
 
 ## Tests
@@ -222,9 +229,9 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-Covered: calendar arithmetic/formatting, battery state labels, layout parsing/clamping/dedupe/size
-defaults, tile/square footprints (tile = two squares + gap), 4-DIP slot grid quantization and the
-consistent 12-DIP gap (including nearest-free-slot resolution and legacy overlap migration at
-multiple DPI scales),
+Covered: calendar arithmetic/formatting, battery state labels/fraction, analog clock hand angles,
+layout parsing/clamping/dedupe/size defaults, tile/square footprints (tile = two squares + gap),
+4-DIP slot grid quantization with the 12-DIP edge margin and consistent 12-DIP gap (including
+nearest-free-slot resolution and legacy overlap migration at multiple DPI scales),
 square/tile calendar and gallery hit geometry, spring solver, flat theme/palette parsing
 (dark/light/custom HSL), and motion retargeting.

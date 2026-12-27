@@ -96,10 +96,10 @@ pub fn paint_gallery(
     text(
         dc,
         dw,
-        "Drag widgets onto the desktop, then click Done",
+        "Drag a card out · right-click resizes · hover a widget to remove",
         PAD,
         36.0,
-        360.0,
+        380.0,
         16.0,
         10.5,
         500,
@@ -252,34 +252,19 @@ pub fn paint_gallery(
                 );
             }
             WidgetKind::Battery => {
+                let (cx, cy) = (r.x + r.w / 2.0, r.y + 45.0);
+                crate::battery_view::paint_ring(dc, gfx, cx, cy, 26.0, 5.0, Some(0.85), palette);
                 text(
                     dc,
                     dw,
                     "85%",
-                    r.x + 12.0,
-                    r.y + 17.0,
-                    r.w - 24.0,
-                    46.0,
-                    28.0,
+                    cx - 34.0,
+                    cy - 15.0,
+                    68.0,
+                    30.0,
+                    15.0,
                     600,
                     palette.ink(0.95),
-                    Align::Center,
-                );
-                let bar_x = r.x + 44.0;
-                let bar_y = r.y + 76.0;
-                fill_round(dc, bar_x, bar_y, 56.0, 5.0, 2.5, palette.ink(0.14));
-                fill_round(dc, bar_x, bar_y, 47.6, 5.0, 2.5, palette.ink(0.86));
-                text(
-                    dc,
-                    dw,
-                    "On battery",
-                    r.x + 8.0,
-                    r.y + 58.0,
-                    r.w - 16.0,
-                    18.0,
-                    9.5,
-                    500,
-                    palette.muted(),
                     Align::Center,
                 );
             }
