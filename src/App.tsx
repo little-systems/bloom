@@ -310,6 +310,15 @@ function GreenDownArrowIcon() {
 	);
 }
 
+// Bar heights, as a share of the full height.
+const VISUALIZER_PAUSED = 0.1;
+const VISUALIZER_QUIET = 0.2;
+// No update for this long means there is no audio. They normally come every 32 ms.
+const VISUALIZER_SILENCE_MS = 200;
+
+// Bars on screen. The backend only analyses the audio while there are some.
+let mountedVisualizers = 0;
+
 export const Visualizer = memo(function Visualizer({
 	isPlaying,
 	bars = 5,
@@ -319,48 +328,60 @@ export const Visualizer = memo(function Visualizer({
 	bars?: number;
 	height?: number;
 }) {
-	const [audioData, setAudioData] = useState<number[]>(new Array(bars).fill(0.18));
+	const barsRef = useRef<HTMLDivElement>(null);
 
 	useEffect(() => {
+		mountedVisualizers += 1;
+		invoke("set_visualizer_active", { active: true }).catch(() => {});
+		return () => {
+			mountedVisualizers -= 1;
+			// Views swap by unmounting one set of bars and mounting another right
+			// after, so wait for that before saying none are left.
+			setTimeout(() => {
+				if (mountedVisualizers > 0) return;
+				invoke("set_visualizer_active", { active: false }).catch(() => {});
+			});
+		};
+	}, []);
+
+	// Levels arrive about 30 times a second for as long as music plays, so they
+	// go straight to the bars. Animating between them (a spring per bar) redrew
+	// the notch at the full refresh rate the whole time.
+	useEffect(() => {
+		const show = (levels: number[], quiet: number) => {
+			Array.from(barsRef.current?.children ?? []).forEach((bar, i) => {
+				const level = Math.max(quiet, levels[i] ?? 0);
+				(bar as HTMLElement).style.transform = `scaleY(${level.toFixed(3)})`;
+			});
+		};
 		if (!isPlaying) {
-			setAudioData(new Array(bars).fill(0.18));
+			show([], VISUALIZER_PAUSED);
 			return;
 		}
+		show([], VISUALIZER_QUIET);
 
+		let quietTimer: ReturnType<typeof setTimeout> | undefined;
 		const unlisten = listen<{ frequencies: number[] }>("audio-visualization", (event) => {
-			// If we receive fewer frequencies than bars, repeat or interpolate
-			// If more, slice
-			let data = event.payload.frequencies;
-			if (data.length > bars) data = data.slice(0, bars);
-			while (data.length < bars) data.push(0.18);
-			setAudioData(data);
+			show(event.payload.frequencies, VISUALIZER_QUIET);
+			// Nothing is sent while no audio reaches the device or it is being
+			// reopened, so don't leave the bars frozen at the last level.
+			clearTimeout(quietTimer);
+			quietTimer = setTimeout(() => show([], VISUALIZER_QUIET), VISUALIZER_SILENCE_MS);
 		});
-
 		return () => {
+			clearTimeout(quietTimer);
 			unlisten.then((fn) => fn());
 		};
 	}, [isPlaying, bars]);
 
 	return (
 		<div
-			className="visualizer-horizontal"
+			ref={barsRef}
+			className={`visualizer-horizontal${isPlaying ? "" : " paused"}`}
 			style={{ height: `${height}px`, width: `${bars * 6}px` }}
 		>
-			{audioData.map((value, i) => (
-				<motion.div
-					key={i}
-					className="bar-horizontal"
-					animate={{
-						scaleY: isPlaying ? Math.max(0.2, value) : 0.1,
-						opacity: isPlaying ? 0.95 : 0.5
-					}}
-					transition={{
-						type: "spring",
-						stiffness: 600,
-						damping: 30,
-						mass: 0.5
-					}}
-				/>
+			{Array.from({ length: bars }, (_, i) => (
+				<div key={i} className="bar-horizontal" />
 			))}
 		</div>
 	);
@@ -618,6 +639,12 @@ const TitleMarquee = ({ title }: { title: string }) => {
 
 function App() {
 	useTranslation();
+	useEffect(() => {
+		// A reload skips the cleanup of bars that were on screen.
+		if (mountedVisualizers === 0) {
+			invoke("set_visualizer_active", { active: false }).catch(() => {});
+		}
+	}, []);
 
 	useEffect(() => {
 		return initTheme();

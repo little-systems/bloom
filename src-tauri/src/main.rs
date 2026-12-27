@@ -28,6 +28,7 @@ mod types;
 mod updater;
 mod usb;
 mod utils;
+mod visualizer;
 mod wifi;
 mod window_region;
 
@@ -168,6 +169,7 @@ fn main() {
             set_dock_keyboard_focus,
             set_notch_hovered,
             set_notch_visible,
+            set_visualizer_active,
             setup_shelf_drop,
             shelf_thumbnail,
             shelf_drag_icon,

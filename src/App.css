@@ -549,7 +549,20 @@ img {
 	box-shadow: 0 0 8px var(--bloom-border, rgba(255, 255, 255, 0.3));
 	border-radius: 2px;
 	transform-origin: center;
+	transform: scaleY(0.1);
+	opacity: 0.95;
+	/* No transform transition while playing: it would redraw the window at the
+	   full refresh rate, which cost about twice as much in testing. The levels
+	   arrive already smoothed (visualizer.rs). */
+	transition: opacity 0.2s ease;
 	will-change: transform;
+}
+
+.visualizer-horizontal.paused .bar-horizontal {
+	opacity: 0.5;
+	transition:
+		transform 0.25s ease-out,
+		opacity 0.2s ease;
 }
 
 /* Album art (compact mode) */

@@ -111,6 +111,12 @@ pub async fn set_notch_visible(visible: bool) {
     NOTCH_IS_VISIBLE.store(visible, Ordering::Relaxed);
 }
 
+/// The notch reports here when its music bars appear and disappear.
+#[tauri::command]
+pub fn set_visualizer_active(active: bool) {
+    VISUALIZER_ACTIVE.store(active, Ordering::Relaxed);
+}
+
 #[tauri::command]
 pub fn setup_shelf_drop(app: AppHandle) {
     let first = app.clone();
