@@ -31,6 +31,8 @@ interface CompactMediaPlayerProps {
 	mediaInfo: MediaInfo;
 	albumArtUrl: string | null;
 	albumArtKey: number;
+	/** Logo of the app playing media, shown when there is no album art. */
+	sourceAppIcon?: string | null;
 	isPlaying: boolean;
 	volume: number;
 	volumeExpanded: boolean;
@@ -115,6 +117,7 @@ export function CompactMediaPlayer({
 	mediaInfo,
 	albumArtUrl,
 	albumArtKey,
+	sourceAppIcon,
 	isPlaying,
 	volume,
 	volumeExpanded,
@@ -225,7 +228,11 @@ export function CompactMediaPlayer({
 								exit={{ rotateY: -90, opacity: 0 }}
 								transition={{ duration: 0.3, ease: "easeInOut" }}
 							>
-								<MusicNoteIcon size={22} />
+								{sourceAppIcon ? (
+									<img src={sourceAppIcon} alt="" className="media-source-logo" draggable={false} />
+								) : (
+									<MusicNoteIcon size={22} />
+								)}
 							</motion.div>
 						)}
 					</AnimatePresence>

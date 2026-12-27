@@ -3254,6 +3254,43 @@ pub async fn open_media_source_app() -> bool {
     .unwrap_or(false)
 }
 
+/// Icon of the app playing the selected media, shown in place of album art when
+/// the session has none. The session's AppUserModelID resolves packaged apps
+/// and PWAs through the shell and bare executable names through App Paths; a
+/// player the shell can't resolve falls back to the executable of its visible
+/// window. Returns a base64 data URL, or `None` when no icon is found.
+#[tauri::command]
+pub async fn get_media_source_icon(
+    app: AppHandle,
+    aumid: String,
+) -> Result<Option<String>, String> {
+    let id = aumid.trim().to_string();
+    if id.is_empty() {
+        return Ok(None);
+    }
+    if let Some(icon) = get_app_icon(app.clone(), id.clone(), None, None, Some(true)).await? {
+        return Ok(Some(icon));
+    }
+    let lookup = id.clone();
+    let window = tauri::async_runtime::spawn_blocking(move || unsafe {
+        let _com = crate::utils::ComGuard::new();
+        let hwnd = find_visible_source_window(&lookup)?;
+        let mut pid = 0u32;
+        windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == 0 {
+            return None;
+        }
+        let exe = process_image_path(pid)?;
+        Some((exe, hwnd.0 as isize))
+    })
+    .await
+    .unwrap_or(None);
+    let Some((exe, hwnd)) = window else {
+        return Ok(None);
+    };
+    get_app_icon(app, exe, None, Some(hwnd), Some(true)).await
+}
+
 /// Brings the player with this AppUserModelID to the front: its visible
 /// window, or, for a player hidden in the notification area, its own tray
 /// icon so the app restores itself. Nothing is ever launched. The order is in

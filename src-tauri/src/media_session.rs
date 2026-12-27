@@ -394,6 +394,7 @@ mod win {
             is_playing,
             has_media: true,
             artwork,
+            source_app: None,
             position_ms,
             duration_ms,
             seek_enabled,

@@ -286,6 +286,12 @@ img {
 	object-fit: cover;
 }
 
+/* The source app's logo carries its own shape, so it is fitted rather than
+   cropped like album art, in the same 22px slot. */
+.activity-bubble img.media-source-logo {
+	object-fit: contain;
+}
+
 .activity-bubble.shelf-bubble {
 	padding: 0 9px;
 	font-size: 11px;
@@ -656,6 +662,24 @@ img {
 
 .music-placeholder-svg {
 	filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.15));
+}
+
+/* Source app logo shown in place of album art when the session has none. */
+.media-source-logo {
+	object-fit: contain;
+	pointer-events: none;
+	user-select: none;
+}
+
+.album-art-placeholder .media-source-logo {
+	width: 72%;
+	height: 72%;
+}
+
+.cmp-art-placeholder .media-source-logo,
+.art-placeholder-mini .media-source-logo {
+	width: 68%;
+	height: 68%;
 }
 
 .album-art-inner {

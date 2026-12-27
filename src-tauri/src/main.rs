@@ -152,6 +152,7 @@ fn main() {
             media_previous,
             media_seek,
             open_media_source_app,
+            get_media_source_icon,
             init_dock,
             toggle_dock,
             change_dock_mode,

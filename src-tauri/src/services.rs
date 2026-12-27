@@ -1198,13 +1198,15 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                                         .then(|| last_art.clone())
                                     },
                                 );
-                                selected_info = Some(crate::media_session::read_media_info(
+                                let mut info = crate::media_session::read_media_info(
                                     session,
                                     props,
                                     title.clone(),
                                     candidate.playing,
                                     cached_art,
-                                ));
+                                );
+                                info.source_app = Some(aumid.clone());
+                                selected_info = Some(info);
                                 selected_aumid = Some(aumid.clone());
                             }
                         }
@@ -1219,6 +1221,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                         is_playing: false,
                         has_media: false,
                         artwork: None,
+                        source_app: None,
                         position_ms: 0,
                         duration_ms: 0,
                         seek_enabled: false,

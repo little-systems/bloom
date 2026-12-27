@@ -26,6 +26,7 @@ import { useWeather } from "./hooks/useWeather";
 import { useSettingsSync } from "./hooks/useSettingsSync";
 import { t, tCount, resolveLanguage, setLocale, useTranslation, getLocale } from "./i18n";
 import { useTrailingThrottle } from "./hooks/useTrailingThrottle";
+import { useMediaSourceIcon } from "./hooks/useMediaSourceIcon";
 import { useAnnouncement } from "./hooks/useAnnouncement";
 import { useAgentAlerts } from "./hooks/useAgentAlerts";
 import { AgentAlert, AgentLogo } from "./components/AgentAlert";
@@ -83,7 +84,6 @@ import {
 	ChevronLeft,
 	ChevronRight,
 	Inbox,
-	Music,
 	Zap,
 	VolumeX,
 	Volume,
@@ -400,6 +400,8 @@ interface MediaInfo {
 	is_playing: boolean;
 	has_media: boolean;
 	artwork?: string[];
+	/** AppUserModelID of the app playing media, for the album-art fallback. */
+	source_app?: string | null;
 	position_ms?: number;
 	duration_ms?: number;
 	seek_enabled?: boolean;
@@ -719,6 +721,7 @@ function App() {
 	});
 	const [albumArtUrl, setAlbumArtUrl] = useState<string | null>(null);
 	const [albumArtKey, setAlbumArtKey] = useState(0);
+	const sourceAppIcon = useMediaSourceIcon(mediaInfo.source_app);
 	const [volume, setVolume] = useState(0.5);
 	const [isMuted, setIsMuted] = useState(false);
 	// Sliders show 0 while muted, matching the overlay HUD.
@@ -2723,6 +2726,7 @@ function App() {
 					prev.artist === info.artist &&
 					prev.is_playing === info.is_playing &&
 					prev.has_media === info.has_media &&
+					prev.source_app === info.source_app &&
 					!artChanged &&
 					prev.position_ms === info.position_ms &&
 					prev.duration_ms === info.duration_ms
@@ -4071,6 +4075,7 @@ function App() {
 													mediaInfo={mediaInfo}
 													albumArtUrl={albumArtUrl}
 													albumArtKey={albumArtKey}
+													sourceAppIcon={sourceAppIcon}
 													isPlaying={isPlaying}
 													volume={displayVolume}
 													volumeExpanded={compactVolumeExpanded}
@@ -4121,7 +4126,16 @@ function App() {
 																		exit={{ rotateY: -90, opacity: 0 }}
 																		transition={{ duration: 0.3, ease: "easeInOut" }}
 																	>
-																		<MusicNoteIcon size={32} className="music-placeholder-svg" />
+																		{sourceAppIcon ? (
+																			<img
+																				src={sourceAppIcon}
+																				alt=""
+																				className="media-source-logo"
+																				draggable={false}
+																			/>
+																		) : (
+																			<MusicNoteIcon size={32} className="music-placeholder-svg" />
+																		)}
 																	</motion.div>
 																)}
 															</AnimatePresence>
@@ -4556,7 +4570,16 @@ function App() {
 																								exit={{ rotateY: -90, opacity: 0 }}
 																								transition={{ duration: 0.25, ease: "easeInOut" }}
 																							>
-																								<MusicNoteIcon className="music-placeholder-svg-small" />
+																								{sourceAppIcon ? (
+																									<img
+																										src={sourceAppIcon}
+																										alt=""
+																										className="media-source-logo"
+																										draggable={false}
+																									/>
+																								) : (
+																									<MusicNoteIcon className="music-placeholder-svg-small" />
+																								)}
 																							</motion.div>
 																						)}
 																					</AnimatePresence>
@@ -5216,8 +5239,10 @@ function App() {
 						>
 							{settingsAlbumArtEnabled && albumArtUrl ? (
 								<img src={albumArtUrl} alt="" draggable={false} />
+							) : sourceAppIcon ? (
+								<img src={sourceAppIcon} alt="" className="media-source-logo" draggable={false} />
 							) : (
-								<Music size={14} strokeWidth={2.2} />
+								<MusicNoteIcon size={16} />
 							)}
 						</motion.button>
 					)}

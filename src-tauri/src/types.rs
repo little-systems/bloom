@@ -27,6 +27,9 @@ pub struct MediaInfo {
     pub is_playing: bool,
     pub has_media: bool,
     pub artwork: Option<Vec<String>>,
+    /// AppUserModelID of the app behind the selected session, used to resolve
+    /// the source app's logo when there is no album art.
+    pub source_app: Option<String>,
     #[serde(default)]
     pub position_ms: i64,
     #[serde(default)]
