@@ -6,4 +6,5 @@ export { NotchTab } from "./NotchTab";
 export { DockTab } from "./DockTab";
 export { OverlaysTab } from "./OverlaysTab";
 export { AboutTab } from "./AboutTab";
+export { WidgetsTab } from "./WidgetsTab";
 export type { WidgetConfig, SettingsTab, SettingRowProps } from "./types";

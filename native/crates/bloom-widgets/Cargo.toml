@@ -1,0 +1,22 @@
+[package]
+name = "bloom-widgets"
+description = "Native desktop widgets for Bloom: standalone layout/runtime plus DirectComposition/Direct2D window host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "bloom_widgets"
+path = "src/lib.rs"
+
+[[bin]]
+name = "bloom-widgets-demo"
+path = "src/bin/demo.rs"
+
+[dependencies]
+windows.workspace = true
+windows-core.workspace = true
+windows-numerics.workspace = true
+windows-collections.workspace = true
+serde.workspace = true
+serde_json.workspace = true

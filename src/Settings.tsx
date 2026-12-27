@@ -5,7 +5,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { Effect } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { X, Settings, Palette, PanelTop, Monitor, Layers, Info, Megaphone, Plug } from "lucide-react";
+import { X, Settings, Palette, PanelTop, Monitor, LayoutGrid, Layers, Info, Megaphone, Plug } from "lucide-react";
 import { IntegrationsTab } from "./settings/IntegrationsTab";
 import {
 	useSettings,
@@ -13,6 +13,7 @@ import {
 	AppearanceTab,
 	NotchTab,
 	DockTab,
+	WidgetsTab,
 	OverlaysTab,
 	AboutTab
 } from "./settings/index";
@@ -38,6 +39,7 @@ const TABS: { id: SettingsTab; icon: typeof Settings }[] = [
 	{ id: "appearance", icon: Palette },
 	{ id: "notch", icon: PanelTop },
 	{ id: "dock", icon: Monitor },
+	{ id: "widgets", icon: LayoutGrid },
 	{ id: "overlays", icon: Layers },
 	{ id: "integrations", icon: Plug },
 	{ id: "about", icon: Info }
@@ -49,6 +51,7 @@ function getTAB_COPY(): Record<SettingsTab, string> {
 		appearance: t("ui.settings.makeEverySurfaceFeelAtHomeOnYourDesktop"),
 		notch: t("ui.settings.chooseWhatAppearsAtTheTopOfYourScreen"),
 		dock: t("ui.settings.shapeTheTaskbarReplacementAroundYourWorkflow"),
+		widgets: t("ui.settings.arrangeNativeWidgetsRightOnYourDesktop"),
 		overlays: t("ui.settings.keepQuickControlsVisibleOnlyWhenYouNeedThem"),
 		integrations: t("ui.settings.connectYourAppsAndServicesToBloom"),
 		about: t("ui.settings.versionUpdatesAndYourSettingsData")
@@ -385,6 +388,14 @@ function SettingsApp() {
 							handleRemoveDockExtraFolder={settings.handleRemoveDockExtraFolder}
 							startIcon={settings.startIcon}
 							handleStartIconChange={settings.handleStartIconChange}
+						/>
+					)}
+					{activeTab === "widgets" && (
+						<WidgetsTab
+							widgetsEnabled={settings.widgetsEnabled}
+							toggleWidgets={settings.toggleWidgets}
+							widgetsGlass={settings.widgetsGlass}
+							toggleWidgetsGlass={settings.toggleWidgetsGlass}
 						/>
 					)}
 					{activeTab === "overlays" && (

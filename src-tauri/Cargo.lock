@@ -464,6 +464,7 @@ name = "bloom"
 version = "3.11.0"
 dependencies = [
  "base64 0.22.1",
+ "bloom-widgets",
  "image",
  "rustfft",
  "serde",
@@ -484,6 +485,18 @@ dependencies = [
  "windows-core 0.62.2",
  "wmi",
  "zip",
+]
+
+[[package]]
+name = "bloom-widgets"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "windows 0.62.2",
+ "windows-collections",
+ "windows-core 0.62.2",
+ "windows-numerics",
 ]
 
 [[package]]

@@ -1,0 +1,237 @@
+//! Public API for the native widget runtime: a command channel in, change events out, and a
+//! snapshot for pull-style queries. The same handle is used by Tauri today and by the future native
+//! shell; no Tauri types appear in this crate.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex, RwLock};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use serde::Serialize;
+use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{PostThreadMessageW, WM_APP};
+
+use crate::host;
+use crate::layout::{WidgetKind, WidgetLayout};
+use crate::settings::WidgetSettings;
+
+/// Thread message used to wake the host UI thread after a command is queued.
+pub(crate) const WM_APP_WAKE: u32 = WM_APP + 1;
+
+#[derive(Clone, Debug)]
+pub struct StartConfig {
+    pub layout: WidgetLayout,
+    pub settings: WidgetSettings,
+    /// Start with the native gallery raised (used by the demo and "Open widget gallery" on a cold
+    /// host).
+    pub start_gallery: bool,
+    /// Ignore `settings.blur` and paint solid surfaces (demo `--solid`, diagnostics).
+    pub solid: bool,
+}
+
+impl StartConfig {
+    pub fn new(layout: WidgetLayout, settings: WidgetSettings) -> Self {
+        Self {
+            layout,
+            settings,
+            start_gallery: false,
+            solid: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum Command {
+    /// Replace the persisted layout (from settings sync/import/reset).
+    SetLayout(WidgetLayout),
+    /// Apply theme, clock/calendar and glass settings.
+    SetSettings(WidgetSettings),
+    /// Raise the native gallery so the user can drag a widget onto the desktop.
+    OpenGallery,
+    CloseGallery,
+    /// Add a widget at the default slot (native gallery uses drag/drop instead).
+    AddWidget {
+        kind: WidgetKind,
+    },
+    RemoveWidget {
+        id: String,
+    },
+    /// Restore the starter Clock + Calendar layout (persisted through LayoutChanged).
+    ResetLayout,
+    /// Stop the host thread and destroy its native windows.
+    Shutdown,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum WidgetEvent {
+    Started {
+        layout: WidgetLayout,
+        blur_active: bool,
+    },
+    /// User-originated change (drag/snap/add/remove) that the settings owner should persist.
+    LayoutChanged {
+        layout: WidgetLayout,
+    },
+    GalleryChanged {
+        open: bool,
+    },
+    Stopped,
+    Error {
+        message: String,
+    },
+}
+
+/// Pull-style host snapshot for status commands and the native shell.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WidgetsStatus {
+    pub running: bool,
+    pub layout: WidgetLayout,
+    pub gallery_open: bool,
+    pub blur_active: bool,
+}
+
+pub struct WidgetsHandle {
+    tx: Sender<Command>,
+    thread_id: u32,
+    join: Mutex<Option<JoinHandle<()>>>,
+    layout: Arc<RwLock<WidgetLayout>>,
+    gallery_open: Arc<AtomicBool>,
+    blur_active: Arc<AtomicBool>,
+    running: Arc<AtomicBool>,
+}
+
+impl WidgetsHandle {
+    /// Starts the host thread and waits until its native windows and compositor are ready.
+    pub fn start(
+        config: StartConfig,
+        on_event: impl Fn(WidgetEvent) + Send + 'static,
+    ) -> Result<Self, String> {
+        let (tx, rx) = mpsc::channel::<Command>();
+        let (init_tx, init_rx) = mpsc::sync_channel::<Result<(u32, bool), String>>(1);
+
+        let layout = Arc::new(RwLock::new(config.layout.clone()));
+        let gallery_open = Arc::new(AtomicBool::new(config.start_gallery));
+        let blur_active = Arc::new(AtomicBool::new(false));
+        let running = Arc::new(AtomicBool::new(false));
+
+        let thread_layout = layout.clone();
+        let thread_gallery = gallery_open.clone();
+        let thread_blur = blur_active.clone();
+        let thread_running = running.clone();
+
+        let join = thread::Builder::new()
+            .name("bloom-widgets".into())
+            .spawn(move || {
+                let result = host::run(
+                    config,
+                    rx,
+                    on_event,
+                    thread_layout,
+                    thread_gallery,
+                    thread_blur.clone(),
+                    thread_running.clone(),
+                    init_tx,
+                );
+                if let Err(error) = result {
+                    // The init channel already reports startup failures; runtime failures after
+                    // startup are printed so they remain visible in the Tauri/native logs.
+                    eprintln!("bloom-widgets: host stopped with error: {error}");
+                }
+                thread_running.store(false, Ordering::SeqCst);
+            })
+            .map_err(|e| format!("could not spawn widgets host: {e}"))?;
+
+        let (thread_id, blur) = match init_rx.recv_timeout(Duration::from_secs(15)) {
+            Ok(Ok(info)) => info,
+            Ok(Err(error)) => {
+                let _ = join.join();
+                return Err(error);
+            }
+            Err(_) => {
+                running.store(false, Ordering::SeqCst);
+                return Err("widgets host timed out while starting".into());
+            }
+        };
+        blur_active.store(blur, Ordering::SeqCst);
+
+        Ok(Self {
+            tx,
+            thread_id,
+            join: Mutex::new(Some(join)),
+            layout,
+            gallery_open,
+            blur_active,
+            running,
+        })
+    }
+
+    /// Queues a command and wakes the host thread. Non-blocking.
+    pub fn send(&self, command: Command) -> Result<(), String> {
+        if !self.running.load(Ordering::SeqCst) {
+            return Err("widgets host is not running".into());
+        }
+        self.tx
+            .send(command)
+            .map_err(|_| "widgets host is not running".to_string())?;
+        let posted =
+            unsafe { PostThreadMessageW(self.thread_id, WM_APP_WAKE, WPARAM(0), LPARAM(0)) };
+        posted.map_err(|e| format!("could not wake widgets host: {e}"))
+    }
+
+    pub fn status(&self) -> WidgetsStatus {
+        WidgetsStatus {
+            running: self.running.load(Ordering::SeqCst),
+            layout: self
+                .layout
+                .read()
+                .map(|layout| layout.clone())
+                .unwrap_or_else(|e| e.into_inner().clone()),
+            gallery_open: self.gallery_open.load(Ordering::SeqCst),
+            blur_active: self.blur_active.load(Ordering::SeqCst),
+        }
+    }
+
+    pub fn layout(&self) -> WidgetLayout {
+        self.layout
+            .read()
+            .map(|layout| layout.clone())
+            .unwrap_or_else(|e| e.into_inner().clone())
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.running.load(Ordering::SeqCst)
+    }
+
+    /// Sends `Shutdown` and waits for the host thread to destroy its windows and exit.
+    pub fn shutdown(self) {
+        let _ = self.send(Command::Shutdown);
+        let handle = self.join.lock().ok().and_then(|mut guard| guard.take());
+        if let Some(handle) = handle {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for WidgetsHandle {
+    fn drop(&mut self) {
+        // If `shutdown` already joined the thread, there is nothing left to wake. Otherwise
+        // dropping the sender lets the host exit on channel disconnect even if this wake is lost.
+        let already_joined = self
+            .join
+            .lock()
+            .map(|guard| guard.is_none())
+            .unwrap_or(false);
+        if already_joined {
+            return;
+        }
+        let _ = self.tx.send(Command::Shutdown);
+        let _ = unsafe { PostThreadMessageW(self.thread_id, WM_APP_WAKE, WPARAM(0), LPARAM(0)) };
+    }
+}

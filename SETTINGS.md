@@ -139,6 +139,20 @@ A fixed notch reserves a 40px top AppBar strip on each display showing it; a fix
 
 Both HUDs stay vertical; the position only chooses the screen edge, and both can share one. Change them with **Overlays → Position**; they apply immediately. A HUD can be opened from its edge only while both its overlay and its edge hover are on, and an opened HUD stays while the pointer is on its card. When both HUDs sit on the same edge, they stack as a centred pair, volume above brightness, and hovering that edge opens every HUD that can be opened from it. If the pair doesn't fit the screen's height at the current scale, both stay centred and only one shows at a time: hovering the edge opens the volume HUD, or the brightness HUD while the volume HUD can't be opened from it, and either HUD's keys replace the other. The other edge then opens neither. Edge hover is evaluated per display: an edge counts only at the edge of the monitor whose overlay owns that HUD, and each display uses its own DPI and scale.
 
+### Desktop Widgets
+
+Desktop widgets are drawn by Bloom's native Rust host (no WebView) on the desktop layer above the wallpaper
+and icons, below normal app windows.
+
+| Key                     | Type                 | Default | Description                                                                                                                                          |
+| ----------------------- | -------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bloom-widgets-enabled` | `"true"` / `"false"` | `"false"` | Show desktop widgets. Enabling with no saved layout seeds the starter Clock + Calendar layout; disabling destroys the native host and frees its windows. |
+| `bloom-widgets-blur`    | `"true"` / `"false"` | `"true"`  | Frosted host-backdrop blur behind widget cards. Falls back to solid Bloom surfaces when the window manager does not support host backdrop.             |
+| `bloom-widgets`         | JSON string          | (unset)   | Widget layout, saved by Bloom on drag/snap/add/remove/reset. Version 1 schema: `{"version":1,"widgets":[{"id":"clock-1","kind":"clock","display":"primary","placement":{"mode":"floating","x":0.78,"y":0.08}}]}`. Placement is either floating (`x`, `y` normalized over the free travel range of the display's work area) or edge-docked (`{"mode":"edge","edge":"right","offset":0.5}`). Known kinds in this release: `clock`, `calendar`; unknown kinds are ignored on load. |
+
+Widgets also read `bloom-time-format-24h`, `bloom-calendar-monday-first`, `bloom-theme-mode`,
+`bloom-theme-color` and `bloom-theme-opacity` live. Changes apply without restarting Bloom.
+
 ### Appearance
 
 `bloom-edge-shine-enabled` (`"true"` / `"false"`, default `"true"`) controls the reflective hairline around both the dock and notch. Change it with **Appearance → Display → Edge shine**; it applies immediately to both windows.

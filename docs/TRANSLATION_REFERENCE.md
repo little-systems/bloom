@@ -103,6 +103,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.tabs.appearance` | Appearance |
 | `settings.tabs.notch` | Notch |
 | `settings.tabs.dock` | Dock |
+| `settings.tabs.widgets` | Widgets |
 | `settings.tabs.overlays` | Overlays |
 | `settings.tabs.integrations` | Integrations |
 | `settings.tabs.about` | About |
@@ -264,6 +265,32 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.widgets.ram` | RAM |
 | `settings.widgets.disk` | Disk |
 | `settings.widgets.net` | Net |
+
+## Settings → Desktop Widgets
+
+| Reference key | English text |
+| --- | --- |
+| `settings.desktopWidgets.enable` | Desktop Widgets |
+| `settings.desktopWidgets.enableDesc` | Native Clock and Calendar cards that stay on your desktop, behind open apps. |
+| `settings.desktopWidgets.gallery` | Widget Gallery |
+| `settings.desktopWidgets.galleryDesc` | Open the gallery on the desktop and drag a widget into place. |
+| `settings.desktopWidgets.galleryOpen` | Drag a card onto the desktop, or click it to add it in the next free spot. |
+| `settings.desktopWidgets.openGallery` | Open Gallery |
+| `settings.desktopWidgets.closeGallery` | Close Gallery |
+| `settings.desktopWidgets.glass` | Glass Blur |
+| `settings.desktopWidgets.glassDesc` | Frosted blur of what is behind each card. Falls back to solid surfaces when unavailable. |
+| `settings.desktopWidgets.addTitle` | Add a Widget |
+| `settings.desktopWidgets.clock` | Clock |
+| `settings.desktopWidgets.calendar` | Calendar |
+| `settings.desktopWidgets.empty` | No widgets on the desktop yet. Add one above or drag one from the gallery. |
+| `settings.desktopWidgets.placementFloating` | Floating |
+| `settings.desktopWidgets.placementTop` | Top edge |
+| `settings.desktopWidgets.placementBottom` | Bottom edge |
+| `settings.desktopWidgets.placementLeft` | Left edge |
+| `settings.desktopWidgets.placementRight` | Right edge |
+| `settings.desktopWidgets.remove` | Remove {{name}} |
+| `settings.desktopWidgets.reset` | Reset Widget Layout |
+| `settings.desktopWidgets.resetDesc` | Restore Clock above Calendar on the right side of the desktop. |
 
 ## Settings → Overlays
 
@@ -1042,6 +1069,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.settings.makeEverySurfaceFeelAtHomeOnYourDesktop` | Make every surface feel at home on your desktop. |
 | `ui.settings.chooseWhatAppearsAtTheTopOfYourScreen` | Choose what appears at the top of your screen. |
 | `ui.settings.shapeTheTaskbarReplacementAroundYourWorkflow` | Shape the taskbar replacement around your workflow. |
+| `ui.settings.arrangeNativeWidgetsRightOnYourDesktop` | Arrange native widgets right on your desktop. |
 | `ui.settings.keepQuickControlsVisibleOnlyWhenYouNeedThem` | Keep quick controls visible only when you need them. |
 | `ui.settings.connectYourAppsAndServicesToBloom` | Connect your apps and services to Bloom. |
 | `ui.settings.versionUpdatesAndYourSettingsData` | Version, updates and your settings data. |

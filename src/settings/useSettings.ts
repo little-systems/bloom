@@ -162,6 +162,12 @@ export function useSettings() {
 	const [showUpdateIndicator, setShowUpdateIndicator] = useState(
 		() => localStorage.getItem("bloom-show-update-indicator") !== "false"
 	);
+	const [widgetsEnabled, setWidgetsEnabled] = useState(
+		() => localStorage.getItem("bloom-widgets-enabled") === "true"
+	);
+	const [widgetsGlass, setWidgetsGlass] = useState(
+		() => localStorage.getItem("bloom-widgets-blur") !== "false"
+	);
 	const [timeFormat24h, setTimeFormat24h] = useState(
 		() => localStorage.getItem("bloom-time-format-24h") === "true"
 	);
@@ -332,6 +338,8 @@ export function useSettings() {
 			setEdgeShineEnabled(getVal("bloom-edge-shine-enabled") !== "false");
 			apply(getVal("bloom-time-format-24h"), setTimeFormat24h, readBool);
 			apply(getVal("bloom-show-update-indicator"), setShowUpdateIndicator, readBool);
+			apply(getVal("bloom-widgets-enabled"), setWidgetsEnabled, readBool);
+			setWidgetsGlass(getVal("bloom-widgets-blur") !== "false");
 			apply(getVal("bloom-auto-update"), setAutoUpdate, readBool);
 			apply(getVal("bloom-volume-edge-enabled"), setVolumeEdgeEnabled, readBool);
 			apply(getVal("bloom-brightness-edge-enabled"), setBrightnessEdgeEnabled, readBool);
@@ -569,6 +577,8 @@ export function useSettings() {
 		"bloom-corners-enabled": setCornersEnabled,
 		"bloom-edge-shine-enabled": setEdgeShineEnabled,
 		"bloom-show-update-indicator": setShowUpdateIndicator,
+		"bloom-widgets-enabled": setWidgetsEnabled,
+		"bloom-widgets-blur": { set: setWidgetsGlass, defaultValue: true },
 		"bloom-time-format-24h": setTimeFormat24h,
 		"bloom-low-battery-threshold": setLowBatteryThreshold,
 		"bloom-scale": setScale,
@@ -883,6 +893,18 @@ export function useSettings() {
 		const next = !timeFormat24h;
 		setTimeFormat24h(next);
 		saveSetting("bloom-time-format-24h", String(next));
+	};
+
+	const toggleWidgets = () => {
+		const next = !widgetsEnabled;
+		setWidgetsEnabled(next);
+		saveSetting("bloom-widgets-enabled", String(next));
+	};
+
+	const toggleWidgetsGlass = () => {
+		const next = !widgetsGlass;
+		setWidgetsGlass(next);
+		saveSetting("bloom-widgets-blur", String(next));
 	};
 
 	const toggleTempUnit = () => {
@@ -1282,6 +1304,10 @@ export function useSettings() {
 		toggleTimeFormat24h,
 		showUpdateIndicator,
 		toggleUpdateIndicator,
+		widgetsEnabled,
+		toggleWidgets,
+		widgetsGlass,
+		toggleWidgetsGlass,
 		scale,
 		handleScaleChange,
 		cornersEnabled,

@@ -29,6 +29,7 @@ mod types;
 mod updater;
 mod usb;
 mod utils;
+mod widgets;
 mod wifi;
 mod window_region;
 
@@ -282,7 +283,13 @@ fn main() {
             quick_toggles::get_mic_mute,
             quick_toggles::set_mic_mute,
             quick_toggles::get_keep_awake,
-            quick_toggles::set_keep_awake
+            quick_toggles::set_keep_awake,
+            widgets::widgets_status,
+            widgets::widgets_open_gallery,
+            widgets::widgets_close_gallery,
+            widgets::widgets_add,
+            widgets::widgets_remove,
+            widgets::widgets_reset_layout
         ])
         .setup(|app| {
             if let Err(error) = onboarding::initialize(app.handle()) {
@@ -377,6 +384,7 @@ fn main() {
             bluetooth::setup_bluetooth_notifications(app.handle().clone());
             usb::setup_usb_notifications(app.handle().clone());
             jack::setup_jack_notifications(app.handle().clone());
+            widgets::init(app.handle());
 
             // Listen for second-instance signal to open settings
             if let Some(&h_event) = SINGLE_INSTANCE_EVENT_HANDLE.get() {
@@ -421,6 +429,7 @@ fn main() {
                         "quit" => {
                             diagnostics::record("shutdown", "source=tray");
                             SHUTTING_DOWN.store(true, Ordering::Relaxed);
+                            crate::widgets::shutdown();
                             crate::commands::release_appbars(&ah);
                             set_taskbar_visibility(true, true);
                             NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
@@ -431,6 +440,7 @@ fn main() {
                         "restart" => {
                             diagnostics::record("restart", "source=tray");
                             SHUTTING_DOWN.store(true, Ordering::Relaxed);
+                            crate::widgets::shutdown();
                             crate::commands::release_appbars(&ah);
                             if let Some(w) = ah.get_webview_window("settings") {
                                 let _ = w.destroy();
@@ -466,6 +476,7 @@ fn main() {
     app.run(|app_handle, event| {
         if let tauri::RunEvent::Exit = event {
             diagnostics::record("exit", "releasing AppBars and restoring native taskbar");
+            crate::widgets::shutdown();
             crate::commands::release_appbars(app_handle);
             set_taskbar_visibility(true, true);
             NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);

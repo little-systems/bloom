@@ -99,4 +99,6 @@ zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2
 tauri-plugin-drag = "2.1.1"
 tauri-plugin-dialog = "2"
 rustfft = "6"
+# Desktop widgets: standalone native Rust host (no Tauri dependency inside the crate).
+bloom-widgets = { path = "../native/crates/bloom-widgets" }
 
