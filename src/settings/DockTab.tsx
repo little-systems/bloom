@@ -25,8 +25,14 @@ import {
 } from "lucide-react";
 import { SettingRow } from "./SettingRow";
 import { MonitorPicker } from "./MonitorPicker";
+import { PerMonitorBehavior } from "./PerMonitorBehavior";
 import { SettingsSelect } from "./SettingsSelect";
-import type { MonitorSelectionMode } from "../monitors";
+import {
+	hasNonFixedBehavior,
+	type BehaviorMode,
+	type MonitorModeOverrides,
+	type MonitorSelectionMode
+} from "../monitors";
 import {
 	KNOWN_FOLDER_OPTIONS,
 	driveLetter,
@@ -136,6 +142,9 @@ interface DockTabProps {
 	setDockMonitorsValue: (mode: MonitorSelectionMode) => void;
 	dockMonitorIds: string[];
 	toggleDockMonitorId: (id: string) => void;
+	dockMonitorModes: MonitorModeOverrides;
+	setDockMonitorMode: (id: string, mode: BehaviorMode | null) => void;
+	resetDockMonitorModes: () => void;
 	dockPerMonitorApps: boolean;
 	toggleDockPerMonitorApps: () => void;
 	dockShowHiddenIcons: boolean;
@@ -182,6 +191,9 @@ export function DockTab({
 	setDockMonitorsValue,
 	dockMonitorIds,
 	toggleDockMonitorId,
+	dockMonitorModes,
+	setDockMonitorMode,
+	resetDockMonitorModes,
 	dockPerMonitorApps,
 	toggleDockPerMonitorApps,
 	dockShowHiddenIcons,
@@ -320,7 +332,15 @@ export function DockTab({
 							onToggleId={toggleDockMonitorId}
 						/>
 
-						{dockMode !== "fixed" && (
+						<PerMonitorBehavior
+							kind="dock"
+							defaultMode={dockMode}
+							overrides={dockMonitorModes}
+							onChange={setDockMonitorMode}
+							onReset={resetDockMonitorModes}
+						/>
+
+						{hasNonFixedBehavior(dockMode, dockMonitorModes, "smart") && (
 							<SettingRow
 								previewId="peek-delay"
 								icon={Timer}

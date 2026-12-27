@@ -68,17 +68,244 @@ static TASKBAR_OWNER_PID: std::sync::atomic::AtomicU32 = std::sync::atomic::Atom
 static TASKBAR_OWNER_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
 static TASKBAR_MARKER: OnceLock<PathBuf> = OnceLock::new();
+static APPBAR_MARKER: OnceLock<PathBuf> = OnceLock::new();
+static RECORDED_APPBAR_HWNDS: std::sync::Mutex<Vec<isize>> = std::sync::Mutex::new(Vec::new());
 static TASKBAR_WATCHDOG_STARTED: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
 
 /// Point the crash-recovery marker at this user's app config dir (called from setup).
 pub fn init_taskbar_marker(app: &tauri::AppHandle) {
     if let Ok(dir) = app.path().app_config_dir() {
+        let _ = std::fs::create_dir_all(&dir);
         let _ = TASKBAR_MARKER.set(dir.join("taskbar_hidden.flag"));
+        let _ = APPBAR_MARKER.set(dir.join("appbar_cleanup.flag"));
     }
 }
 
-/// A separate Bloom process restores Explorer's taskbar when this process is
-/// terminated without running Tauri's exit handlers.
+fn write_appbar_marker(hwnds: &[isize]) {
+    let Some(path) = APPBAR_MARKER.get() else {
+        return;
+    };
+    if hwnds.is_empty() {
+        let _ = std::fs::remove_file(path);
+        return;
+    }
+    let mut contents = format!("pid={}\n", std::process::id());
+    for hwnd in hwnds {
+        contents.push_str(&format!("hwnd={hwnd}\n"));
+    }
+    use std::io::Write;
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::File::create(path).and_then(|mut file| {
+        file.write_all(contents.as_bytes())?;
+        file.sync_all()
+    });
+}
+
+fn parse_marker_hwnds(contents: &str) -> Vec<isize> {
+    contents
+        .lines()
+        .filter_map(|line| line.strip_prefix("hwnd=")?.parse::<isize>().ok())
+        .collect()
+}
+
+fn unregister_appbar_raw(hwnd: isize) {
+    if hwnd == 0 {
+        return;
+    }
+    unsafe {
+        use windows::Win32::UI::Shell::{SHAppBarMessage, ABM_REMOVE, APPBARDATA};
+        let mut abd = APPBARDATA {
+            cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+            hWnd: HWND(hwnd as *mut core::ffi::c_void),
+            ..Default::default()
+        };
+        SHAppBarMessage(ABM_REMOVE, &mut abd);
+    }
+}
+
+/// Remember every window currently registered as a Bloom AppBar. The on-disk
+/// copy lets the watchdog and the next startup remove stale reservations if
+/// this process is force-killed before it can unregister them itself.
+pub fn record_appbar_hwnd(hwnd: HWND) {
+    let value = hwnd.0 as isize;
+    if value == 0 {
+        return;
+    }
+    let mut hwnds = RECORDED_APPBAR_HWNDS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if !hwnds.contains(&value) {
+        hwnds.push(value);
+        write_appbar_marker(&hwnds);
+    }
+}
+
+/// Remove one window from the crash-recovery record after ABM_REMOVE.
+pub fn forget_appbar_hwnd(hwnd: HWND) {
+    let value = hwnd.0 as isize;
+    let mut hwnds = RECORDED_APPBAR_HWNDS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(index) = hwnds.iter().position(|entry| *entry == value) {
+        hwnds.remove(index);
+        write_appbar_marker(&hwnds);
+    }
+}
+
+/// Unregisters every AppBar recorded by this process and clears the marker.
+/// Safe to call from shutdown paths that have no AppHandle (Ctrl+C handler).
+pub fn release_recorded_appbars_native() {
+    let hwnds: Vec<isize> = {
+        let mut guard = RECORDED_APPBAR_HWNDS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        std::mem::take(&mut *guard)
+    };
+    for hwnd in hwnds {
+        unregister_appbar_raw(hwnd);
+    }
+    write_appbar_marker(&[]);
+}
+
+fn cleanup_appbars_from_file(path: &std::path::Path, expected_pid: Option<u32>) {
+    let Ok(contents) = std::fs::read_to_string(path) else {
+        return;
+    };
+    let owner = parse_marker_pid(&contents);
+    match (expected_pid, owner) {
+        (Some(expected), Some(actual)) if expected != actual => return,
+        (None, Some(actual)) if actual == std::process::id() => return,
+        _ => {}
+    }
+    for hwnd in parse_marker_hwnds(&contents) {
+        unregister_appbar_raw(hwnd);
+    }
+    let _ = std::fs::remove_file(path);
+}
+
+fn process_is_running(pid: u32) -> bool {
+    use windows::Win32::Foundation::{
+        CloseHandle, GetLastError, ERROR_INVALID_PARAMETER, WAIT_OBJECT_0,
+    };
+    use windows::Win32::System::Threading::{
+        OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+    };
+    if pid == 0 {
+        return false;
+    }
+    unsafe {
+        match OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+            Ok(handle) => {
+                let result = WaitForSingleObject(handle, 0);
+                let _ = CloseHandle(handle);
+                result != WAIT_OBJECT_0
+            }
+            Err(_) if GetLastError() == ERROR_INVALID_PARAMETER => false,
+            // Access denied means another process exists; never remove its AppBars.
+            Err(_) => true,
+        }
+    }
+}
+
+/// Startup recovery: remove AppBar reservations left behind by a previous
+/// Bloom process that died without unregistering them.
+pub fn recover_stale_appbars() {
+    let Some(path) = APPBAR_MARKER.get() else {
+        return;
+    };
+    if !path.exists() {
+        return;
+    }
+    let contents = std::fs::read_to_string(path).unwrap_or_default();
+    if let Some(owner) = parse_marker_pid(&contents) {
+        if owner == std::process::id() || process_is_running(owner) {
+            return;
+        }
+    }
+    cleanup_appbars_from_file(path, None);
+}
+
+/// Spawns a detached helper process (no console, new process group and,
+/// optionally, breaking away from the parent's job object).
+fn spawn_detached_process(
+    args: &[std::ffi::OsString],
+    breakaway: bool,
+) -> std::io::Result<std::process::Child> {
+    use std::os::windows::process::CommandExt;
+    // DETACHED_PROCESS = 0x8, CREATE_NEW_PROCESS_GROUP = 0x200,
+    // CREATE_BREAKAWAY_FROM_JOB = 0x01000000.
+    let flags = 0x0000_0008u32 | 0x0000_0200u32 | if breakaway { 0x0100_0000u32 } else { 0 };
+    let exe = std::env::current_exe()?;
+    let mut command = std::process::Command::new(&exe);
+    command.args(args).creation_flags(flags);
+    command.spawn()
+}
+
+/// When Bloom is inside a job that rejects `CREATE_BREAKAWAY_FROM_JOB` (for
+/// example a dev runner/terminal job), WMI creates the watchdog outside that
+/// job so it survives Bloom's process tree being killed during a rebuild.
+fn spawn_watchdog_via_wmi(parent_pid: u32, marker: &std::path::Path) -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    let exe = std::env::current_exe()?;
+    let command_line = format!(
+        "\"{}\" --taskbar-watchdog {} \"{}\"",
+        exe.display(),
+        parent_pid,
+        marker.display()
+    );
+    let escaped = command_line.replace('\'', "''");
+    // `([wmiclass]'Win32_ProcessStartup')` keeps the debug-build console hidden.
+    let script = format!(
+        "$s=([wmiclass]'Win32_ProcessStartup').CreateInstance();$s.ShowWindow=[uint16]0;([wmiclass]'Win32_Process').Create('{escaped}',$null,$s)|Out-Null"
+    );
+    let powershell = std::env::var_os("SystemRoot")
+        .map(|root| {
+            std::path::PathBuf::from(root)
+                .join("System32")
+                .join("WindowsPowerShell")
+                .join("v1.0")
+                .join("powershell.exe")
+        })
+        .filter(|path| path.exists())
+        .unwrap_or_else(|| std::path::PathBuf::from("powershell.exe"));
+    let mut command = std::process::Command::new(powershell);
+    command
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            &script,
+        ])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        // CREATE_NO_WINDOW
+        .creation_flags(0x0800_0000);
+    command.spawn().map(|_| ())
+}
+
+/// Runs in the short-lived intermediate process between Bloom and the real
+/// watchdog. Spawning the watchdog here gives it a dead parent PID, so a
+/// process-tree kill aimed at Bloom does not reach it.
+pub fn spawn_detached_watchdog(parent_pid: u32, marker: PathBuf) {
+    let args = vec![
+        std::ffi::OsString::from("--taskbar-watchdog"),
+        std::ffi::OsString::from(parent_pid.to_string()),
+        marker.into_os_string(),
+    ];
+    // The spawner itself is already outside Bloom's job; fall back to a plain
+    // detached spawn if a restrictive nested job rejects the flag.
+    if spawn_detached_process(&args, true).is_err() {
+        let _ = spawn_detached_process(&args, false);
+    }
+}
+
+/// A separate Bloom process restores Explorer's taskbar and stale AppBars
+/// when this process is terminated without running Tauri's exit handlers.
 pub fn start_taskbar_watchdog() -> std::io::Result<()> {
     let mut started = TASKBAR_WATCHDOG_STARTED
         .lock()
@@ -95,11 +322,18 @@ pub fn start_taskbar_watchdog() -> std::io::Result<()> {
     if let Some(dir) = marker.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    std::process::Command::new(std::env::current_exe()?)
-        .arg("--taskbar-watchdog")
-        .arg(std::process::id().to_string())
-        .arg(marker)
-        .spawn()?;
+    let args = vec![
+        std::ffi::OsString::from("--watchdog-spawner"),
+        std::ffi::OsString::from(std::process::id().to_string()),
+        marker.as_os_str().to_os_string(),
+    ];
+    if spawn_detached_process(&args, true).is_err()
+        && spawn_watchdog_via_wmi(std::process::id(), marker).is_err()
+    {
+        // Last resort: an in-job watchdog still handles ordinary crashes on
+        // systems where WMI or PowerShell is unavailable.
+        let _ = spawn_detached_process(&args, false);
+    }
     *started = true;
     Ok(())
 }
@@ -129,18 +363,30 @@ pub fn run_taskbar_watchdog(parent_pid: u32, marker: PathBuf) {
         }
     }
     let _ = TASKBAR_MARKER.set(marker.clone());
+    let appbar_marker = marker.with_file_name("appbar_cleanup.flag");
     // Explorer can be restarting at the same time. Retry briefly, but never
     // act on a marker owned by a replacement Bloom process.
-    for _ in 0..120 {
-        if std::fs::read_to_string(&marker)
+    for _ in 0..240 {
+        let taskbar_owned = std::fs::read_to_string(&marker)
             .ok()
             .and_then(|contents| parse_marker_pid(&contents))
-            != Some(parent_pid)
-        {
+            == Some(parent_pid);
+        let appbar_owned = std::fs::read_to_string(&appbar_marker)
+            .ok()
+            .and_then(|contents| parse_marker_pid(&contents))
+            == Some(parent_pid);
+        if !taskbar_owned && !appbar_owned {
             return;
         }
-        restore_taskbar_after_crash();
-        if !marker.exists() {
+        // AppBars first: removing them recalculates the work area before the
+        // native taskbar is put back on every display.
+        if appbar_owned {
+            cleanup_appbars_from_file(&appbar_marker, Some(parent_pid));
+        }
+        if taskbar_owned {
+            restore_taskbar_after_crash();
+        }
+        if !marker.exists() && !appbar_marker.exists() {
             return;
         }
         std::thread::sleep(std::time::Duration::from_millis(250));
@@ -2106,10 +2352,17 @@ impl Drop for ComGuard {
 mod tests {
     use super::{
         click_through_style, expand_env_vars, is_placed_rect, marker_contents, moved_squirrel_exe,
-        newest_squirrel_folder, parse_marker_pid, parse_marker_rect, parse_marker_secondaries,
-        parse_marker_state, relaunch_executable, url_shortcut_icon_line,
+        newest_squirrel_folder, parse_marker_hwnds, parse_marker_pid, parse_marker_rect,
+        parse_marker_secondaries, parse_marker_state, relaunch_executable, url_shortcut_icon_line,
     };
     use super::{install_folder_owner, parse_icon_location};
+
+    #[test]
+    fn parses_recorded_appbar_handles_without_mistaking_other_lines() {
+        let contents = "pid=42\nhwnd=123\nhwnd=456\nhwnd=bad\n";
+        assert_eq!(parse_marker_hwnds(contents), vec![123, 456]);
+        assert!(parse_marker_hwnds("pid=42\n").is_empty());
+    }
 
     #[test]
     fn picks_the_newest_squirrel_version_by_number() {

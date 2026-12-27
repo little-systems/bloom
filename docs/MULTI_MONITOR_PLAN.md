@@ -39,6 +39,8 @@ Status: implementation in progress for the next major (v4) milestone.
 | `bloom-dock-monitors`            | `"all"` / `"primary"` / `"selected"` | `"all"`  | Displays that show the dock (when the dock is enabled).                                     |
 | `bloom-dock-monitor-ids`         | JSON array of display ids            | `"[]"`   | Used when `bloom-dock-monitors` is `"selected"`.                                            |
 | `bloom-dock-per-monitor-apps`    | `"true"` / `"false"`                 | `"true"` | Limit unpinned running apps/window dots to windows on that dock's display.                  |
+| `bloom-notch-monitor-modes`      | JSON object: display id → `"fixed"` / `"smart"` / `"peek"` | `"{}"`  | Per-display notch behavior override; missing displays use `bloom-notch-mode`.             |
+| `bloom-dock-monitor-modes`       | JSON object: display id → `"fixed"` / `"smart"` / `"peek"`  | `"{}"`  | Per-display dock behavior override; missing displays use `bloom-dock-mode`.               |
 | `bloom-notch-media-all-displays` | `"true"` / `"false"`                 | `"true"` | Keep media widget and media peeks on every notch; off keeps them on the primary notch only. |
 
 Displays in settings are identified by their Windows device name (`\\.\DISPLAY1`). The UI shows

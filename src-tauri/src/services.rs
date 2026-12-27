@@ -4481,8 +4481,6 @@ fn update_main_interaction(
     now: i64,
 ) {
     let active_monitor_id = crate::monitors::monitor_id_for_point(cursor.x, cursor.y);
-    let fixed_mode =
-        notch_mode_reserves_work_area(get_setting_str(app_handle, "bloom-notch-mode").as_deref());
     let drag_held = unsafe {
         use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
         (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0
@@ -4498,6 +4496,9 @@ fn update_main_interaction(
         let Some(main_win) = app_handle.get_webview_window(&label) else {
             continue;
         };
+        let fixed_mode = notch_mode_reserves_work_area(Some(
+            crate::monitors::notch_mode_for_monitor(app_handle, &monitor.id).as_str(),
+        ));
         let is_active = active_monitor_id
             .as_deref()
             .is_some_and(|id| id.eq_ignore_ascii_case(&monitor.id));
@@ -5677,6 +5678,7 @@ pub fn register_appbar(window: tauri::WebviewWindow) {
             !already
         };
         let _ = needs_new;
+        crate::utils::record_appbar_hwnd(hwnd);
 
         abd.uEdge = ABE_TOP;
         abd.rc = RECT {
@@ -5757,7 +5759,7 @@ fn set_main_appbar_reservation(main_win: tauri::WebviewWindow, reserve: bool) {
 /// Only fixed mode reserves screen space; smart and peek hide the notch freely.
 /// An unset mode defaults to fixed, matching SETTINGS.md and `re_register_appbars`.
 fn notch_mode_reserves_work_area(mode: Option<&str>) -> bool {
-    mode.map(|m| m == "fixed").unwrap_or(true)
+    crate::monitors::normalize_behavior_mode(mode, "fixed") == "fixed"
 }
 
 /// Bring every notch window's AppBar registration in line with the configured
@@ -5770,24 +5772,12 @@ pub fn reconcile_main_appbar(app: &AppHandle) {
     if !crate::state::NOTCH_ACTIVE.load(Ordering::Relaxed) {
         return;
     }
-    let mode = get_setting_str(app, "bloom-notch-mode");
-    let reserve = notch_mode_reserves_work_area(mode.as_deref());
     for label in
         crate::monitors::labels_for_role_with_windows(app, crate::monitors::WindowRole::Notch)
     {
         if let Some(main_win) = app.get_webview_window(&label) {
-            set_main_appbar_reservation(main_win, reserve);
-        }
-    }
-}
-
-/// Apply an explicit mode to all notch AppBars.
-pub fn apply_main_appbar_mode(app: &AppHandle, reserve: bool) {
-    let _guard = lock_main_appbar();
-    for label in
-        crate::monitors::labels_for_role_with_windows(app, crate::monitors::WindowRole::Notch)
-    {
-        if let Some(main_win) = app.get_webview_window(&label) {
+            let mode = crate::monitors::notch_mode_for_label(app, &label);
+            let reserve = notch_mode_reserves_work_area(Some(mode.as_str()));
             set_main_appbar_reservation(main_win, reserve);
         }
     }
@@ -5910,6 +5900,8 @@ fn register_dock_appbar_inner(window: tauri::WebviewWindow) {
                 registrations.insert(label.clone(), monitor.id.clone());
             }
         }
+
+        crate::utils::record_appbar_hwnd(hwnd);
 
         abd.uEdge = ABE_BOTTOM;
         abd.rc = RECT {
@@ -6317,6 +6309,7 @@ pub fn unregister_appbar_native(hwnd: HWND) {
         };
         SHAppBarMessage(ABM_REMOVE, &mut abd);
     }
+    crate::utils::forget_appbar_hwnd(hwnd);
 }
 
 fn reposition_all_windows(app_handle: &AppHandle) {

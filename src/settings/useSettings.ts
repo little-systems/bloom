@@ -46,11 +46,18 @@ import {
 	DOCK_MONITORS_KEY,
 	DOCK_MONITOR_IDS_KEY,
 	DOCK_PER_MONITOR_APPS_KEY,
+	NOTCH_MONITOR_MODES_KEY,
+	DOCK_MONITOR_MODES_KEY,
 	NOTCH_MEDIA_ALL_DISPLAYS_KEY,
 	asMonitorSelectionMode,
 	parseMonitorIds,
 	serializeMonitorIds,
+	parseMonitorModes,
+	serializeMonitorModes,
+	setMonitorModeOverride,
 	sameMonitorId,
+	type BehaviorMode,
+	type MonitorModeOverrides,
 	type MonitorSelectionMode
 } from "../monitors";
 
@@ -140,6 +147,9 @@ export function useSettings() {
 	const [notchMonitorIds, setNotchMonitorIds] = useState<string[]>(() =>
 		parseMonitorIds(localStorage.getItem(NOTCH_MONITOR_IDS_KEY))
 	);
+	const [notchMonitorModes, setNotchMonitorModes] = useState<MonitorModeOverrides>(() =>
+		parseMonitorModes(localStorage.getItem(NOTCH_MONITOR_MODES_KEY))
+	);
 	const [notchMediaAllDisplays, setNotchMediaAllDisplays] = useState(
 		() => localStorage.getItem(NOTCH_MEDIA_ALL_DISPLAYS_KEY) !== "false"
 	);
@@ -178,6 +188,9 @@ export function useSettings() {
 	);
 	const [dockMonitorIds, setDockMonitorIds] = useState<string[]>(() =>
 		parseMonitorIds(localStorage.getItem(DOCK_MONITOR_IDS_KEY))
+	);
+	const [dockMonitorModes, setDockMonitorModes] = useState<MonitorModeOverrides>(() =>
+		parseMonitorModes(localStorage.getItem(DOCK_MONITOR_MODES_KEY))
 	);
 	const [dockPerMonitorApps, setDockPerMonitorApps] = useState(
 		() => localStorage.getItem(DOCK_PER_MONITOR_APPS_KEY) !== "false"
@@ -333,8 +346,10 @@ export function useSettings() {
 			setDockShowBackgroundApps(getVal("bloom-dock-show-background-apps") !== "false");
 			apply(getVal(NOTCH_MONITORS_KEY), setNotchMonitors, asMonitorSelectionMode);
 			apply(getVal(NOTCH_MONITOR_IDS_KEY), setNotchMonitorIds, parseMonitorIds);
+			apply(getVal(NOTCH_MONITOR_MODES_KEY), setNotchMonitorModes, parseMonitorModes);
 			apply(getVal(DOCK_MONITORS_KEY), setDockMonitors, asMonitorSelectionMode);
 			apply(getVal(DOCK_MONITOR_IDS_KEY), setDockMonitorIds, parseMonitorIds);
+			apply(getVal(DOCK_MONITOR_MODES_KEY), setDockMonitorModes, parseMonitorModes);
 			setDockPerMonitorApps(getVal(DOCK_PER_MONITOR_APPS_KEY) !== "false");
 			setNotchMediaAllDisplays(getVal(NOTCH_MEDIA_ALL_DISPLAYS_KEY) !== "false");
 			setDockShowHiddenIcons(getVal("bloom-dock-show-hidden-icons") === "true");
@@ -502,6 +517,10 @@ export function useSettings() {
 			set: (v) => setNotchMonitorIds(parseMonitorIds(v)),
 			defaultValue: "[]"
 		},
+		[NOTCH_MONITOR_MODES_KEY]: {
+			set: (v) => setNotchMonitorModes(parseMonitorModes(v)),
+			defaultValue: "{}"
+		},
 		[DOCK_MONITORS_KEY]: {
 			set: (v) => setDockMonitors(asMonitorSelectionMode(v)),
 			defaultValue: "all"
@@ -509,6 +528,10 @@ export function useSettings() {
 		[DOCK_MONITOR_IDS_KEY]: {
 			set: (v) => setDockMonitorIds(parseMonitorIds(v)),
 			defaultValue: "[]"
+		},
+		[DOCK_MONITOR_MODES_KEY]: {
+			set: (v) => setDockMonitorModes(parseMonitorModes(v)),
+			defaultValue: "{}"
 		},
 		[DOCK_PER_MONITOR_APPS_KEY]: { set: setDockPerMonitorApps, defaultValue: true },
 		[NOTCH_MEDIA_ALL_DISPLAYS_KEY]: {
@@ -918,6 +941,28 @@ export function useSettings() {
 		saveSetting(DOCK_MONITOR_IDS_KEY, serializeMonitorIds(next));
 	};
 
+	const setNotchMonitorMode = (monitorId: string, mode: BehaviorMode | null) => {
+		const next = setMonitorModeOverride(notchMonitorModes, monitorId, mode);
+		setNotchMonitorModes(next);
+		saveSetting(NOTCH_MONITOR_MODES_KEY, serializeMonitorModes(next));
+	};
+
+	const resetNotchMonitorModes = () => {
+		setNotchMonitorModes({});
+		saveSetting(NOTCH_MONITOR_MODES_KEY, "{}");
+	};
+
+	const setDockMonitorMode = (monitorId: string, mode: BehaviorMode | null) => {
+		const next = setMonitorModeOverride(dockMonitorModes, monitorId, mode);
+		setDockMonitorModes(next);
+		saveSetting(DOCK_MONITOR_MODES_KEY, serializeMonitorModes(next));
+	};
+
+	const resetDockMonitorModes = () => {
+		setDockMonitorModes({});
+		saveSetting(DOCK_MONITOR_MODES_KEY, "{}");
+	};
+
 	const toggleDockPerMonitorApps = () => {
 		const next = !dockPerMonitorApps;
 		setDockPerMonitorApps(next);
@@ -1296,6 +1341,9 @@ export function useSettings() {
 		setNotchMonitorsValue,
 		notchMonitorIds,
 		toggleNotchMonitorId,
+		notchMonitorModes,
+		setNotchMonitorMode,
+		resetNotchMonitorModes,
 		notchMediaAllDisplays,
 		toggleNotchMediaAllDisplays,
 
@@ -1330,6 +1378,9 @@ export function useSettings() {
 		setDockMonitorsValue,
 		dockMonitorIds,
 		toggleDockMonitorId,
+		dockMonitorModes,
+		setDockMonitorMode,
+		resetDockMonitorModes,
 		dockPerMonitorApps,
 		toggleDockPerMonitorApps,
 		dockShowHiddenIcons,

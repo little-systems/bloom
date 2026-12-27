@@ -322,6 +322,22 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.dialogs.exportTitle` | Export Bloom Settings |
 | `settings.dialogs.importTitle` | Import Bloom Settings |
 
+## Settings → Behavior
+
+| Reference key | English text |
+| --- | --- |
+| `settings.behavior.perDisplayTitle` | Per-Display Behavior |
+| `settings.behavior.notchPerDisplayDesc` | Override the notch behavior on individual displays. Displays without an override follow the default. |
+| `settings.behavior.dockPerDisplayDesc` | Override the dock behavior on individual displays. Displays without an override follow the default. |
+| `settings.behavior.useDefault` | Use default ({{mode}}) |
+| `settings.behavior.customBadge` | Custom |
+| `settings.behavior.behaviorFor` | Behavior for {{display}} |
+| `settings.behavior.disconnected` | Saved overrides for disconnected displays |
+| `settings.behavior.disconnectedHint` | They keep their behavior and return when the display reconnects. Click one to remove its override. |
+| `settings.behavior.removeOverride` | Remove override |
+| `settings.behavior.removeOverrideFor` | Remove override for {{display}} |
+| `settings.behavior.reset` | Reset overrides |
+
 ## Dock → Tray
 
 | Reference key | English text |

@@ -30,6 +30,8 @@ pub const NOTCH_MONITOR_IDS_KEY: &str = "bloom-notch-monitor-ids";
 pub const DOCK_MONITORS_KEY: &str = "bloom-dock-monitors";
 pub const DOCK_MONITOR_IDS_KEY: &str = "bloom-dock-monitor-ids";
 pub const DOCK_PER_MONITOR_APPS_KEY: &str = "bloom-dock-per-monitor-apps";
+pub const NOTCH_MONITOR_MODES_KEY: &str = "bloom-notch-monitor-modes";
+pub const DOCK_MONITOR_MODES_KEY: &str = "bloom-dock-monitor-modes";
 #[allow(dead_code)]
 pub const NOTCH_MEDIA_ALL_DISPLAYS_KEY: &str = "bloom-notch-media-all-displays";
 
@@ -439,6 +441,100 @@ pub fn dock_apps_per_monitor(app: &AppHandle) -> bool {
     get_setting_str(app, DOCK_PER_MONITOR_APPS_KEY).as_deref() != Some("false")
 }
 
+fn parse_behavior_mode(value: &str) -> Option<&'static str> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "fixed" => Some("fixed"),
+        "smart" | "auto-hide" => Some("smart"),
+        "peek" => Some("peek"),
+        _ => None,
+    }
+}
+
+/// A valid window behavior mode, falling back to `default` when missing or unknown.
+pub fn normalize_behavior_mode(value: Option<&str>, default: &str) -> String {
+    let mode = value
+        .and_then(parse_behavior_mode)
+        .or_else(|| parse_behavior_mode(default))
+        .unwrap_or("fixed");
+    mode.to_string()
+}
+
+/// Per-display mode overrides stored as a JSON object keyed by display id.
+pub fn parse_monitor_modes(value: Option<&str>) -> HashMap<String, String> {
+    let mut modes = HashMap::new();
+    let Some(trimmed) = value.map(str::trim).filter(|value| !value.is_empty()) else {
+        return modes;
+    };
+    let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(trimmed)
+    else {
+        return modes;
+    };
+    for (id, raw) in map {
+        let id = id.trim();
+        let Some(mode) = raw.as_str().and_then(parse_behavior_mode) else {
+            continue;
+        };
+        if !id.is_empty() {
+            modes.insert(id.to_ascii_lowercase(), mode.to_string());
+        }
+    }
+    modes
+}
+
+pub fn resolve_behavior_mode(
+    default_mode: &str,
+    overrides: &HashMap<String, String>,
+    monitor_id: &str,
+) -> String {
+    let default = normalize_behavior_mode(Some(default_mode), default_mode);
+    overrides
+        .get(&monitor_id.trim().to_ascii_lowercase())
+        .cloned()
+        .unwrap_or(default)
+}
+
+pub fn notch_default_mode(app: &AppHandle) -> String {
+    let raw = get_setting_str(app, "bloom-notch-mode");
+    normalize_behavior_mode(raw.as_deref(), "fixed")
+}
+
+pub fn dock_default_mode(app: &AppHandle, default_override: Option<&str>) -> String {
+    let raw = get_setting_str(app, "bloom-dock-mode");
+    normalize_behavior_mode(raw.as_deref().or(default_override), "smart")
+}
+
+pub fn notch_mode_for_monitor(app: &AppHandle, monitor_id: &str) -> String {
+    let default = notch_default_mode(app);
+    let raw = get_setting_str(app, NOTCH_MONITOR_MODES_KEY);
+    let overrides = parse_monitor_modes(raw.as_deref());
+    resolve_behavior_mode(&default, &overrides, monitor_id)
+}
+
+pub fn dock_mode_for_monitor(
+    app: &AppHandle,
+    monitor_id: &str,
+    default_override: Option<&str>,
+) -> String {
+    let default = dock_default_mode(app, default_override);
+    let raw = get_setting_str(app, DOCK_MONITOR_MODES_KEY);
+    let overrides = parse_monitor_modes(raw.as_deref());
+    resolve_behavior_mode(&default, &overrides, monitor_id)
+}
+
+pub fn notch_mode_for_label(app: &AppHandle, label: &str) -> String {
+    match binding_for_label(label) {
+        Some((_, monitor_id)) => notch_mode_for_monitor(app, &monitor_id),
+        None => notch_default_mode(app),
+    }
+}
+
+pub fn dock_mode_for_label(app: &AppHandle, label: &str, default_override: Option<&str>) -> String {
+    match binding_for_label(label) {
+        Some((_, monitor_id)) => dock_mode_for_monitor(app, &monitor_id, default_override),
+        None => dock_default_mode(app, default_override),
+    }
+}
+
 /// Physical window height for a notch at the given bloom scale and effective
 /// (WebView DPR or monitor DPI) scale.
 pub fn notch_window_height(bloom_scale: f64, effective_scale: f64) -> u32 {
@@ -780,13 +876,37 @@ pub fn place_window_by_label(app: &AppHandle, label: &str) -> bool {
     true
 }
 
+/// Applies the effective behavior for one dock window: fixed docks register an
+/// AppBar on their display; smart/peek docks release any AppBar there.
+pub fn apply_dock_window_behavior(app: &AppHandle, label: &str) {
+    let Some(window) = app.get_webview_window(label) else {
+        return;
+    };
+    if dock_mode_for_label(app, label, None) == "fixed" {
+        crate::services::register_dock_appbar(window);
+        return;
+    }
+    if let Ok(mut registrations) = crate::state::dock_appbar_registrations().lock() {
+        registrations.remove(label);
+    }
+    if let Ok(hwnd) = window.hwnd() {
+        crate::services::unregister_appbar_native(hwnd);
+    }
+    if place_window_by_label(app, label) {
+        let _ = window.show();
+        if let Ok(hwnd) = window.hwnd() {
+            re_assert_topmost(hwnd);
+        }
+    }
+}
+
 /// Re-applies window geometry after a window reports a new WebView DPR
 /// (Windows display scaling + text scaling), then refreshes its AppBar.
 pub fn resync_window_after_scale(app: &AppHandle, label: &str) {
     if SHUTTING_DOWN.load(std::sync::atomic::Ordering::Relaxed) {
         return;
     }
-    let Some((role, _)) = binding_for_label(label) else {
+    let Some((role, monitor_id)) = binding_for_label(label) else {
         return;
     };
     if !place_window_by_label(app, label) {
@@ -800,17 +920,17 @@ pub fn resync_window_after_scale(app: &AppHandle, label: &str) {
         }
         WindowRole::Dock => {
             if dock_enabled() && DOCK_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
-                let mode = get_setting_str(app, "bloom-dock-mode");
-                if mode.as_deref() == Some("fixed") {
+                if dock_mode_for_monitor(app, &monitor_id, None) == "fixed" {
                     // The window was just resized; let Windows apply the new
                     // outer size before the AppBar reads it.
                     let app = app.clone();
                     let label = label.to_string();
+                    let monitor_id = monitor_id.clone();
                     tauri::async_runtime::spawn(async move {
                         tokio::time::sleep(Duration::from_millis(150)).await;
                         if SHUTTING_DOWN.load(std::sync::atomic::Ordering::Relaxed)
                             || !dock_enabled()
-                            || get_setting_str(&app, "bloom-dock-mode").as_deref() != Some("fixed")
+                            || dock_mode_for_monitor(&app, &monitor_id, None) != "fixed"
                         {
                             return;
                         }
@@ -1281,15 +1401,8 @@ pub fn reconcile_monitor_windows(app: &AppHandle) {
     if crate::state::DISPLAY_MONITOR_HANDLE.get().is_some() {
         crate::services::reconcile_main_appbar(app);
         if dock_enabled() && DOCK_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
-            let fixed = get_setting_str(app, "bloom-dock-mode").as_deref() == Some("fixed");
             for label in labels_for_role_with_windows(app, WindowRole::Dock) {
-                if let Some(window) = app.get_webview_window(&label) {
-                    if fixed {
-                        crate::services::register_dock_appbar(window);
-                    } else if let Ok(hwnd) = window.hwnd() {
-                        re_assert_topmost(hwnd);
-                    }
-                }
+                apply_dock_window_behavior(app, &label);
             }
         }
     }
@@ -1431,6 +1544,32 @@ mod tests {
         // Invalid modes mean all.
         assert_eq!(select_monitor_ids(&monitors, "weird", &[]).len(), 2);
         assert!(select_monitor_ids(&[], "all", &[]).is_empty());
+    }
+
+    #[test]
+    fn per_display_behavior_overrides_parse_and_resolve() {
+        let overrides = parse_monitor_modes(Some(
+            r#"{"\\\\.\\DISPLAY1":"fixed","\\\\.\\DISPLAY2":"auto-hide","\\\\.\\DISPLAY3":"bogus","\\\\.\\DISPLAY4":4}"#,
+        ));
+        assert_eq!(
+            resolve_behavior_mode("smart", &overrides, r"\\.\DISPLAY1"),
+            "fixed"
+        );
+        assert_eq!(
+            resolve_behavior_mode("smart", &overrides, r"\\.\display2"),
+            "smart"
+        );
+        assert_eq!(
+            resolve_behavior_mode("smart", &overrides, r"\\.\DISPLAY3"),
+            "smart"
+        );
+        assert_eq!(
+            resolve_behavior_mode("peek", &overrides, r"\\.\DISPLAY9"),
+            "peek"
+        );
+        assert!(parse_monitor_modes(Some("not json")).is_empty());
+        assert_eq!(normalize_behavior_mode(Some("auto-hide"), "fixed"), "smart");
+        assert_eq!(normalize_behavior_mode(Some("unknown"), "peek"), "peek");
     }
 
     #[test]

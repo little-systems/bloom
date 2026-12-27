@@ -20,7 +20,13 @@ import { initTheme } from "./theme";
 import { useSettingsSync } from "./hooks/useSettingsSync";
 import { useWindowMonitorContext } from "./hooks/useWindowMonitorContext";
 import { useOnboardingReveal } from "./hooks/useOnboardingReveal";
-import { DOCK_PER_MONITOR_APPS_KEY } from "./monitors";
+import {
+	DOCK_MONITOR_MODES_KEY,
+	DOCK_PER_MONITOR_APPS_KEY,
+	parseMonitorModes,
+	resolveBehaviorMode,
+	type MonitorModeOverrides
+} from "./monitors";
 import { reloadIfMirrorWasStale } from "./hooks/settingsMirror";
 import { dockOverlapSpan, menuInputRect, popupInputRect } from "./dockGeometry";
 
@@ -334,6 +340,10 @@ const Dock = memo(function Dock() {
 		if (raw === "auto-hide") return "smart";
 		return raw;
 	});
+	const [dockMonitorModes, setDockMonitorModes] = useState<MonitorModeOverrides>(() =>
+		parseMonitorModes(localStorage.getItem(DOCK_MONITOR_MODES_KEY))
+	);
+	const effectiveDockMode = resolveBehaviorMode(dockMode, dockMonitorModes, monitorId, "smart");
 	const [dockPreviewEnabled, setDockPreviewEnabled] = useState(
 		() => localStorage.getItem("bloom-dock-preview-enabled") !== "false"
 	);
@@ -544,14 +554,19 @@ const Dock = memo(function Dock() {
 	const isHidden =
 		!onboardingReveal &&
 		!startupAnimating &&
-		((dockMode === "smart" && isOverlapped && interactionState === "none") ||
-			(dockMode === "peek" && interactionState === "none"));
+		((effectiveDockMode === "smart" && isOverlapped && interactionState === "none") ||
+			(effectiveDockMode === "peek" && interactionState === "none"));
 
 	// Adaptive mode (fixed dock only): stretch into a full-width taskbar while a
 	// standard maximized window is in the foreground, so the reserved strip no
 	// longer looks like a cut-out around the centered pill.
 	const isAdaptive =
-		dockAdaptive && dockMode === "fixed" && isMaximized && isExpanded && !isHidden && isVisible;
+		dockAdaptive &&
+		effectiveDockMode === "fixed" &&
+		isMaximized &&
+		isExpanded &&
+		!isHidden &&
+		isVisible;
 	// Nearly full width — 24px margin per side at the visual (scaled) size.
 	// Pre-transform: visual = width * scale, so width = (viewport - 48*scale) / scale.
 	const adaptiveWidth = (viewportWidth - 48 * scale) / scale;
@@ -709,6 +724,7 @@ const Dock = memo(function Dock() {
 				const mapped = dMode === "auto-hide" ? "smart" : dMode;
 				setDockMode(mapped);
 			}
+			setDockMonitorModes(parseMonitorModes(getVal(DOCK_MONITOR_MODES_KEY, "{}")));
 
 			const preview = getVal("bloom-dock-preview-enabled", "true");
 			setDockPreviewEnabled(preview === "true");
@@ -815,6 +831,10 @@ const Dock = memo(function Dock() {
 
 	useSettingsSync({
 		"bloom-dock-mode": setDockMode,
+		[DOCK_MONITOR_MODES_KEY]: {
+			set: (value) => setDockMonitorModes(parseMonitorModes(value)),
+			defaultValue: "{}"
+		},
 		"bloom-dock-preview-enabled": setDockPreviewEnabled,
 		"bloom-dock-show-background-apps": { set: setDockShowBackgroundApps, defaultValue: true },
 		[DOCK_PER_MONITOR_APPS_KEY]: { set: setDockPerMonitorApps, defaultValue: true },

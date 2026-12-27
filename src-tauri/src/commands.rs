@@ -269,24 +269,18 @@ pub async fn init_dock(app: AppHandle, mode: String) {
     sync_dock_windows(&app, &mode);
 }
 
-/// Creates/positions every selected dock window and shows it in `mode`.
-fn sync_dock_windows(app: &AppHandle, mode: &str) {
+/// Creates/positions every selected dock window using its effective behavior
+/// (the global dock mode or that display's override).
+fn sync_dock_windows(app: &AppHandle, _mode: &str) {
     crate::monitors::reconcile_monitor_windows(app);
     let labels =
         crate::monitors::labels_for_role_with_windows(app, crate::monitors::WindowRole::Dock);
     let mut any_visible = false;
     for label in &labels {
+        crate::monitors::apply_dock_window_behavior(app, label);
         let Some(dock_win) = app.get_webview_window(label) else {
             continue;
         };
-        if mode == "fixed" {
-            crate::services::register_dock_appbar(dock_win.clone());
-        } else if crate::monitors::place_window_by_label(app, label) {
-            let _ = dock_win.show();
-            if let Ok(hwnd) = dock_win.hwnd() {
-                re_assert_topmost(hwnd);
-            }
-        }
         if dock_win.is_visible().unwrap_or(false) {
             any_visible = true;
         }
@@ -302,7 +296,6 @@ fn sync_dock_windows(app: &AppHandle, mode: &str) {
     // Retry once after layout/WebView sizing settles, matching the old
     // init_dock retry cadence for autostart before the shell finishes.
     let app_retry = app.clone();
-    let mode = mode.to_string();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(tokio::time::Duration::from_millis(400)).await;
         if SHUTTING_DOWN.load(Ordering::Relaxed) || !dock_enabled() {
@@ -312,17 +305,7 @@ fn sync_dock_windows(app: &AppHandle, mode: &str) {
             &app_retry,
             crate::monitors::WindowRole::Dock,
         ) {
-            let Some(dock_win) = app_retry.get_webview_window(&label) else {
-                continue;
-            };
-            if mode == "fixed" {
-                crate::services::register_dock_appbar(dock_win);
-            } else if crate::monitors::place_window_by_label(&app_retry, &label) {
-                let _ = dock_win.show();
-                if let Ok(hwnd) = dock_win.hwnd() {
-                    re_assert_topmost(hwnd);
-                }
-            }
+            crate::monitors::apply_dock_window_behavior(&app_retry, &label);
         }
         if NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed) {
             let _ = set_taskbar_visibility(false, false);
@@ -377,21 +360,10 @@ pub async fn sync_appbar(app: AppHandle) {
     // registration cannot survive DPI/power events (issue #109).
     crate::services::reconcile_main_appbar(&app);
     if dock_enabled() && DOCK_ACTIVE.load(Ordering::Relaxed) {
-        let fixed =
-            crate::utils::get_setting_str(&app, "bloom-dock-mode").as_deref() == Some("fixed");
         for label in
             crate::monitors::labels_for_role_with_windows(&app, crate::monitors::WindowRole::Dock)
         {
-            if let Some(dock_win) = app.get_webview_window(&label) {
-                if fixed {
-                    crate::services::register_dock_appbar(dock_win);
-                } else {
-                    crate::monitors::place_window_by_label(&app, &label);
-                    if let Ok(hwnd) = dock_win.hwnd() {
-                        re_assert_topmost(hwnd);
-                    }
-                }
-            }
+            crate::monitors::apply_dock_window_behavior(&app, &label);
         }
     }
     crate::services::sync_overlays(&app);
@@ -405,37 +377,14 @@ pub async fn change_dock_mode(app: AppHandle, mode: String) {
         return;
     }
     DOCK_ACTIVE.store(true, Ordering::Relaxed);
-    if mode == "fixed" {
-        sync_dock_windows(&app, &mode);
-    } else {
-        // Leaving the fixed AppBar: unregister every dock window first.
-        for label in
-            crate::monitors::labels_for_role_with_windows(&app, crate::monitors::WindowRole::Dock)
-        {
-            if let Some(dock_win) = app.get_webview_window(&label) {
-                if let Ok(hwnd) = dock_win.hwnd() {
-                    let hwnd_val = hwnd.0 as isize;
-                    tauri::async_runtime::spawn_blocking(move || {
-                        crate::services::unregister_appbar_native(HWND(hwnd_val as *mut _));
-                    });
-                }
-            }
-        }
-        if let Ok(mut registrations) = crate::state::dock_appbar_registrations().lock() {
-            registrations.clear();
-        }
-        sync_dock_windows(&app, &mode);
-    }
+    sync_dock_windows(&app, &mode);
 }
 
 #[tauri::command]
 pub async fn change_notch_mode(app: AppHandle, mode: String) {
     crate::state::NOTCH_ACTIVE.store(true, Ordering::Relaxed);
-    if mode == "fixed" {
-        crate::services::apply_main_appbar_mode(&app, true);
-    } else {
-        crate::services::apply_main_appbar_mode(&app, false);
-    }
+    let _ = mode;
+    crate::services::reconcile_main_appbar(&app);
     for label in
         crate::monitors::labels_for_role_with_windows(&app, crate::monitors::WindowRole::Notch)
     {
@@ -459,13 +408,10 @@ pub async fn change_notch_mode(app: AppHandle, mode: String) {
             let _ = app.emit_to(&label, "notch-overlap", current == 1);
         }
     }
-    // Re-assert topmost shortly after switching out of fixed mode.
+    // Re-assert topmost shortly after switching modes.
     let app_retry = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
-        if mode == "fixed" {
-            return;
-        }
         for label in crate::monitors::labels_for_role_with_windows(
             &app_retry,
             crate::monitors::WindowRole::Notch,
@@ -3867,6 +3813,8 @@ pub fn release_appbars(handle: &AppHandle) {
     if let Ok(mut registrations) = crate::state::dock_appbar_registrations().lock() {
         registrations.clear();
     }
+    // Catch any AppBar recorded on disk whose window is already gone.
+    crate::utils::release_recorded_appbars_native();
 }
 
 /// Restore the native taskbar, unregister Bloom's appbars, and exit gracefully.
@@ -3931,6 +3879,8 @@ fn is_monitor_setting_key(key: &str) -> bool {
             | crate::monitors::NOTCH_MONITOR_IDS_KEY
             | crate::monitors::DOCK_MONITORS_KEY
             | crate::monitors::DOCK_MONITOR_IDS_KEY
+            | crate::monitors::NOTCH_MONITOR_MODES_KEY
+            | crate::monitors::DOCK_MONITOR_MODES_KEY
             | "bloom-scale"
             | "bloom-notch-mode"
             | "bloom-dock-mode"

@@ -259,6 +259,19 @@
 			"resetConfirm": "Reset and Restart",
 			"exportTitle": "Export Bloom Settings",
 			"importTitle": "Import Bloom Settings"
+		},
+		"behavior": {
+			"perDisplayTitle": "Per-Display Behavior",
+			"notchPerDisplayDesc": "Override the notch behavior on individual displays. Displays without an override follow the default.",
+			"dockPerDisplayDesc": "Override the dock behavior on individual displays. Displays without an override follow the default.",
+			"useDefault": "Use default ({{mode}})",
+			"customBadge": "Custom",
+			"behaviorFor": "Behavior for {{display}}",
+			"disconnected": "Saved overrides for disconnected displays",
+			"disconnectedHint": "They keep their behavior and return when the display reconnects. Click one to remove its override.",
+			"removeOverride": "Remove override",
+			"removeOverrideFor": "Remove override for {{display}}",
+			"reset": "Reset overrides"
 		}
 	},
 	"dock": {

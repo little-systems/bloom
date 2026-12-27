@@ -22,8 +22,14 @@ import {
 } from "lucide-react";
 import { SettingRow } from "./SettingRow";
 import { MonitorPicker } from "./MonitorPicker";
+import { PerMonitorBehavior } from "./PerMonitorBehavior";
 import { SettingsSelect } from "./SettingsSelect";
-import type { MonitorSelectionMode } from "../monitors";
+import {
+	hasNonFixedBehavior,
+	type BehaviorMode,
+	type MonitorModeOverrides,
+	type MonitorSelectionMode
+} from "../monitors";
 import { CommandCenterLayoutEditor } from "../components/CommandCenterLayoutEditor";
 import { STATUS_WIDGET_DEFS, StatusWidgetsEditor } from "../components/StatusWidgetsEditor";
 import type { CommandCenterConfig as CommandCenterLayout } from "../commandCenter";
@@ -47,6 +53,9 @@ interface NotchTabProps {
 	setNotchMonitorsValue: (mode: MonitorSelectionMode) => void;
 	notchMonitorIds: string[];
 	toggleNotchMonitorId: (id: string) => void;
+	notchMonitorModes: MonitorModeOverrides;
+	setNotchMonitorMode: (id: string, mode: BehaviorMode | null) => void;
+	resetNotchMonitorModes: () => void;
 	notchMediaAllDisplays: boolean;
 	toggleNotchMediaAllDisplays: () => void;
 	calendarMondayFirst: boolean;
@@ -109,6 +118,9 @@ export function NotchTab({
 	setNotchMonitorsValue,
 	notchMonitorIds,
 	toggleNotchMonitorId,
+	notchMonitorModes,
+	setNotchMonitorMode,
+	resetNotchMonitorModes,
 	notchMediaAllDisplays,
 	toggleNotchMediaAllDisplays,
 	calendarMondayFirst,
@@ -228,7 +240,7 @@ export function NotchTab({
 					/>
 				</SettingRow>
 
-				{notchMode !== "fixed" && (
+				{hasNonFixedBehavior(notchMode, notchMonitorModes) && (
 					<SettingRow
 						previewId="peek-delay"
 						icon={Timer}
@@ -259,6 +271,14 @@ export function NotchTab({
 					description={t("settings.displays.notchDescription")}
 					onModeChange={setNotchMonitorsValue}
 					onToggleId={toggleNotchMonitorId}
+				/>
+
+				<PerMonitorBehavior
+					kind="notch"
+					defaultMode={notchMode}
+					overrides={notchMonitorModes}
+					onChange={setNotchMonitorMode}
+					onReset={resetNotchMonitorModes}
 				/>
 			</div>
 

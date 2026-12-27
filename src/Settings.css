@@ -1474,6 +1474,77 @@ input:checked + .slider:before {
 	color: var(--bloom-text-muted);
 }
 
+/* Per-display behavior overrides */
+.behavior-overrides-panel {
+	padding-top: 4px;
+}
+
+.behavior-override-list {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.behavior-override-row {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	flex-wrap: wrap;
+	padding: 9px 10px 9px 11px;
+	border-radius: 10px;
+	border: 1px solid var(--bloom-border, rgba(255, 255, 255, 0.08));
+	background: var(--bloom-group-bg, rgba(255, 255, 255, 0.04));
+}
+
+.behavior-override-row .monitor-card-info {
+	flex: 1 1 140px;
+}
+
+.behavior-override-row .settings-select {
+	width: 150px;
+	min-width: 0;
+	max-width: 100%;
+	margin-left: auto;
+}
+
+.settings-ghost-button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-height: 30px;
+	padding: 5px 10px;
+	border-radius: 8px;
+	border: 1px solid var(--bloom-border, rgba(255, 255, 255, 0.08));
+	background: transparent;
+	color: var(--bloom-text-muted);
+	font: inherit;
+	font-size: 11px;
+	font-weight: 600;
+	line-height: 1.2;
+	cursor: pointer;
+	flex-shrink: 0;
+	transition:
+		background 0.15s ease,
+		border-color 0.15s ease,
+		color 0.15s ease;
+}
+
+.settings-ghost-button:hover {
+	background: color-mix(in srgb, var(--bloom-text) 7%, transparent);
+	border-color: color-mix(in srgb, var(--bloom-text) 20%, transparent);
+	color: var(--bloom-text);
+}
+
+.settings-ghost-button:focus-visible {
+	outline: none;
+	border-color: color-mix(in srgb, var(--bloom-text) 44%, var(--bloom-border));
+	box-shadow: 0 0 0 3px color-mix(in srgb, var(--bloom-text) 11%, transparent);
+}
+
+.light-mode .behavior-override-row {
+	background: rgba(0, 0, 0, 0.025);
+}
+
 .setting-item.action {
 	cursor: pointer;
 	transition: background 0.2s;

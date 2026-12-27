@@ -286,6 +286,9 @@ function SettingsApp() {
 							setNotchMonitorsValue={settings.setNotchMonitorsValue}
 							notchMonitorIds={settings.notchMonitorIds}
 							toggleNotchMonitorId={settings.toggleNotchMonitorId}
+							notchMonitorModes={settings.notchMonitorModes}
+							setNotchMonitorMode={settings.setNotchMonitorMode}
+							resetNotchMonitorModes={settings.resetNotchMonitorModes}
 							notchMediaAllDisplays={settings.notchMediaAllDisplays}
 							toggleNotchMediaAllDisplays={settings.toggleNotchMediaAllDisplays}
 							calendarMondayFirst={settings.calendarMondayFirst}
@@ -349,6 +352,9 @@ function SettingsApp() {
 							setDockMonitorsValue={settings.setDockMonitorsValue}
 							dockMonitorIds={settings.dockMonitorIds}
 							toggleDockMonitorId={settings.toggleDockMonitorId}
+							dockMonitorModes={settings.dockMonitorModes}
+							setDockMonitorMode={settings.setDockMonitorMode}
+							resetDockMonitorModes={settings.resetDockMonitorModes}
 							dockPerMonitorApps={settings.dockPerMonitorApps}
 							toggleDockPerMonitorApps={settings.toggleDockPerMonitorApps}
 							dockShowHiddenIcons={settings.dockShowHiddenIcons}

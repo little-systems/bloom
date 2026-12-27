@@ -45,6 +45,8 @@ use crate::utils::*;
 
 unsafe extern "system" fn ctrl_handler(ctrl_type: u32) -> BOOL {
     if ctrl_type == CTRL_C_EVENT || ctrl_type == CTRL_BREAK_EVENT || ctrl_type == CTRL_CLOSE_EVENT {
+        SHUTTING_DOWN.store(true, Ordering::Relaxed);
+        crate::utils::release_recorded_appbars_native();
         set_taskbar_visibility(true, true);
         NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
         set_native_osd_suppressed(false);
@@ -54,13 +56,24 @@ unsafe extern "system" fn ctrl_handler(ctrl_type: u32) -> BOOL {
 
 fn main() {
     let mut args = std::env::args_os();
-    if args.nth(1).as_deref() == Some(std::ffi::OsStr::new("--taskbar-watchdog")) {
-        if let (Some(pid), Some(marker)) = (args.next(), args.next()) {
-            if let Ok(pid) = pid.to_string_lossy().parse::<u32>() {
-                utils::run_taskbar_watchdog(pid, marker.into());
+    match args.nth(1).as_deref() {
+        Some(mode) if mode == std::ffi::OsStr::new("--taskbar-watchdog") => {
+            if let (Some(pid), Some(marker)) = (args.next(), args.next()) {
+                if let Ok(pid) = pid.to_string_lossy().parse::<u32>() {
+                    utils::run_taskbar_watchdog(pid, marker.into());
+                }
             }
+            return;
         }
-        return;
+        Some(mode) if mode == std::ffi::OsStr::new("--watchdog-spawner") => {
+            if let (Some(pid), Some(marker)) = (args.next(), args.next()) {
+                if let Ok(pid) = pid.to_string_lossy().parse::<u32>() {
+                    utils::spawn_detached_watchdog(pid, marker.into());
+                }
+            }
+            return;
+        }
+        _ => {}
     }
     unsafe {
         let _ = SetConsoleCtrlHandler(Some(ctrl_handler), true);
@@ -276,6 +289,12 @@ fn main() {
                 crate::diagnostics::record("onboarding_state", &error);
             }
             init_taskbar_marker(app.handle());
+            // Always keep a detached watchdog alive for the whole session so a
+            // force-killed Bloom still releases AppBars and restores the taskbar.
+            let _ = start_taskbar_watchdog();
+            // Remove stale AppBar reservations from a previous process that
+            // exited without unregistering them (crash, dev rebuild, taskkill).
+            crate::utils::recover_stale_appbars();
             // Populate the settings cache before anything else: a webview can
             // invoke save_setting as soon as it loads, which happens before the
             // rest of this hook runs.
@@ -444,9 +463,10 @@ fn main() {
         })
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
-    app.run(|_, event| {
+    app.run(|app_handle, event| {
         if let tauri::RunEvent::Exit = event {
-            diagnostics::record("exit", "restoring native taskbar");
+            diagnostics::record("exit", "releasing AppBars and restoring native taskbar");
+            crate::commands::release_appbars(app_handle);
             set_taskbar_visibility(true, true);
             NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
             set_native_osd_suppressed(false);
