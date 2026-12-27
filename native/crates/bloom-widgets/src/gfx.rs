@@ -6,6 +6,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use windows::core::*;
 use windows::Foundation::Size;
@@ -168,5 +169,30 @@ impl Layer {
             interop.EndDraw()?;
             Ok(())
         }
+    }
+
+    /// Animates the layer's Opacity (compositor-side, off the CPU).
+    pub fn fade(
+        &self,
+        from: Option<f32>,
+        to: f32,
+        duration: Duration,
+        delay: Duration,
+    ) -> Result<()> {
+        let visual: windows::UI::Composition::Visual = self.visual.cast()?;
+        let compositor = visual.Compositor()?;
+        let animation = compositor.CreateScalarKeyFrameAnimation()?;
+        if let Some(from) = from {
+            animation.InsertKeyFrame(0.0, from)?;
+        }
+        animation.InsertKeyFrame(1.0, to)?;
+        animation.SetDuration(crate::glass::span(duration))?;
+        if !delay.is_zero() {
+            animation.SetDelayTime(crate::glass::span(delay))?;
+            animation.SetDelayBehavior(
+                windows::UI::Composition::AnimationDelayBehavior::SetInitialValueBeforeDelay,
+            )?;
+        }
+        visual.StartAnimation(&windows::core::HSTRING::from("Opacity"), &animation)
     }
 }

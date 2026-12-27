@@ -286,11 +286,7 @@ fn main() {
             quick_toggles::set_keep_awake,
             widgets::widgets_status,
             widgets::widgets_open_gallery,
-            widgets::widgets_close_gallery,
-            widgets::widgets_add,
-            widgets::widgets_remove,
-            widgets::widgets_set_size,
-            widgets::widgets_reset_layout
+            widgets::widgets_close_gallery
         ])
         .setup(|app| {
             if let Err(error) = onboarding::initialize(app.handle()) {

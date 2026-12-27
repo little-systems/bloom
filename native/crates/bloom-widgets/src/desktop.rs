@@ -2,18 +2,20 @@
 
 use std::ffi::c_void;
 
-use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, POINT};
+use windows::core::{w, BOOL, PCWSTR};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
     CombineRgn, CreateRectRgn, DeleteObject, GetMonitorInfoW, MonitorFromPoint, SetWindowRgn,
     MONITORINFO, MONITOR_DEFAULTTOPRIMARY, RGN_OR,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetWindow, GetWindowLongPtrW,
-    IsWindowVisible, RegisterClassExW, SetWindowLongPtrW, SetWindowPos, CS_HREDRAW, CS_VREDRAW,
-    GWLP_USERDATA, GW_HWNDPREV, HWND_TOP, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOOWNERZORDER, SWP_NOSIZE, WNDCLASSEXW, WNDPROC,
+    EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetShellWindow, GetWindow,
+    GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic,
+    IsWindow, IsWindowVisible, LoadCursorW, RegisterClassExW, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, GWL_EXSTYLE, GW_HWNDPREV, HWND_TOP,
+    HWND_TOPMOST, IDC_ARROW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+    SW_MINIMIZE, SW_RESTORE, WNDCLASSEXW, WNDPROC, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 
 use crate::geometry::{DisplayMetrics, Rect};
@@ -63,6 +65,7 @@ pub fn register_class(
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: proc,
             hInstance: instance,
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
             lpszClassName: name,
             ..Default::default()
         };
@@ -213,4 +216,83 @@ pub fn store_window_pointer(hwnd: HWND, pointer: *const c_void) {
 
 pub fn load_window_pointer(hwnd: HWND) -> *const c_void {
     unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const c_void }
+}
+
+struct EditModeScan {
+    handles: Vec<isize>,
+    own_pid: u32,
+    shell: HWND,
+}
+
+unsafe extern "system" fn minimize_normal_window(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    let scan = &mut *(lparam.0 as *mut EditModeScan);
+    if hwnd == scan.shell || !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+        return BOOL(1);
+    }
+    let mut pid = 0u32;
+    GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    if pid == scan.own_pid {
+        return BOOL(1);
+    }
+    let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+    if ex_style & WS_EX_TOOLWINDOW.0 != 0
+        || (ex_style & WS_EX_APPWINDOW.0 == 0 && GetWindowTextLengthW(hwnd) == 0)
+    {
+        return BOOL(1);
+    }
+    let mut class = [0u16; 64];
+    let len = GetClassNameW(hwnd, &mut class);
+    let class_name = String::from_utf16_lossy(&class[..len.max(0) as usize]);
+    if matches!(
+        class_name.as_str(),
+        "Progman"
+            | "WorkerW"
+            | "Shell_TrayWnd"
+            | "Shell_SecondaryTrayWnd"
+            | "Windows.UI.Core.CoreWindow"
+    ) {
+        return BOOL(1);
+    }
+    let mut rect = RECT::default();
+    if GetWindowRect(hwnd, &mut rect).is_err()
+        || rect.right - rect.left < 80
+        || rect.bottom - rect.top < 80
+    {
+        return BOOL(1);
+    }
+    // Minimize only ordinary visible app windows; restore exactly these handles when Done closes
+    // edit mode, so the user's previous window layout comes back deterministically.
+    if ShowWindow(hwnd, SW_MINIMIZE).as_bool() {
+        scan.handles.push(hwnd.0 as isize);
+    }
+    BOOL(1)
+}
+
+/// Shows the desktop for widget edit mode by minimizing ordinary app windows. Returns the handles
+/// that were minimized; pass them to [`restore_windows_after_edit_mode`] on Done.
+pub fn minimize_windows_for_edit_mode() -> Vec<isize> {
+    let mut scan = EditModeScan {
+        handles: Vec::new(),
+        own_pid: std::process::id(),
+        shell: unsafe { GetShellWindow() },
+    };
+    unsafe {
+        let _ = EnumWindows(
+            Some(minimize_normal_window),
+            LPARAM(&mut scan as *mut EditModeScan as isize),
+        );
+    }
+    scan.handles
+}
+
+/// Restores windows minimized when edit mode started, provided they are still minimized.
+pub fn restore_windows_after_edit_mode(handles: &[isize]) {
+    for raw in handles {
+        let hwnd = HWND(*raw as *mut std::ffi::c_void);
+        unsafe {
+            if IsWindow(Some(hwnd)).as_bool() && IsIconic(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+            }
+        }
+    }
 }

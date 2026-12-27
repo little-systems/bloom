@@ -1,16 +1,18 @@
-//! Placement math: normalized layout coordinates <-> physical pixels, the 20-DIP layout grid,
-//! edge snapping and hit boxes. Pure functions, independent of Win32 and DirectComposition.
+//! Slot-grid placement math: widgets live in small grid slots on the display's work area with a
+//! 12-DIP minimum gap between them. Dragging is continuous in pixels; on drop the nearest free
+//! slot to the dropped footprint wins. Pure functions, independent of Win32/DirectComposition.
 
-use crate::layout::{Edge, Placement, WidgetKind, WidgetSize};
+use crate::layout::{Placement, WidgetKind, WidgetSize};
 
-/// Both widget footprints are 200 DIPs tall; tiles are wide, squares are square.
-pub const TILE_WIDTH_DIP: f32 = 360.0;
+/// Both widget footprints are 200 DIPs tall; a tile is exactly two squares plus the gap so two
+/// adjacent squares line up flush beneath one tile.
 pub const SQUARE_SIDE_DIP: f32 = 200.0;
 pub const WIDGET_HEIGHT_DIP: f32 = 200.0;
-/// Widget positions are quantized to this grid, measured from the display work-area origin.
-pub const GRID_DIP: f32 = 20.0;
-/// Edge attraction threshold in DIPs.
-pub const SNAP_DIP: f32 = 24.0;
+/// Minimum gap between two widget footprints, macOS-style breathing room.
+pub const GAP_DIP: f32 = 12.0;
+pub const TILE_WIDTH_DIP: f32 = SQUARE_SIDE_DIP * 2.0 + GAP_DIP;
+/// Widget top-left slots are quantized to this grid, measured from the work-area origin.
+pub const GRID_DIP: f32 = 4.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {
@@ -98,6 +100,11 @@ impl DisplayMetrics {
     pub fn grid_px(self) -> f32 {
         (GRID_DIP * self.scale).max(1.0)
     }
+
+    /// Physical pixels of the consistent gap between widgets.
+    pub fn gap_px(self) -> f32 {
+        (GAP_DIP * self.scale).max(1.0)
+    }
 }
 
 /// Widget footprint in DIPs. Both kinds share the tile/square footprints for now; the kind
@@ -109,7 +116,7 @@ pub fn widget_size_dip(_kind: WidgetKind, size: WidgetSize) -> (f32, f32) {
     }
 }
 
-/// Physical size of a widget on `display` (rounded outwards so no painted edge is clipped).
+/// Physical size of a widget on `display`.
 pub fn widget_size_px(display: DisplayMetrics, kind: WidgetKind, size: WidgetSize) -> (f32, f32) {
     let (w, h) = widget_size_dip(kind, size);
     ((w * display.scale).round(), (h * display.scale).round())
@@ -123,12 +130,7 @@ fn clamp_finite(value: f32, low: f32, high: f32) -> f32 {
     }
 }
 
-fn snap_to_grid(value: f32, origin: f32, grid: f32, low: f32, high: f32) -> f32 {
-    let snapped = origin + ((value - origin) / grid).round() * grid;
-    snapped.clamp(low, high)
-}
-
-/// Top-left of a widget in host-window client pixels.
+/// Top-left of a widget in host-window client pixels from its stored normalized placement.
 pub fn widget_rect_px(
     display: DisplayMetrics,
     kind: WidgetKind,
@@ -139,71 +141,139 @@ pub fn widget_rect_px(
     let (w, h) = widget_size_px(display, kind, size);
     let x_range = (work.w - w).max(0.0);
     let y_range = (work.h - h).max(0.0);
-    match placement.clone().normalized() {
-        Placement::Floating { x, y } => Rect::new(work.x + x * x_range, work.y + y * y_range, w, h),
-        Placement::Edge { edge, offset } => match edge {
-            Edge::Left => Rect::new(work.x, work.y + offset * y_range, w, h),
-            Edge::Right => Rect::new(work.x + x_range, work.y + offset * y_range, w, h),
-            Edge::Top => Rect::new(work.x + offset * x_range, work.y, w, h),
-            Edge::Bottom => Rect::new(work.x + offset * x_range, work.y + y_range, w, h),
-        },
-    }
+    let Placement::Floating { x, y } = placement.clone().normalized();
+    Rect::new(work.x + x * x_range, work.y + y * y_range, w, h)
 }
 
-/// Converts a raw drag/drop top-left (host-window client pixels) into a placement.
-///
-/// The top-left is always quantized to the display's 20-DIP grid, clamped to the work area, and
-/// then snapped to the nearest screen edge when within `snap_px` (pass `0.0` for live drag
-/// previews, `SNAP_DIP * scale` on release/drop). Edge placements keep the along-edge position on
-/// the same grid.
-pub fn placement_from_px(
+/// Highest valid grid slot column/row for a footprint inside the work area.
+pub fn max_slot(display: DisplayMetrics, kind: WidgetKind, size: WidgetSize) -> (usize, usize) {
+    let work = display.work_rect();
+    let (w, h) = widget_size_px(display, kind, size);
+    let grid = display.grid_px();
+    let cols = ((work.w - w).max(0.0) / grid).floor() as usize;
+    let rows = ((work.h - h).max(0.0) / grid).floor() as usize;
+    (cols, rows)
+}
+
+/// Rectangle of a grid slot. Slots with the same column line up vertically; slots with the same
+/// row line up horizontally.
+pub fn slot_rect(
+    display: DisplayMetrics,
+    kind: WidgetKind,
+    size: WidgetSize,
+    col: usize,
+    row: usize,
+) -> Rect {
+    let work = display.work_rect();
+    let (w, h) = widget_size_px(display, kind, size);
+    let grid = display.grid_px();
+    let (max_col, max_row) = max_slot(display, kind, size);
+    let col = col.min(max_col) as f32;
+    let row = row.min(max_row) as f32;
+    Rect::new(work.x + col * grid, work.y + row * grid, w, h)
+}
+
+/// Normalized placement for a grid slot.
+pub fn slot_placement(
+    display: DisplayMetrics,
+    kind: WidgetKind,
+    size: WidgetSize,
+    col: usize,
+    row: usize,
+) -> Placement {
+    let rect = slot_rect(display, kind, size, col, row);
+    let work = display.work_rect();
+    let x_range = (work.w - rect.w).max(1.0);
+    let y_range = (work.h - rect.h).max(1.0);
+    Placement::floating((rect.x - work.x) / x_range, (rect.y - work.y) / y_range)
+}
+
+/// Top-left for a free drag preview: continuous pixels clamped inside the work area (no snapping).
+pub fn free_drag_rect(
     display: DisplayMetrics,
     kind: WidgetKind,
     size: WidgetSize,
     raw_x: f32,
     raw_y: f32,
-    snap_px: f32,
-) -> Placement {
+) -> Rect {
     let work = display.work_rect();
     let (w, h) = widget_size_px(display, kind, size);
-    let x_range = (work.w - w).max(1.0);
-    let y_range = (work.h - h).max(1.0);
-    let grid = display.grid_px();
-    let x_min = work.x;
-    let x_max = work.x + x_range;
-    let y_min = work.y;
-    let y_max = work.y + y_range;
-    let raw_x = clamp_finite(raw_x, x_min, x_max);
-    let raw_y = clamp_finite(raw_y, y_min, y_max);
-    let x = snap_to_grid(raw_x, work.x, grid, x_min, x_max);
-    let y = snap_to_grid(raw_y, work.y, grid, y_min, y_max);
-
-    let left = x - x_min;
-    let right = x_max - x;
-    let top = y - y_min;
-    let bottom = y_max - y;
-    let nearest = [
-        (left, Edge::Left),
-        (right, Edge::Right),
-        (top, Edge::Top),
-        (bottom, Edge::Bottom),
-    ]
-    .into_iter()
-    .min_by(|a, b| a.0.total_cmp(&b.0));
-    if let Some((distance, edge)) = nearest {
-        if snap_px.is_finite() && snap_px > 0.0 && distance <= snap_px {
-            let offset = match edge {
-                Edge::Left | Edge::Right => (y - work.y) / y_range,
-                Edge::Top | Edge::Bottom => (x - work.x) / x_range,
-            };
-            return Placement::edge(edge, offset);
-        }
-    }
-    Placement::floating((x - work.x) / x_range, (y - work.y) / y_range)
+    let x = clamp_finite(raw_x, work.x, work.x + (work.w - w).max(0.0));
+    let y = clamp_finite(raw_y, work.y, work.y + (work.h - h).max(0.0));
+    Rect::new(x, y, w, h)
 }
 
-/// Top-left for a newly added widget when it is not dropped at a specific point. The host
-/// quantizes the result through [`placement_from_px`] before saving.
+/// Nearest grid slot to a target footprint, ignoring other widgets.
+fn nearest_slot_ignoring_others(
+    display: DisplayMetrics,
+    kind: WidgetKind,
+    size: WidgetSize,
+    target: Rect,
+) -> (usize, usize) {
+    let work = display.work_rect();
+    let grid = display.grid_px();
+    let (max_col, max_row) = max_slot(display, kind, size);
+    let col = ((target.x - work.x) / grid)
+        .round()
+        .clamp(0.0, max_col as f32) as usize;
+    let row = ((target.y - work.y) / grid)
+        .round()
+        .clamp(0.0, max_row as f32) as usize;
+    (col, row)
+}
+
+/// Moves a placement to the nearest grid slot, ignoring other widgets.
+pub fn quantize_placement(
+    display: DisplayMetrics,
+    kind: WidgetKind,
+    size: WidgetSize,
+    placement: &Placement,
+) -> Placement {
+    let target = widget_rect_px(display, kind, size, placement);
+    let (col, row) = nearest_slot_ignoring_others(display, kind, size, target);
+    slot_placement(display, kind, size, col, row)
+}
+
+/// True when two widget footprints are closer than `gap` on both axes (they touch or overlap).
+pub fn rects_conflict(a: Rect, b: Rect, gap: f32) -> bool {
+    !(a.right() + gap <= b.x
+        || b.right() + gap <= a.x
+        || a.bottom() + gap <= b.y
+        || b.bottom() + gap <= a.y)
+}
+
+/// Finds the free grid slot closest to `target`'s top-left corner. A slot is valid when it fits in
+/// the work area and keeps at least the 12-DIP gap from every rectangle in `others`. Ties resolve
+/// to the top-most then left-most slot.
+pub fn nearest_free_slot(
+    display: DisplayMetrics,
+    kind: WidgetKind,
+    size: WidgetSize,
+    target: Rect,
+    others: &[Rect],
+) -> Option<(usize, usize)> {
+    let (max_col, max_row) = max_slot(display, kind, size);
+    let gap = display.gap_px();
+    let mut best: Option<((f32, usize, usize), usize, usize)> = None;
+    for row in 0..=max_row {
+        for col in 0..=max_col {
+            let rect = slot_rect(display, kind, size, col, row);
+            if others.iter().any(|other| rects_conflict(rect, *other, gap)) {
+                continue;
+            }
+            let dx = rect.x - target.x;
+            let dy = rect.y - target.y;
+            let key = ((dx * dx + dy * dy), row, col);
+            if best.as_ref().is_none_or(|(best_key, _, _)| key < *best_key) {
+                best = Some((key, col, row));
+            }
+        }
+    }
+    best.map(|(_, col, row)| (col, row))
+}
+
+/// Top-left for a newly added widget when it is not dropped at a specific point. The host resolves
+/// the result through [`nearest_free_slot`].
 pub fn default_new_position(index: usize) -> Placement {
     let slot = (index % 4) as f32;
     Placement::floating(0.58 + slot * 0.06, 0.18 + slot * 0.07)
@@ -214,7 +284,7 @@ mod tests {
     use super::*;
 
     fn display() -> DisplayMetrics {
-        // 1920x1080 at 125% with a 48 px taskbar at the bottom. Grid = 25 px.
+        // 1920x1080 at 125% with a 48 px taskbar at the bottom. Grid = 5 px, gap = 15 px.
         DisplayMetrics::new(0, 0, 1920, 1080, 0, 0, 1920, 1032, 1.25)
     }
 
@@ -222,20 +292,28 @@ mod tests {
     fn tile_and_square_footprints_share_a_height() {
         assert_eq!(
             widget_size_dip(WidgetKind::Clock, WidgetSize::Tile),
-            (360.0, 200.0)
+            (412.0, 200.0)
         );
         assert_eq!(
             widget_size_dip(WidgetKind::Clock, WidgetSize::Square),
             (200.0, 200.0)
         );
         assert_eq!(
-            widget_size_dip(WidgetKind::Calendar, WidgetSize::Tile),
-            (360.0, 200.0)
-        );
-        assert_eq!(
             widget_size_px(display(), WidgetKind::Clock, WidgetSize::Square),
             (250.0, 250.0)
         );
+    }
+
+    #[test]
+    fn tile_spans_two_adjacent_squares_and_their_gap() {
+        let d = display();
+        let first = slot_rect(d, WidgetKind::Clock, WidgetSize::Square, 40, 20);
+        let second = slot_rect(d, WidgetKind::Clock, WidgetSize::Square, 40 + 53, 20);
+        let tile = slot_rect(d, WidgetKind::Clock, WidgetSize::Tile, 40, 20);
+        assert_eq!(second.x - first.right(), d.gap_px());
+        assert_eq!(tile.x, first.x);
+        assert_eq!(tile.right(), second.right());
+        assert!(!rects_conflict(first, second, d.gap_px()));
     }
 
     #[test]
@@ -255,87 +333,109 @@ mod tests {
         );
         assert_eq!((left.x, left.y), (0.0, 0.0));
         assert_eq!((right.right(), right.bottom()), (1920.0, 1032.0));
-        assert_eq!((right.w, right.h), (450.0, 250.0));
+        assert_eq!((right.w, right.h), (515.0, 250.0));
     }
 
     #[test]
-    fn edges_place_flush_and_offsets_span_the_other_axis() {
+    fn slots_are_grid_aligned_and_round_trip_through_normalized_placement() {
         let d = display();
-        let right_mid = widget_rect_px(
-            d,
-            WidgetKind::Clock,
-            WidgetSize::Tile,
-            &Placement::edge(Edge::Right, 0.5),
-        );
-        assert_eq!(right_mid.right(), 1920.0);
-        assert!((right_mid.y - (1032.0 - 250.0) / 2.0).abs() < 0.01);
-        let bottom_end = widget_rect_px(
+        let rect = slot_rect(d, WidgetKind::Calendar, WidgetSize::Tile, 54, 2);
+        assert_eq!((rect.x, rect.y), (270.0, 10.0));
+        assert_eq!((rect.w, rect.h), (515.0, 250.0));
+        let placement = slot_placement(d, WidgetKind::Calendar, WidgetSize::Tile, 54, 2);
+        let round_trip = widget_rect_px(d, WidgetKind::Calendar, WidgetSize::Tile, &placement);
+        assert!((round_trip.x - rect.x).abs() < 0.01);
+        assert!((round_trip.y - rect.y).abs() < 0.01);
+        let quantized = quantize_placement(d, WidgetKind::Calendar, WidgetSize::Tile, &placement);
+        assert_eq!(quantized, placement);
+    }
+
+    #[test]
+    fn free_drag_moves_continuously_without_snapping() {
+        let d = display();
+        let rect = free_drag_rect(d, WidgetKind::Clock, WidgetSize::Square, 612.0, 318.0);
+        assert_eq!((rect.x, rect.y), (612.0, 318.0));
+        let clamped = free_drag_rect(d, WidgetKind::Clock, WidgetSize::Square, 5000.0, -40.0);
+        assert_eq!((clamped.x, clamped.y), (1670.0, 0.0));
+    }
+
+    #[test]
+    fn nearest_free_slot_never_overlaps_and_keeps_the_gap() {
+        let d = display();
+        // One tile at slot (54, 2): x 270..785, y 10..260.
+        let existing = slot_rect(d, WidgetKind::Calendar, WidgetSize::Tile, 54, 2);
+        // Dropping another tile right on top of it resolves just below it, with a full 15 px gap.
+        let target = free_drag_rect(d, WidgetKind::Calendar, WidgetSize::Tile, 280.0, 20.0);
+        let (col, row) = nearest_free_slot(
             d,
             WidgetKind::Calendar,
             WidgetSize::Tile,
-            &Placement::edge(Edge::Bottom, 1.0),
-        );
-        assert_eq!(bottom_end.bottom(), 1032.0);
-        assert_eq!(bottom_end.right(), 1920.0);
-        assert_eq!((bottom_end.w, bottom_end.h), (450.0, 250.0));
+            target,
+            &[existing],
+        )
+        .expect("a free slot exists");
+        let placed = slot_rect(d, WidgetKind::Calendar, WidgetSize::Tile, col, row);
+        assert_eq!((col, row), (56, 55));
+        assert_eq!(placed.y, 275.0);
+        assert_eq!(placed.y - existing.bottom(), d.gap_px());
+        assert!(!rects_conflict(placed, existing, d.gap_px()));
     }
 
     #[test]
-    fn dropping_snaps_to_the_grid_and_nearby_edges() {
-        let d = display();
-        // Raw y = 400 is already on the 25 px grid. x = 1460 snaps to 1450, 20 px from the right
-        // edge, which is inside the 30 px (24 DIP) edge threshold.
-        let placement =
-            placement_from_px(d, WidgetKind::Clock, WidgetSize::Tile, 1460.0, 400.0, 30.0);
-        let expected_offset = 400.0 / (1032.0 - 250.0);
-        match placement {
-            Placement::Edge { edge, offset } => {
-                assert_eq!(edge, Edge::Right);
-                assert!((offset - expected_offset).abs() < 1e-5);
-            }
-            other => panic!("expected right edge, got {other:?}"),
-        }
+    fn nearest_free_slot_keeps_the_gap_beside_a_neighbor() {
+        // Shallow work area so there is no closer free slot below the existing widget.
+        let d = DisplayMetrics::new(0, 0, 1920, 400, 0, 0, 1920, 350, 1.25);
+        let existing = slot_rect(d, WidgetKind::Clock, WidgetSize::Square, 100, 0); // x 500..750
+                                                                                    // A footprint touching its left side must land left of the gap (col 47, x=235).
+        let target = free_drag_rect(d, WidgetKind::Clock, WidgetSize::Square, 450.0, 0.0);
+        let (col, row) = nearest_free_slot(
+            d,
+            WidgetKind::Clock,
+            WidgetSize::Square,
+            target,
+            &[existing],
+        )
+        .expect("a free slot exists");
+        let placed = slot_rect(d, WidgetKind::Clock, WidgetSize::Square, col, row);
+        assert_eq!((col, row), (47, 0));
+        assert_eq!(existing.x - placed.right(), d.gap_px());
+        assert!(!rects_conflict(placed, existing, d.gap_px()));
+    }
 
-        // Mid-screen drop quantizes 612 -> 600 and 318 -> 325 on a 25 px grid.
-        let mid = placement_from_px(d, WidgetKind::Clock, WidgetSize::Tile, 612.0, 318.0, 30.0);
-        let rect = widget_rect_px(d, WidgetKind::Clock, WidgetSize::Tile, &mid);
-        assert_eq!((rect.x, rect.y), (600.0, 325.0));
-        assert!(matches!(mid, Placement::Floating { .. }));
+    #[test]
+    fn conflict_check_respects_gap_on_either_axis() {
+        let a = Rect::new(100.0, 100.0, 200.0, 200.0);
+        let touching = Rect::new(300.0, 100.0, 200.0, 200.0);
+        assert!(rects_conflict(a, touching, 25.0));
+        let gap_ok = Rect::new(325.0, 100.0, 200.0, 200.0);
+        assert!(!rects_conflict(a, gap_ok, 25.0));
+        let diagonal_ok = Rect::new(325.0, 325.0, 200.0, 200.0);
+        assert!(!rects_conflict(a, diagonal_ok, 25.0));
     }
 
     #[test]
     fn grid_scale_follows_monitor_dpi() {
         let d = DisplayMetrics::new(0, 0, 1920, 1080, 0, 0, 1920, 1040, 1.0);
-        let p = placement_from_px(d, WidgetKind::Clock, WidgetSize::Square, 612.0, 318.0, 0.0);
-        let rect = widget_rect_px(d, WidgetKind::Clock, WidgetSize::Square, &p);
-        assert_eq!((rect.x, rect.y), (620.0, 320.0));
+        let rect = slot_rect(d, WidgetKind::Clock, WidgetSize::Square, 31, 16);
+        assert_eq!((rect.x, rect.y), (124.0, 64.0));
+        assert_eq!(d.gap_px(), 12.0);
     }
 
     #[test]
-    fn dragging_outside_is_clamped_inside_the_work_area() {
-        let d = display();
-        let p = placement_from_px(d, WidgetKind::Clock, WidgetSize::Tile, 5000.0, -400.0, 0.0);
-        assert_eq!(p, Placement::Floating { x: 1.0, y: 0.0 });
-        let rect = widget_rect_px(d, WidgetKind::Clock, WidgetSize::Tile, &p);
-        assert_eq!(rect.right(), 1920.0);
-        assert_eq!(rect.y, 0.0);
-    }
-
-    #[test]
-    fn edge_placements_stay_on_the_grid_after_round_trip() {
-        let d = display();
-        let snapped =
-            placement_from_px(d, WidgetKind::Clock, WidgetSize::Square, 20.0, 317.0, 30.0);
-        assert!(matches!(
-            snapped,
-            Placement::Edge {
-                edge: Edge::Left,
-                ..
-            }
-        ));
-        let rect = widget_rect_px(d, WidgetKind::Clock, WidgetSize::Square, &snapped);
-        assert_eq!(rect.x, 0.0);
-        assert_eq!(rect.y % d.grid_px(), 0.0);
+    fn no_slot_is_returned_when_the_work_area_is_full() {
+        let d = DisplayMetrics::new(0, 0, 400, 200, 0, 0, 400, 200, 1.0);
+        let existing = Rect::new(0.0, 0.0, 400.0, 200.0);
+        let target = Rect::new(0.0, 0.0, 200.0, 200.0);
+        assert_eq!(
+            nearest_free_slot(
+                d,
+                WidgetKind::Clock,
+                WidgetSize::Square,
+                target,
+                &[existing]
+            ),
+            None
+        );
     }
 
     #[test]

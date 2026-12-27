@@ -18,8 +18,8 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Mutex, OnceLock};
 
 use bloom_widgets::{
-    WidgetEvent, WidgetKind, WidgetLayout, WidgetSettings, WidgetSize, WidgetsHandle,
-    WidgetsStatus, ENABLED_KEY, LAYOUT_KEY,
+    WidgetEvent, WidgetLayout, WidgetSettings, WidgetsHandle, WidgetsStatus, ENABLED_KEY,
+    LAYOUT_KEY,
 };
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Listener};
@@ -278,34 +278,24 @@ pub fn widgets_status() -> WidgetsStatus {
     widgets_status_impl()
 }
 
+/// Shows the desktop and opens the native widget library (desktop edit mode). Enables desktop
+/// widgets first when they were off, so the Settings button and dock menu entry always work.
 #[tauri::command]
-pub fn widgets_open_gallery() -> Result<(), String> {
+pub fn widgets_open_gallery(app: AppHandle) -> Result<(), String> {
+    if !widgets_enabled(&app) {
+        crate::commands::save_setting(
+            app.clone(),
+            ENABLED_KEY.to_string(),
+            Value::String("true".to_string()),
+        )?;
+        // The settings-changed listener normally starts the host synchronously; call sync again so
+        // this command does not depend on listener delivery order.
+        sync_from_settings(&app);
+    }
     with_host(|handle| handle.send(bloom_widgets::Command::OpenGallery))
 }
 
 #[tauri::command]
 pub fn widgets_close_gallery() -> Result<(), String> {
     with_host(|handle| handle.send(bloom_widgets::Command::CloseGallery))
-}
-
-#[tauri::command]
-pub fn widgets_add(kind: String) -> Result<(), String> {
-    let kind = WidgetKind::parse(&kind).ok_or_else(|| format!("Unknown widget kind: {kind}"))?;
-    with_host(|handle| handle.send(bloom_widgets::Command::AddWidget { kind }))
-}
-
-#[tauri::command]
-pub fn widgets_remove(id: String) -> Result<(), String> {
-    with_host(|handle| handle.send(bloom_widgets::Command::RemoveWidget { id }))
-}
-
-#[tauri::command]
-pub fn widgets_set_size(id: String, size: String) -> Result<(), String> {
-    let size = WidgetSize::parse(&size).ok_or_else(|| format!("Unknown widget size: {size}"))?;
-    with_host(|handle| handle.send(bloom_widgets::Command::SetWidgetSize { id, size }))
-}
-
-#[tauri::command]
-pub fn widgets_reset_layout() -> Result<(), String> {
-    with_host(|handle| handle.send(bloom_widgets::Command::ResetLayout))
 }

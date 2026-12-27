@@ -1,4 +1,4 @@
-//! Clock widget painter for the square (200×200) and tile (360×200) footprints. Minimal: time and
+//! Clock widget painter for the square (200×200) and tile (412×200) footprints. Minimal: time and
 //! date only, on Bloom's flat surface colour.
 
 use windows::Win32::Graphics::Direct2D::ID2D1DeviceContext;

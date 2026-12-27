@@ -1,5 +1,5 @@
-//! Native widget gallery painter and hit geometry. The gallery is a flat Bloom-styled drawer on the
-//! widget host's raised surface, so cards can be dragged straight onto the desktop.
+//! Native widget library painter and hit geometry: a flat Bloom-styled bottom drawer shown in
+//! desktop edit mode, where cards can be dragged straight onto the grid.
 
 use windows::Win32::Graphics::Direct2D::ID2D1DeviceContext;
 use windows::Win32::Graphics::DirectWrite::IDWriteFactory;
@@ -8,13 +8,11 @@ use crate::calendar::{format_clock, LocalTime, MONTHS, WEEKDAYS_SHORT_SUN0};
 use crate::geometry::Rect;
 use crate::gfx::Gfx;
 use crate::layout::WidgetKind;
-use crate::paint::{
-    calendar_icon, chevron, close_icon, fill_circle, fill_round, line, stroke_round, text, Align,
-};
+use crate::paint::{calendar_icon, chevron, fill_round, line, stroke_round, text, Align};
 use crate::settings::WidgetSettings;
 use crate::theme::Palette;
 
-pub const WIDTH: f32 = 336.0;
+pub const WIDTH: f32 = 492.0;
 pub const HEIGHT: f32 = 218.0;
 pub const CARD_W: f32 = 144.0;
 pub const CARD_H: f32 = 134.0;
@@ -24,6 +22,8 @@ pub const GHOST_W: f32 = 132.0;
 pub const GHOST_H: f32 = 88.0;
 
 const PAD: f32 = 18.0;
+const DONE_W: f32 = 54.0;
+const DONE_H: f32 = 24.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GalleryHit {
@@ -37,19 +37,20 @@ pub fn card_rect(kind: WidgetKind) -> Rect {
     let index = match kind {
         WidgetKind::Clock => 0.0,
         WidgetKind::Calendar => 1.0,
+        WidgetKind::Battery => 2.0,
     };
     Rect::new(PAD + index * (CARD_W + CARD_GAP), CARD_Y, CARD_W, CARD_H)
 }
 
-fn close_rect() -> Rect {
-    Rect::new(WIDTH - 34.0, 10.0, 24.0, 24.0)
+fn done_rect() -> Rect {
+    Rect::new(WIDTH - PAD - DONE_W, 12.0, DONE_W, DONE_H)
 }
 
 pub fn hit_gallery(x: f32, y: f32) -> GalleryHit {
     if x < 0.0 || y < 0.0 || x >= WIDTH || y >= HEIGHT {
         return GalleryHit::Outside;
     }
-    if close_rect().contains(x, y) {
+    if done_rect().contains(x, y) {
         return GalleryHit::Close;
     }
     for kind in WidgetKind::ALL {
@@ -60,6 +61,14 @@ pub fn hit_gallery(x: f32, y: f32) -> GalleryHit {
     GalleryHit::Panel
 }
 
+fn kind_label(kind: WidgetKind) -> &'static str {
+    match kind {
+        WidgetKind::Clock => "Clock",
+        WidgetKind::Calendar => "Calendar",
+        WidgetKind::Battery => "Battery",
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn paint_gallery(
     dc: &ID2D1DeviceContext,
@@ -68,7 +77,7 @@ pub fn paint_gallery(
     now: &LocalTime,
     settings: &WidgetSettings,
     hovered: Option<WidgetKind>,
-    close_hover: bool,
+    done_hover: bool,
 ) {
     let palette = Palette::from_settings(settings);
     text(
@@ -87,10 +96,10 @@ pub fn paint_gallery(
     text(
         dc,
         dw,
-        "Drag a widget onto the desktop",
+        "Drag widgets onto the desktop, then click Done",
         PAD,
         36.0,
-        270.0,
+        360.0,
         16.0,
         10.5,
         500,
@@ -98,24 +107,38 @@ pub fn paint_gallery(
         Align::Left,
     );
 
-    let close = close_rect();
-    if close_hover {
-        fill_circle(
-            dc,
-            close.x + close.w / 2.0,
-            close.y + close.h / 2.0,
-            12.0,
-            palette.ink(0.10),
-        );
-    }
-    close_icon(
+    let done = done_rect();
+    fill_round(
         dc,
-        gfx,
-        close.x + close.w / 2.0,
-        close.y + close.h / 2.0,
-        9.0,
-        1.8,
-        palette.ink(if close_hover { 0.95 } else { 0.58 }),
+        done.x,
+        done.y,
+        done.w,
+        done.h,
+        12.0,
+        palette.ink(if done_hover { 0.14 } else { 0.08 }),
+    );
+    stroke_round(
+        dc,
+        done.x,
+        done.y,
+        done.w,
+        done.h,
+        12.0,
+        1.0,
+        palette.ink(0.10),
+    );
+    text(
+        dc,
+        dw,
+        "Done",
+        done.x,
+        done.y,
+        done.w,
+        done.h,
+        10.5,
+        600,
+        palette.ink(if done_hover { 0.98 } else { 0.86 }),
+        Align::Center,
     );
 
     for kind in WidgetKind::ALL {
@@ -150,14 +173,10 @@ pub fn paint_gallery(
             1.0,
             palette.ink(0.08),
         );
-        let label = match kind {
-            WidgetKind::Clock => "Clock",
-            WidgetKind::Calendar => "Calendar",
-        };
         text(
             dc,
             dw,
-            label,
+            kind_label(kind),
             r.x + 14.0,
             r.y + 99.0,
             r.w - 28.0,
@@ -232,6 +251,38 @@ pub fn paint_gallery(
                     Align::Center,
                 );
             }
+            WidgetKind::Battery => {
+                text(
+                    dc,
+                    dw,
+                    "85%",
+                    r.x + 12.0,
+                    r.y + 17.0,
+                    r.w - 24.0,
+                    46.0,
+                    28.0,
+                    600,
+                    palette.ink(0.95),
+                    Align::Center,
+                );
+                let bar_x = r.x + 44.0;
+                let bar_y = r.y + 76.0;
+                fill_round(dc, bar_x, bar_y, 56.0, 5.0, 2.5, palette.ink(0.14));
+                fill_round(dc, bar_x, bar_y, 47.6, 5.0, 2.5, palette.ink(0.86));
+                text(
+                    dc,
+                    dw,
+                    "On battery",
+                    r.x + 8.0,
+                    r.y + 58.0,
+                    r.w - 16.0,
+                    18.0,
+                    9.5,
+                    500,
+                    palette.muted(),
+                    Align::Center,
+                );
+            }
         }
     }
 }
@@ -248,14 +299,10 @@ pub fn paint_ghost(
     let palette = Palette::from_settings(settings);
     fill_round(dc, 0.0, 0.0, GHOST_W, GHOST_H, 16.0, palette.bg.fade(0.96));
     stroke_round(dc, 0.0, 0.0, GHOST_W, GHOST_H, 16.0, 1.0, palette.ink(0.20));
-    let label = match kind {
-        WidgetKind::Clock => "Clock",
-        WidgetKind::Calendar => "Calendar",
-    };
     text(
         dc,
         dw,
-        label,
+        kind_label(kind),
         14.0,
         60.0,
         GHOST_W - 28.0,
@@ -295,6 +342,21 @@ pub fn paint_ghost(
                 palette.ink(0.55),
             );
         }
+        WidgetKind::Battery => {
+            text(
+                dc,
+                dw,
+                "85%",
+                14.0,
+                16.0,
+                GHOST_W - 28.0,
+                40.0,
+                26.0,
+                600,
+                palette.ink(0.95),
+                Align::Left,
+            );
+        }
     }
 }
 
@@ -303,19 +365,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn gallery_hits_match_card_rects() {
-        let clock = card_rect(WidgetKind::Clock);
-        assert_eq!(
-            hit_gallery(clock.x + 10.0, clock.y + 10.0),
-            GalleryHit::Card(WidgetKind::Clock)
-        );
-        let cal = card_rect(WidgetKind::Calendar);
-        assert_eq!(
-            hit_gallery(cal.x + cal.w - 2.0, cal.y + cal.h - 2.0),
-            GalleryHit::Card(WidgetKind::Calendar)
-        );
-        assert_eq!(hit_gallery(5.0, 5.0), GalleryHit::Panel);
-        assert_eq!(hit_gallery(WIDTH - 22.0, 22.0), GalleryHit::Close);
+    fn gallery_fits_three_cards_and_hits_them() {
+        assert_eq!(card_rect(WidgetKind::Battery).right() + PAD, WIDTH);
+        for kind in WidgetKind::ALL {
+            let r = card_rect(kind);
+            assert_eq!(hit_gallery(r.x + 10.0, r.y + 10.0), GalleryHit::Card(kind));
+        }
+        assert_eq!(hit_gallery(5.0, 40.0), GalleryHit::Panel);
+    }
+
+    #[test]
+    fn done_button_hit_and_outside() {
+        let done = done_rect();
+        assert_eq!(hit_gallery(done.x + 4.0, done.y + 4.0), GalleryHit::Close);
         assert_eq!(hit_gallery(-1.0, 20.0), GalleryHit::Outside);
         assert_eq!(hit_gallery(WIDTH + 5.0, 20.0), GalleryHit::Outside);
     }

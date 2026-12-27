@@ -271,28 +271,10 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | Reference key | English text |
 | --- | --- |
 | `settings.desktopWidgets.enable` | Desktop Widgets |
-| `settings.desktopWidgets.enableDesc` | Native Clock and Calendar cards that stay on your desktop, behind open apps. |
-| `settings.desktopWidgets.gallery` | Widget Gallery |
-| `settings.desktopWidgets.galleryDesc` | Open the gallery on the desktop and drag a widget into place. |
-| `settings.desktopWidgets.galleryOpen` | Drag a card onto the desktop, or click it to add it in the next free spot. |
-| `settings.desktopWidgets.openGallery` | Open Gallery |
-| `settings.desktopWidgets.closeGallery` | Close Gallery |
-| `settings.desktopWidgets.addTitle` | Add a Widget |
-| `settings.desktopWidgets.controlHint` | Drag widgets on the desktop to move them on the grid. Right-click a widget to switch between square and tile. |
-| `settings.desktopWidgets.sizeLabel` | Size of {{name}} widget |
-| `settings.desktopWidgets.square` | Square |
-| `settings.desktopWidgets.tile` | Tile |
-| `settings.desktopWidgets.clock` | Clock |
-| `settings.desktopWidgets.calendar` | Calendar |
-| `settings.desktopWidgets.empty` | No widgets on the desktop yet. Add one above or drag one from the gallery. |
-| `settings.desktopWidgets.placementFloating` | Floating |
-| `settings.desktopWidgets.placementTop` | Top edge |
-| `settings.desktopWidgets.placementBottom` | Bottom edge |
-| `settings.desktopWidgets.placementLeft` | Left edge |
-| `settings.desktopWidgets.placementRight` | Right edge |
-| `settings.desktopWidgets.remove` | Remove {{name}} |
-| `settings.desktopWidgets.reset` | Reset Widget Layout |
-| `settings.desktopWidgets.resetDesc` | Restore the Calendar tile above the Clock square in the right-hand grid column. |
+| `settings.desktopWidgets.enableDesc` | Native desktop widgets that stay on your desktop, behind open apps. |
+| `settings.desktopWidgets.gallery` | Widget Library |
+| `settings.desktopWidgets.galleryDesc` | Show the desktop and open the widget library. Drag widgets out, arrange them, then click Done. |
+| `settings.desktopWidgets.addWidgets` | Add Widgets… |
 
 ## Settings → Overlays
 
@@ -891,6 +873,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.dock.diskManagement` | Disk Management |
 | `ui.dock.computerManagement` | Computer Management |
 | `ui.dock.taskManager` | Task Manager |
+| `ui.dock.addWidgets` | Add Widgets… |
 | `ui.dock.taskbarSettings` | Taskbar Settings |
 
 ## Dock folders

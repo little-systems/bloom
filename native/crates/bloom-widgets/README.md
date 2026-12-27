@@ -10,33 +10,53 @@ surface.
   (`WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`) plus a click-through input
   window clipped to widget bounds. It sits directly above the desktop shell (`Progman` / the
   `WorkerW` that owns `SHELLDLL_DefView`) and below every normal app window. A foreground WinEvent
-  hook re-anchors it after Win+D / Show Desktop, with two short settle passes.
+  hook re-anchors it after Win+D / Show Desktop, with two short settle passes. During edit mode the
+  host is raised above normal windows until Done. The widget and input windows use an explicit
+  normal arrow cursor (`WM_SETCURSOR` + class cursor), so Windows never shows the busy/app-starting
+  cursor over the desktop layer.
 - **Flat Bloom surfaces, no blur:** cards use Bloom's exact flat theme tokens — background colour at
   `bloom-theme-opacity` (dark `rgba(0,0,0,opacity)`, light `rgba(255,255,255,opacity)`, custom /
   adaptive derived from accent + saturation + brightness), `--bloom-text`, muted text and a 1px
   `--bloom-border`. There is no host-backdrop blur, ink gradient or drop shadow, so widgets sit on
   the same visual material as the notch, dock and HUDs. The today highlight is neutral (white pill
   in dark themes, dark pill in light themes), matching the notch calendar.
-- **Two footprints for every widget:** a wide **tile** (360×200 DIPs) and a **square** (200×200
-  DIPs). Clock and Calendar both adapt their painter to either footprint. Right-click a widget on
-  the desktop to toggle size in place, or use the Square/Tile control in Settings → Widgets.
-- **Clock widget** — 12/24-hour time from `bloom-time-format-24h`, local date line, minimal layout.
-- **Calendar widget** — month grid, Monday-first from `bloom-calendar-monday-first`, today
-  highlight, prev/next browsing and Today. Tiles use full month names; squares use short month names
-  and compact cells so both fit six rows at 200 DIPs tall.
-- **Grid + edge snapping:** widget top-left positions are quantized to a **20-DIP grid** anchored to
-  the work area (scaled by monitor DPI). Dragging previews cell-by-cell on the grid; releasing or
-  dropping adds a screen-edge snap within 24 DIPs. Widths (360/200) and heights (200) are exact grid
-  multiples, so adjacent widgets line up. Resizing keeps the old top-left grid position.
-- **Native widget gallery:** opened through the runtime API; the host rises above normal windows
-  with a dim scrim. Drag a card onto the desktop (drops snapped to the grid/edges) or click it to
-  add at the next default slot. Click outside, the close button, or Close Gallery dismisses it.
+- **Two footprints with a morph transition:** every widget has a wide **tile** (412×200 DIPs) and a
+  **square** (200×200 DIPs). A tile is exactly two squares plus the 12-DIP gap, so two adjacent
+  squares line up flush beneath one tile. Right-click a widget to toggle its size. The card footprint springs to
+  the new shape through the compositor while the old-size painted layer fades out and a fresh layer
+  painted for the new size fades in; the old layer is detached by a one-shot cleanup timer.
+- **Three widgets** — all adapting their painter to either footprint:
+  - **Clock** — 12/24-hour time from `bloom-time-format-24h`, local date line, minimal layout.
+  - **Calendar** — month grid, Monday-first from `bloom-calendar-monday-first`, today highlight,
+    prev/next browsing and Today. Tiles use full month names; squares use short month names and
+    compact cells so both fit six rows at 200 DIPs tall.
+  - **Battery** — large percentage, status line (`Charging` / `Plugged in` / `On battery` /
+    `No battery`) and a slim neutral level bar, read from Windows `GetSystemPowerStatus` and
+    refreshed on the host's once-a-minute wake (no polling loop).
+- **Free drag with slot snapping and a no-overlap gap:** while dragging, a widget follows the cursor
+  continuously (clamped to the work area). On release it snaps to the nearest free slot on a
+  **4-DIP grid** anchored to the work area (scaled by monitor DPI). A slot is valid only when it
+  keeps the consistent **12-DIP gap** from every other widget. If no free slot fits, the widget
+  returns to its previous slot instead of overlapping; growing a tile past a neighbour picks the
+  nearest free slot around it (or leaves the size unchanged when the desktop is full). Saved or
+  externally synced layouts are resolved to non-overlapping slots in layout order on startup and
+  sync.
+- **Desktop edit mode + native library:** opened from **Settings → Widgets** (`Add Widgets…`) or the
+  dock context menu (`Add Widgets…`); both auto-enable widgets if they were off and send
+  `Command::OpenGallery`. Entering edit mode minimizes ordinary visible app windows and remembers
+  those exact HWNDs; existing widgets stay visible on the desktop. A bottom-center library drawer
+  (492×218 DIPs, 76 DIPs above the work-area bottom to clear the dock) shows Clock, Calendar and
+  Battery cards plus a **Done** pill. Drag a card onto the desktop or click it to add it at the next
+  free slot; the drawer stays open so several widgets can be added and existing widgets can still
+  be moved or right-click resized. **Done** or clicking empty desktop leaves edit mode, returns the
+  host to the desktop layer and restores the windows edit mode minimized.
 - **Persistence through the embedding shell:** `bloom-widgets` is a versioned JSON string under the
-  flat settings key `bloom-widgets`; `bloom-widgets-enabled` is a string boolean. The crate never
-  writes files or the registry, and never registers itself to autostart.
+  flat settings key `bloom-widgets`; `bloom-widgets-enabled` is a string boolean. Placements are
+  stored as normalized floating coordinates so layouts survive DPI and resolution changes. The
+  crate never writes files or the registry, and never registers itself to autostart.
 - **Zero idle polling:** the host wakes on input, commands, foreground changes, and once at the
-  next minute boundary. No animation frame loop runs while idle; drag/size/snap motion runs in the
-  compositor after a widget is painted.
+  next minute boundary (clock, calendar day rollover and battery). No animation frame loop runs
+  while idle; drag/size/snap/morph motion runs in the compositor after a widget is painted.
 
 ## Run the demo
 
@@ -48,9 +68,10 @@ cargo run --release -p bloom-widgets -- --gallery --duration 10
 cargo run --release -p bloom-widgets -- --settings "C:\path\to\settings.json" --duration 10
 ```
 
-`--gallery` starts with the gallery raised, `--duration SECS` quits automatically, `--settings`
-loads widget settings/layout from a flat settings file. The demo prints runtime events as JSON.
-Right-click any widget to toggle square/tile; drag it to move on the grid.
+`--gallery` starts in desktop edit mode with the library raised, `--duration SECS` quits
+automatically, `--settings` loads widget settings/layout from a flat settings file. The demo prints
+runtime events as JSON. Right-click any widget to morph between square and tile; drag it freely and
+release to snap to the nearest free slot.
 
 Measured on this machine (Windows 11 1920×1080 @ 125%, release build, two visible widgets): ~14 MB
 private / ~27 MB working set, **0 ms CPU over a 4-second idle window** between the once-a-minute
@@ -63,18 +84,22 @@ src/
   lib.rs            public re-exports
   service.rs        WidgetsHandle, Command, WidgetEvent, WidgetsStatus, StartConfig
   layout.rs         WidgetKind, WidgetSize, Placement, WidgetInstance, WidgetLayout, forgiving JSON
-  geometry.rs       DIP<->pixel placement, 20-DIP grid, edge snapping, tile/square footprints
+  geometry.rs       4-DIP slot grid, 12-DIP gap conflict checks, nearest free slot search,
+                    free drag rect, tile/square footprints, normalized placement math
   calendar.rs       LocalTime, month/weekday arithmetic, clock/date formatting, minute delay
   settings.rs       WidgetSettings parsed from Bloom's flat settings + theme values
-  host.rs           native host loop: message pump, input, grid drag/snap, resize, gallery, sync
-  desktop.rs        monitor metrics, desktop-shell anchor, z-order, input regions, window class
+  host.rs           native host loop: message pump, input, free drag/drop snap, morph resize,
+                    edit mode, library, sync
+  desktop.rs        monitor metrics, desktop-shell anchor, z-order, edit-mode window
+                    minimize/restore, input regions, window class/cursor
   glass.rs          flat rounded card: surface fill + 1px border, compositor shape springs
   motion.rs         spring solver and interruptible Animated value (Smooth-derived)
-  gfx.rs            WARP D3D11 -> Direct2D -> CompositionGraphicsDevice content layers
+  gfx.rs            WARP D3D11 -> Direct2D -> CompositionGraphicsDevice content layers + fades
   paint.rs          D2D primitives, Inter text, vector glyphs
   clock_view.rs     Clock painter for square/tile
   calendar_view.rs  Calendar painter + hit geometry for square/tile
-  gallery_view.rs   Native gallery drawer/ghost painter + hit geometry
+  battery_view.rs   Battery info + painter for square/tile
+  gallery_view.rs   Native library drawer/ghost painter + hit geometry
   theme.rs          Flat Bloom palette: theme bg/opacity/text/border + HSL custom themes
   fonts.rs          embedded Inter registration (OFL, assets/fonts)
   bin/demo.rs       standalone demo host
@@ -103,7 +128,7 @@ let handle = WidgetsHandle::start(config, |event| {
 })?;
 
 handle.send(Command::OpenGallery)?;
-handle.send(Command::AddWidget { kind: WidgetKind::Clock })?;
+handle.send(Command::AddWidget { kind: WidgetKind::Battery })?;
 handle.send(Command::SetWidgetSize { id: "clock-1".into(), size: WidgetSize::Tile })?;
 handle.send(Command::RemoveWidget { id: "clock-1".into() })?;
 handle.send(Command::SetSettings(settings))?;
@@ -113,16 +138,17 @@ handle.shutdown();
 ```
 
 - **Commands:** `SetLayout`, `SetSettings`, `OpenGallery`, `CloseGallery`, `AddWidget`,
-  `RemoveWidget`, `SetWidgetSize`, `ResetLayout`, `Shutdown`.
+  `RemoveWidget`, `SetWidgetSize`, `ResetLayout`, `Shutdown`. The native library uses drag/drop
+  internally; the programmatic add/remove/size/reset commands remain available to other shells.
 - **Events:** `Started { layout }`, `LayoutChanged { layout }`, `GalleryChanged { open }`,
   `Stopped`, `Error { message }`. Events come from the host thread; `LayoutChanged` is only emitted
-  for user-originated changes (drag/snap/add/remove/resize/reset), never as an echo of `SetLayout`.
+  for user-originated changes (drag/drop, add, resize), never as an echo of `SetLayout`.
 - **Threading:** `WidgetsHandle::start` spawns the `bloom-widgets` UI thread, initializes COM/WinRT
   and a DispatcherQueueController, creates the windows and compositor, and returns once ready.
   `send` is non-blocking (mpsc + `PostThreadMessageW`). Dropping the handle signals shutdown; use
   `shutdown()` to also join the host thread.
 - The crate is Windows-only (DirectComposition/Direct2D + Win32); pure modules (`layout`,
-  `geometry`, `calendar`, `settings`) compile and test anywhere.
+  `geometry`, `calendar`, `settings`, battery label formatting) compile and test anywhere.
 
 ## Wiring the Tauri app (today)
 
@@ -138,11 +164,12 @@ handle.shutdown();
    never run on the host thread and never inside a `settings-changed` listener: `save_setting` holds
    a non-reentrant command lock while emitting `settings-changed`, so saving from either place
    deadlocks (the host froze on the first drag in the initial slice).
-4. Commands exposed to React: `widgets_status`, `widgets_open_gallery`, `widgets_close_gallery`,
-   `widgets_add(kind)`, `widgets_remove(id)`, `widgets_set_size(id, size)`,
-   `widgets_reset_layout`. Events: `widgets-changed` (`WidgetsStatus`), `widgets-gallery` (`bool`).
-5. Settings → Widgets tab in React only toggles settings, switches widget size, and invokes those
-   commands. It never draws widget content. The host is stopped in every tray/command/RunEvent exit
+4. Commands exposed to React: `widgets_status`, `widgets_open_gallery`, `widgets_close_gallery`.
+   `widgets_open_gallery(app)` enables widgets first when they were off, then opens the native
+   library. Events: `widgets-changed` (`WidgetsStatus`), `widgets-gallery` (`bool`).
+5. Settings → Widgets tab in React only has the enable toggle and **Add Widgets…** (which invokes
+   `widgets_open_gallery`); the dock context menu has the same **Add Widgets…** entry. React never
+   draws widget content or layout controls. The host is stopped in every tray/command/RunEvent exit
    path so its windows close before the process exits.
 
 ## Wiring the future all-Rust shell
@@ -155,19 +182,20 @@ Delete `src-tauri/src/widgets.rs` and instead:
    `Command::SetSettings` / `Command::SetLayout` on change, and persist `LayoutChanged` back on a
    background worker (keep the same non-blocking rule).
 3. Replace the Tauri `widgets_*` commands with the native settings page calling `WidgetsHandle::send`
-   directly; gallery/placement/resizing are already native.
+   directly; the library, drag/drop snapping and morph resize are already native.
 4. Keep the Win32 message thread owned by the crate; do not create a Tauri or webview window for it.
 5. **Multi-display (next):** create one host per display that has widgets, keyed by Windows display
    id, using the multi-monitor registry's display geometry and DPI. `WidgetInstance::display`
    already carries the id (defaults to `"primary"`). `FOREGROUND_TARGET` and the single-host region
    logic in `host.rs` are the two places to generalize first.
-6. **Data widgets (next):** Weather, Now Playing, Battery & Devices and Photos are not in this
-   slice. Their platform data should arrive through new `Command`s / data events fed by the shell's
-   existing workers (weather cache/Open-Meteo, GSMTC media worker, battery/buds/Bluetooth battery,
-   photo folder paths), not by polling inside each widget.
-7. **Localization (next):** the native painters currently use English month/weekday names and the
-   "Today" label. Bundle the shared catalogs or pass localized month/weekday/strings through
-   `WidgetSettings`, matching the native notch's `i18n.rs` approach.
+6. **Data widgets (next):** Weather, Now Playing and Photos are not in this slice. Their platform
+   data should arrive through new `Command`s / data events fed by the shell's existing workers
+   (weather cache/Open-Meteo, GSMTC media worker, photo folder paths), not by polling inside each
+   widget — the same way Battery currently reads `GetSystemPowerStatus` on the minute wake and can
+   later be fed by a shell worker.
+7. **Localization (next):** the native painters currently use English month/weekday names, the
+   "Today" label and English battery status labels. Bundle the shared catalogs or pass localized
+   strings through `WidgetSettings`, matching the native notch's `i18n.rs` approach.
 8. **Focus-required widgets (notes/reminders) defer:** the host is `WS_EX_NOACTIVATE`; typing needs
    the same deliberate focus-borrow flow as the dock before notes or search fields are added.
 
@@ -175,14 +203,13 @@ Delete `src-tauri/src/widgets.rs` and instead:
 
 - Primary display only; no per-display host registry/hotplug yet (the multi-monitor work is the
   prerequisite).
-- Clock and Calendar only; Weather, Media, Battery & Devices, Photos, edge-collapse/flare tabs and
-  entrance/exit spring choreography are follow-ups.
+- Clock, Calendar and Battery only; Weather, Media and Photos are follow-ups.
 - Calendar month view resets to the current month when the host restarts (not persisted per
-  instance).
-- English month/weekday labels and "Today" text; no native tooltips, keyboard navigation, or
-  screen-reader/UIA surface yet.
-- Gallery is mouse-driven (cards click/drag; outside click/close button dismiss). Escape currently
-  requires focusing the non-activating host, so it is not bound yet.
+  instance). Battery status is sampled on the minute wake, not pushed by a power event.
+- English month/weekday labels, "Today" and battery status text; no native tooltips, keyboard
+  navigation, or screen-reader/UIA surface yet.
+- Edit-mode library is mouse-driven (cards click/drag; Done or outside click exits). Escape
+  currently requires focusing the non-activating host, so it is not bound yet.
 - Widgets intentionally use flat Bloom fills; no blur/refraction is applied.
 
 ## Tests
@@ -195,7 +222,9 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-Covered: calendar arithmetic/formatting, layout parsing/clamping/dedupe/size defaults, tile/square
-footprints, 20-DIP grid quantization and edge snapping at multiple DPI scales, square/tile calendar
-and gallery hit geometry, spring solver, flat theme/palette parsing (dark/light/custom HSL), and
-motion retargeting.
+Covered: calendar arithmetic/formatting, battery state labels, layout parsing/clamping/dedupe/size
+defaults, tile/square footprints (tile = two squares + gap), 4-DIP slot grid quantization and the
+consistent 12-DIP gap (including nearest-free-slot resolution and legacy overlap migration at
+multiple DPI scales),
+square/tile calendar and gallery hit geometry, spring solver, flat theme/palette parsing
+(dark/light/custom HSL), and motion retargeting.

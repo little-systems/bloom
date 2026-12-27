@@ -5,7 +5,7 @@ have **no Tauri dependency**; Tauri is one embedding host among others.
 
 | Crate | Purpose |
 | --- | --- |
-| [`crates/bloom-widgets`](crates/bloom-widgets/README.md) | Native desktop widgets: flat Bloom-styled layout/runtime, mpsc API, DirectComposition/Direct2D desktop-layer host, grid snapping, square/tile sizes, native gallery, Clock + Calendar |
+| [`crates/bloom-widgets`](crates/bloom-widgets/README.md) | Native desktop widgets: flat Bloom-styled layout/runtime, mpsc API, DirectComposition/Direct2D desktop-layer host, slot grid with 12-DIP no-overlap gap, square/tile morph, desktop edit-mode library, Clock + Calendar + Battery |
 
 ## Commands
 

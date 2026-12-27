@@ -3899,10 +3899,12 @@ const Dock = memo(function Dock() {
 											["disk-management", t("ui.dock.diskManagement")],
 											["computer-management", t("ui.dock.computerManagement")],
 											["task-manager", t("ui.dock.taskManager")],
+											["widgets", t("ui.dock.addWidgets")],
 											["settings", t("settings.title")]
 										]
 									: [
 											["task-manager", t("ui.dock.taskManager")],
+											["widgets", t("ui.dock.addWidgets")],
 											["taskbar-settings", t("ui.dock.taskbarSettings")]
 										]
 								).map(([action, label]) => (
@@ -3911,7 +3913,13 @@ const Dock = memo(function Dock() {
 										className="menu-item"
 										onClick={() => {
 											closeMenu();
-											invoke("open_system_action", { action }).catch(showActionError);
+											if (action === "widgets") {
+												invoke("widgets_open_gallery").catch(showActionError);
+											} else {
+												invoke("open_system_action", { action }).catch(
+													showActionError
+												);
+											}
 										}}
 									>
 										{label}

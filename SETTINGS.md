@@ -149,11 +149,19 @@ the background from `bloom-theme-color`, `bloom-theme-saturation` and `bloom-the
 | Key                     | Type                 | Default   | Description                                                                                                                                                                                                                                                                                                              |
 | ----------------------- | -------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `bloom-widgets-enabled` | `"true"` / `"false"` | `"false"` | Show desktop widgets. Enabling with no saved layout seeds the starter Calendar tile + Clock square layout; disabling destroys the native host and frees its windows.                                                                                                                                                      |
-| `bloom-widgets`         | JSON string          | (unset)   | Widget layout, saved by Bloom on drag/snap/add/remove/resize/reset. Version 1 schema: `{"version":1,"widgets":[{"id":"calendar-1","kind":"calendar","size":"tile","display":"primary","placement":{"mode":"floating","x":0.92,"y":0.06}}]}`. `size` is `"tile"` (360×200 DIPs) or `"square"` (200×200 DIPs); missing sizes default to `"tile"`. Placement is floating (`x`, `y` normalized over the free travel range of the display's work area) or edge-docked (`{"mode":"edge","edge":"right","offset":0.5}`). Floating and edge positions are quantized to a 20-DIP grid anchored to the work area and snap to screen edges within 24 DIPs. Known kinds in this release: `clock`, `calendar`; unknown kinds are ignored on load. |
+| `bloom-widgets`         | JSON string          | (unset)   | Widget layout, saved by Bloom on drag/drop, resize, add and settings sync. Version 1 schema: `{"version":1,"widgets":[{"id":"calendar-1","kind":"calendar","size":"tile","display":"primary","placement":{"mode":"floating","x":0.92,"y":0.06}}]}`. `size` is `"tile"` (412×200 DIPs, exactly two squares plus the gap) or `"square"` (200×200 DIPs); missing sizes default to `"tile"`. Placement is always floating (`x`, `y` normalized over the free travel range of the display's work area). The host quantizes each placement to a 4-DIP grid slot anchored to the work area and enforces a 12-DIP gap between widgets, moving overlapping widgets to the nearest free slot on drop, resize and load. Known kinds in this release: `clock`, `calendar`, `battery`; unknown kinds and legacy edge placements are ignored on load. |
+
+Desktop widgets are managed from **Settings → Widgets** (enable toggle plus **Add Widgets…**) and from
+**Add Widgets…** in the dock context menu. **Add Widgets…** turns widgets on when needed, shows the desktop in
+edit mode (ordinary app windows are minimized) and opens a native bottom library drawer above the dock with
+Clock, Calendar and Battery cards; existing widgets stay visible and can be moved while it is open. Drag a
+card onto the desktop or click it to add it, right-click any widget to morph between square and tile, then
+click **Done** (or click empty desktop) to leave edit mode and restore the minimized windows.
 
 Widgets also read `bloom-time-format-24h`, `bloom-calendar-monday-first`, `bloom-theme-mode`,
 `bloom-theme-color`, `bloom-theme-opacity`, `bloom-theme-saturation` and `bloom-theme-brightness` live.
-Changes apply without restarting Bloom.
+The Battery widget reads Windows system power status on the host's once-a-minute wake. Changes apply without
+restarting Bloom.
 
 ### Appearance
 

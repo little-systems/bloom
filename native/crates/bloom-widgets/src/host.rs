@@ -9,12 +9,14 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
 
 use windows::core::{w, Interface, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_EXCLUDED_FROM_PEEK};
 use windows::Win32::Graphics::Gdi::UpdateWindow;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
@@ -30,34 +32,37 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, DispatchMessageW, GetMessageW, KillTimer, PeekMessageW,
-    PostMessageW, SetLayeredWindowAttributes, SetTimer, ShowWindow, TranslateMessage,
-    EVENT_SYSTEM_FOREGROUND, HWND_TOP, LWA_ALPHA, MA_NOACTIVATE, MSG, PM_NOREMOVE, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOWNOACTIVATE, WINDOWPOS, WINEVENT_OUTOFCONTEXT,
-    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND,
-    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCHITTEST,
-    WM_RBUTTONUP, WM_TIMER, WM_WINDOWPOSCHANGING, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
+    CreateWindowExW, DestroyWindow, DispatchMessageW, GetMessageW, KillTimer, LoadCursorW,
+    PeekMessageW, PostMessageW, SetCursor, SetLayeredWindowAttributes, SetTimer, ShowWindow,
+    TranslateMessage, EVENT_SYSTEM_FOREGROUND, HWND_TOP, IDC_ARROW, LWA_ALPHA, MA_NOACTIVATE, MSG,
+    PM_NOREMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOWNOACTIVATE,
+    WINDOWPOS, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_DESTROY,
+    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCHITTEST, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER,
+    WM_WINDOWPOSCHANGING, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
 };
-use windows::UI::Composition::{ContainerVisual, SpriteVisual, Visual};
-use windows_numerics::{Vector2, Vector3};
+use windows::UI::Composition::{ContainerVisual, Visual};
+use windows_numerics::Vector3;
 
+use crate::battery_view::{self, BatteryInfo};
 use crate::calendar::{move_month, next_minute_delay_ms, same_day, LocalTime};
 use crate::calendar_view::{self, CalAction, CalendarHit};
 use crate::clock_view;
 use crate::desktop::{
-    desktop_above_anchor, hiword_y, load_window_pointer, loword_x, primary_display,
-    raise_for_gallery, register_class, send_to_desktop, set_full_region, set_union_region,
-    store_window_pointer,
+    desktop_above_anchor, hiword_y, load_window_pointer, loword_x, minimize_windows_for_edit_mode,
+    primary_display, raise_for_gallery, register_class, restore_windows_after_edit_mode,
+    send_to_desktop, set_full_region, set_union_region, store_window_pointer,
 };
 use crate::fonts;
 use crate::gallery_view::{self, GalleryHit};
 use crate::geometry::{
-    placement_from_px, widget_rect_px, widget_size_px, DisplayMetrics, Rect, SNAP_DIP,
+    default_new_position, free_drag_rect, nearest_free_slot, quantize_placement, slot_placement,
+    slot_rect, widget_rect_px, widget_size_px, DisplayMetrics, Rect,
 };
 use crate::gfx::{Gfx, Layer};
 use crate::glass::{Glass, Shape};
-use crate::layout::{WidgetInstance, WidgetKind, WidgetLayout, WidgetSize};
+use crate::layout::{Placement, WidgetInstance, WidgetKind, WidgetLayout, WidgetSize};
 use crate::motion::Spring;
 use crate::service::{Command, StartConfig, WidgetEvent};
 use crate::settings::WidgetSettings;
@@ -67,8 +72,12 @@ const SHOW_CLASS: PCWSTR = w!("BloomWidgetsShow");
 const INPUT_CLASS: PCWSTR = w!("BloomWidgetsInput");
 const TIMER_ID: usize = 1;
 const REASSERT_TIMER_ID: usize = 2;
+const MORPH_TIMER_ID: usize = 3;
 const WIDGET_RADIUS_DIP: f32 = 24.0;
 const GALLERY_RADIUS_DIP: f32 = 20.0;
+/// Keeps the library drawer above Bloom's bottom dock (56 DIPs tall) with breathing room.
+const GALLERY_BOTTOM_MARGIN_DIP: f32 = 76.0;
+const MORPH_MS: u64 = 240;
 const WM_APP_WAKE: u32 = crate::service::WM_APP_WAKE;
 const WM_APP_REASSERT: u32 = WM_APP + 2;
 /// WM_MOUSELEAVE (defined in Win32::UI::Controls in windows-rs; kept local so this module does
@@ -107,6 +116,8 @@ enum InputEvent {
     LUp(i32, i32),
     RUp(i32, i32),
     Timer,
+    /// Retire finished square/tile morph snapshots.
+    CleanupMorph,
     /// Put the host back in the desktop layer, then run `followups` short delayed passes so the
     /// shell's Win+D / Show Desktop animation cannot finish by raising itself above the widgets.
     Reassert {
@@ -165,6 +176,16 @@ unsafe extern "system" fn wnd_proc(
     match msg {
         WM_NCHITTEST => LRESULT(1), // HTCLIENT (region already limits where the input window exists)
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_SETCURSOR => {
+            // A null class cursor makes Windows show the busy/app-starting arrow over the widget
+            // host. Always set the normal arrow explicitly.
+            if let Ok(cursor) = unsafe { LoadCursorW(None, IDC_ARROW) } {
+                unsafe {
+                    SetCursor(Some(cursor));
+                }
+            }
+            LRESULT(1)
+        }
         WM_ERASEBKGND => LRESULT(1),
         WM_WINDOWPOSCHANGING => {
             if let Some(shared) = shared {
@@ -225,6 +246,8 @@ unsafe extern "system" fn wnd_proc(
                 push_event(hwnd, InputEvent::Timer);
             } else if wparam.0 == REASSERT_TIMER_ID {
                 push_event(hwnd, InputEvent::Reassert { followups: 0 });
+            } else if wparam.0 == MORPH_TIMER_ID {
+                push_event(hwnd, InputEvent::CleanupMorph);
             }
             LRESULT(0)
         }
@@ -235,16 +258,6 @@ unsafe extern "system" fn wnd_proc(
         WM_DESTROY => LRESULT(0),
         WM_KEYDOWN => LRESULT(0),
         _ => windows::Win32::UI::WindowsAndMessaging::DefWindowProcW(hwnd, msg, wparam, lparam),
-    }
-}
-
-fn ui_color(r: f32, g: f32, b: f32, a: f32) -> windows::UI::Color {
-    let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-    windows::UI::Color {
-        A: q(a),
-        R: q(r),
-        G: q(g),
-        B: q(b),
     }
 }
 
@@ -262,6 +275,20 @@ fn now_local() -> LocalTime {
     }
 }
 
+fn read_battery() -> BatteryInfo {
+    let mut status = SYSTEM_POWER_STATUS::default();
+    if unsafe { GetSystemPowerStatus(&mut status) }.is_err() {
+        return BatteryInfo::default();
+    }
+    let no_battery = status.BatteryFlag & 128 != 0 || status.BatteryLifePercent > 100;
+    let percent = (!no_battery).then_some(status.BatteryLifePercent);
+    BatteryInfo {
+        percent,
+        charging: !no_battery && status.BatteryFlag & 8 != 0,
+        plugged_in: status.ACLineStatus == 1,
+    }
+}
+
 fn err<T>(result: windows::core::Result<T>) -> Result<T, String> {
     result.map_err(|e| e.to_string())
 }
@@ -271,11 +298,11 @@ fn snap_spring() -> Spring {
     Spring::from_framer(420.0, 32.0, 1.0)
 }
 
-/// Newly added Clock widgets start as squares and Calendar widgets as wide tiles; both can be
-/// toggled afterwards.
+/// Newly added Clock/Battery widgets start as squares and Calendar widgets as wide tiles; every
+/// widget can be toggled afterwards.
 fn default_size(kind: WidgetKind) -> WidgetSize {
     match kind {
-        WidgetKind::Clock => WidgetSize::Square,
+        WidgetKind::Clock | WidgetKind::Battery => WidgetSize::Square,
         WidgetKind::Calendar => WidgetSize::Tile,
     }
 }
@@ -285,7 +312,10 @@ struct WidgetView {
     kind: WidgetKind,
     size: WidgetSize,
     glass: Glass,
+    /// Active painted content layer.
     content: Layer,
+    /// Old-size snapshots fading out after a square/tile morph resize.
+    outgoing: Vec<Layer>,
     year: i32,
     month: u32,
     /// Committed/target rectangle in host-window physical pixels (used for hit-testing and region).
@@ -299,6 +329,8 @@ struct WidgetDrag {
     start_x: f32,
     start_y: f32,
     moved: bool,
+    /// Placement before the drag, restored if no free slot exists at the drop point.
+    original: Placement,
 }
 
 struct GalleryDrag {
@@ -314,12 +346,13 @@ struct GalleryState {
     glass: Glass,
     content: Layer,
     ghost: Layer,
-    scrim: SpriteVisual,
     open: bool,
     hovered: Option<WidgetKind>,
     close_hover: bool,
     drag: Option<GalleryDrag>,
     panel_rect: Rect,
+    /// Ordinary app windows minimized when edit mode opened; restored on Done.
+    minimized_windows: Vec<isize>,
 }
 
 pub(crate) struct Host {
@@ -336,6 +369,7 @@ pub(crate) struct Host {
     hover: Option<(String, CalAction)>,
     drag: Option<WidgetDrag>,
     now: LocalTime,
+    battery: BatteryInfo,
     /// Remaining delayed desktop-layer reassert passes after a foreground change.
     reassert_left: u8,
     layout_shared: Arc<RwLock<WidgetLayout>>,
@@ -388,9 +422,10 @@ impl Host {
         let work = self.display.work_rect();
         let w = gallery_view::WIDTH * self.display.scale;
         let h = gallery_view::HEIGHT * self.display.scale;
+        let margin = GALLERY_BOTTOM_MARGIN_DIP * self.display.scale;
         Rect::new(
             (work.x + (work.w - w) / 2.0).round(),
-            (work.y + (work.h - h) / 2.0).round(),
+            (work.bottom() - h - margin).round(),
             w,
             h,
         )
@@ -406,21 +441,29 @@ impl Host {
         let now = self.now;
         let settings = &self.settings;
         let gfx = &self.gfx;
-        err(view.content.paint(w, h, scale, |dc| match view.kind {
+        let battery = self.battery;
+        let kind = view.kind;
+        let size = view.size;
+        let year = view.year;
+        let month = view.month;
+        err(view.content.paint(w, h, scale, |dc| match kind {
             WidgetKind::Clock => {
-                clock_view::paint_clock(dc, &gfx.dwrite, gfx, &now, view.size, settings)
+                clock_view::paint_clock(dc, &gfx.dwrite, gfx, &now, size, settings)
             }
             WidgetKind::Calendar => calendar_view::paint_calendar(
                 dc,
                 &gfx.dwrite,
                 gfx,
                 &now,
-                view.year,
-                view.month,
-                view.size,
+                year,
+                month,
+                size,
                 settings,
                 hover,
             ),
+            WidgetKind::Battery => {
+                battery_view::paint_battery(dc, &gfx.dwrite, gfx, size, settings, battery)
+            }
         }))
     }
 
@@ -472,26 +515,59 @@ impl Host {
             size: instance.size,
             glass,
             content,
+            outgoing: Vec::new(),
             year: self.now.year,
             month: self.now.month,
             rect: Rect::default(),
         })
     }
 
-    /// Quantizes every layout placement onto the display grid (and nearby edges). Called once at
-    /// startup and after external layout replacement so saved/starter layouts also align.
-    fn quantize_layout(&mut self) {
-        let scale = self.display.scale;
+    /// Resolves every widget in layout order onto the nearest non-overlapping grid slot, keeping
+    /// the consistent 12-DIP gap. Also migrates older free/overlapping layouts on startup or sync.
+    fn resolve_layout_overlaps(&mut self) {
+        let mut placed: Vec<Rect> = Vec::with_capacity(self.layout.widgets.len());
         for widget in &mut self.layout.widgets {
-            let rect = widget_rect_px(self.display, widget.kind, widget.size, &widget.placement);
-            widget.placement = placement_from_px(
-                self.display,
-                widget.kind,
-                widget.size,
-                rect.x,
-                rect.y,
-                SNAP_DIP * scale,
-            );
+            let target = widget_rect_px(self.display, widget.kind, widget.size, &widget.placement);
+            if let Some((col, row)) =
+                nearest_free_slot(self.display, widget.kind, widget.size, target, &placed)
+            {
+                widget.placement = slot_placement(self.display, widget.kind, widget.size, col, row);
+                placed.push(slot_rect(self.display, widget.kind, widget.size, col, row));
+            } else {
+                let quantized =
+                    quantize_placement(self.display, widget.kind, widget.size, &widget.placement);
+                placed.push(widget_rect_px(
+                    self.display,
+                    widget.kind,
+                    widget.size,
+                    &quantized,
+                ));
+                widget.placement = quantized;
+            }
+        }
+    }
+
+    /// Keeps the gallery panel and drag ghost above every widget visual (used after adding widgets
+    /// or syncing during edit mode).
+    fn raise_gallery_layers(&self) -> Result<(), String> {
+        let children = err(self.root.Children())?;
+        for visual in [
+            err(self.gallery.glass.root.cast::<Visual>())?,
+            err(self.gallery.ghost.visual.cast::<Visual>())?,
+        ] {
+            let _ = children.Remove(&visual);
+            err(children.InsertAtTop(&visual))?;
+        }
+        Ok(())
+    }
+
+    fn cleanup_morphs(&mut self) {
+        for view in &mut self.views {
+            for layer in view.outgoing.drain(..) {
+                if let Ok(visual) = layer.visual.cast::<Visual>() {
+                    let _ = view.glass.detach_content(&visual);
+                }
+            }
         }
     }
 
@@ -523,8 +599,8 @@ impl Host {
             let shape = self.widget_shape(rect);
             err(view.glass.move_to(shape, [None; 5]))
                 .map_err(|e| format!("move view {}: {e}", view.id))?;
-            // Hidden while the native gallery is raised; re-shown when the gallery closes.
-            err(view.glass.set_visible(!self.gallery.open))
+            // Existing widgets stay visible in edit mode; the gallery panel floats above them.
+            err(view.glass.set_visible(true))
                 .map_err(|e| format!("visibility {}: {e}", view.id))?;
             // Keep paint order and hit order in layout order (last = topmost). InsertAtTop fails
             // for an existing child on Windows, so detach existing visuals before re-inserting.
@@ -552,6 +628,9 @@ impl Host {
         // Paint after the view list is complete so hover lookups see the new set.
         for view in &self.views {
             self.paint_view(view)?;
+        }
+        if self.gallery.open {
+            self.raise_gallery_layers()?;
         }
         Ok(())
     }
@@ -631,16 +710,19 @@ impl Host {
         self.gallery_shared.store(true, Ordering::SeqCst);
         self.shared.gallery_open.store(true, Ordering::SeqCst);
 
-        for view in &self.views {
-            let _ = view.glass.set_visible(false);
+        // Enter desktop edit mode like macOS: minimize ordinary app windows so the desktop and
+        // existing widgets are visible, keeping the library panel raised until Done.
+        self.gallery.minimized_windows = minimize_windows_for_edit_mode();
+        if !self.gallery.minimized_windows.is_empty() {
+            std::thread::sleep(Duration::from_millis(220));
         }
-        self.paint_gallery()?;
         self.gallery.panel_rect = self.gallery_panel_rect();
+        self.paint_gallery()?;
         let shape = self.shape_for(self.gallery.panel_rect, GALLERY_RADIUS_DIP);
         err(self.gallery.glass.move_to(shape, [None; 5]))?;
         err(self.gallery.glass.set_visible(true))?;
         err(self.gallery.ghost.visual.SetIsVisible(false))?;
-        err(self.gallery.scrim.SetIsVisible(true))?;
+        self.raise_gallery_layers()?;
 
         set_full_region(self.input, self.display.width, self.display.height);
         raise_for_gallery(self.show);
@@ -656,24 +738,27 @@ impl Host {
         if !self.gallery.open {
             return Ok(());
         }
-        if self.gallery.drag.take().is_some() {
+        if self.gallery.drag.take().is_some() || self.drag.take().is_some() {
             unsafe {
                 let _ = ReleaseCapture();
             }
         }
         let _ = self.gallery.ghost.visual.SetIsVisible(false);
-        let _ = self.gallery.scrim.SetIsVisible(false);
         let _ = self.gallery.glass.set_visible(false);
-        for view in &self.views {
-            let _ = view.glass.set_visible(true);
-        }
         self.gallery.open = false;
         self.gallery.hovered = None;
         self.gallery.close_hover = false;
         self.gallery_shared.store(false, Ordering::SeqCst);
         self.shared.gallery_open.store(false, Ordering::SeqCst);
+        // Leave edit mode: put the host back on the desktop layer, then restore the app windows
+        // that edit mode minimized so the previous workspace comes back.
         send_to_desktop(self.show);
         send_to_desktop(self.input);
+        let minimized = std::mem::take(&mut self.gallery.minimized_windows);
+        if !minimized.is_empty() {
+            restore_windows_after_edit_mode(&minimized);
+            self.reassert_left = 2;
+        }
         self.refresh_region();
         self.emit(WidgetEvent::GalleryChanged { open: false });
         Ok(())
@@ -719,31 +804,22 @@ impl Host {
         drop_center: Option<(f32, f32)>,
     ) -> Result<(), String> {
         let size = default_size(kind);
-        let scale = self.display.scale;
-        let placement = match drop_center {
+        let target = match drop_center {
             Some((cx, cy)) => {
                 let (w_px, h_px) = widget_size_px(self.display, kind, size);
-                placement_from_px(
-                    self.display,
-                    kind,
-                    size,
-                    cx - w_px / 2.0,
-                    cy - h_px / 2.0,
-                    SNAP_DIP * scale,
-                )
+                free_drag_rect(self.display, kind, size, cx - w_px / 2.0, cy - h_px / 2.0)
             }
             None => {
-                let initial = crate::geometry::default_new_position(self.layout.widgets.len());
-                let rect = widget_rect_px(self.display, kind, size, &initial);
-                placement_from_px(self.display, kind, size, rect.x, rect.y, SNAP_DIP * scale)
+                let initial = default_new_position(self.layout.widgets.len());
+                widget_rect_px(self.display, kind, size, &initial)
             }
         };
+        let others: Vec<Rect> = self.views.iter().map(|view| view.rect).collect();
+        let (col, row) = nearest_free_slot(self.display, kind, size, target, &others)
+            .ok_or_else(|| "No room on the desktop for another widget".to_string())?;
+        let placement = slot_placement(self.display, kind, size, col, row);
         self.layout.add(kind, size, placement);
         self.sync_views().map_err(|e| format!("sync views: {e}"))?;
-        if self.gallery.open {
-            self.close_gallery()
-                .map_err(|e| format!("close gallery: {e}"))?;
-        }
         self.refresh_region();
         self.commit_layout();
         Ok(())
@@ -843,17 +919,20 @@ impl Host {
         } else if !drag.dragging {
             // Clicking a gallery card adds it at the next free default slot.
             self.add_widget(drag.kind, None)?;
-        } else {
-            // Dragged out and dropped back inside the palette: cancel.
-            self.gallery.hovered = None;
-            self.paint_gallery()?;
         }
+        // Edit mode stays open after adding so several widgets can be placed before clicking Done.
+        self.gallery.hovered = None;
+        self.gallery.close_hover = false;
+        self.paint_gallery()?;
         Ok(())
     }
 
     fn on_widget_move(&mut self, x: f32, y: f32) -> Result<(), String> {
         let scale = self.display.scale;
         let Some(drag) = self.drag.as_mut() else {
+            if self.gallery.open {
+                return Ok(());
+            }
             let next = self.widget_hover_at(x, y);
             return self.set_hover(next);
         };
@@ -874,9 +953,8 @@ impl Host {
             let view = &self.views[index];
             (view.kind, view.size)
         };
-        // Live drag previews stay on the layout grid (snap_px = 0 keeps edge-mode changes for drop).
-        let placement = placement_from_px(self.display, kind, size, x - grab_dx, y - grab_dy, 0.0);
-        let rect = widget_rect_px(self.display, kind, size, &placement);
+        // Free, continuous cursor-following while dragging; slot resolution happens on release.
+        let rect = free_drag_rect(self.display, kind, size, x - grab_dx, y - grab_dy);
         self.views[index].rect = rect;
         let shape = self.widget_shape(rect);
         err(self.views[index].glass.move_to(shape, [None; 5]))
@@ -891,7 +969,9 @@ impl Host {
         };
         let scale = self.display.scale;
         let view = &self.views[index];
-        if view.kind == WidgetKind::Calendar {
+        // In edit mode clicking a widget always starts a move; outside edit mode calendar arrows
+        // keep working as buttons.
+        if !self.gallery.open && view.kind == WidgetKind::Calendar {
             let lx = (x - view.rect.x) / scale;
             let ly = (y - view.rect.y) / scale;
             if let CalendarHit::Action(action) = calendar_view::hit_calendar(view.size, lx, ly) {
@@ -899,7 +979,13 @@ impl Host {
             }
         }
         let (id, rect) = (view.id.clone(), view.rect);
+        let original = self
+            .layout
+            .get(&id)
+            .map(|widget| widget.placement.clone())
+            .unwrap_or_else(|| Placement::floating(0.0, 0.0));
         self.hover = None;
+        self.gallery.hovered = None;
         self.drag = Some(WidgetDrag {
             id,
             grab_dx: x - rect.x,
@@ -907,6 +993,7 @@ impl Host {
             start_x: x,
             start_y: y,
             moved: false,
+            original,
         });
         unsafe {
             let _ = SetCapture(self.input);
@@ -922,6 +1009,9 @@ impl Host {
             let _ = ReleaseCapture();
         }
         if !drag.moved {
+            if self.gallery.open {
+                return Ok(());
+            }
             let next = self.widget_hover_at(x, y);
             return self.set_hover(next);
         }
@@ -929,30 +1019,50 @@ impl Host {
             self.refresh_region();
             return Ok(());
         };
-        let (kind, size, raw_x, raw_y) = {
+        let (kind, size, target) = {
             let view = &self.views[index];
-            (view.kind, view.size, view.rect.x, view.rect.y)
+            (view.kind, view.size, view.rect)
         };
-        let placement = placement_from_px(
-            self.display,
-            kind,
-            size,
-            raw_x,
-            raw_y,
-            SNAP_DIP * self.display.scale,
-        );
-        let rect = widget_rect_px(self.display, kind, size, &placement);
+        let others: Vec<Rect> = self
+            .views
+            .iter()
+            .enumerate()
+            .filter(|(other_index, _)| *other_index != index)
+            .map(|(_, view)| view.rect)
+            .collect();
+        // Snap to the nearest slot that leaves the consistent gap; if the desktop is full, return
+        // to the widget's previous slot instead of overlapping.
+        let (placement, rect, moved) = if let Some((col, row)) =
+            nearest_free_slot(self.display, kind, size, target, &others)
+        {
+            let placement = slot_placement(self.display, kind, size, col, row);
+            let moved = placement != drag.original;
+            (
+                placement,
+                slot_rect(self.display, kind, size, col, row),
+                moved,
+            )
+        } else {
+            let rect = widget_rect_px(self.display, kind, size, &drag.original);
+            (drag.original, rect, false)
+        };
         self.views[index].rect = rect;
         let shape = self.widget_shape(rect);
         let spring = snap_spring();
         err(self.views[index]
             .glass
             .move_to(shape, [Some(spring), Some(spring), None, None, None]))?;
-        self.layout.set_placement(&drag.id, placement);
+        if moved {
+            self.layout.set_placement(&drag.id, placement);
+            self.commit_layout();
+        }
         self.refresh_region();
-        self.commit_layout();
-        let next = self.widget_hover_at(x, y);
-        self.set_hover(next)?;
+        if self.gallery.open {
+            self.hover = None;
+        } else {
+            let next = self.widget_hover_at(x, y);
+            self.set_hover(next)?;
+        }
         Ok(())
     }
 
@@ -969,8 +1079,10 @@ impl Host {
         self.set_widget_size(&id, size, true)
     }
 
-    /// Resizes a widget in place: the old top-left stays put (quantized to the grid), and the
-    /// compositor animates the footprint while the content is repainted for the new size.
+    /// Morphs a widget between square and tile: the old content fades out while the new content
+    /// fades in and the compositor springs the card footprint. The old top-left is kept on the
+    /// grid; if growing would overlap a neighbour, the nearest free slot around it is used instead
+    /// (or the resize is ignored when the desktop is full).
     fn set_widget_size(&mut self, id: &str, size: WidgetSize, commit: bool) -> Result<(), String> {
         let Some(index) = self.view_index(id) else {
             return Ok(());
@@ -982,15 +1094,20 @@ impl Host {
             let view = &self.views[index];
             (view.kind, view.rect)
         };
-        let placement = placement_from_px(
-            self.display,
-            kind,
-            size,
-            old_rect.x,
-            old_rect.y,
-            SNAP_DIP * self.display.scale,
-        );
-        let rect = widget_rect_px(self.display, kind, size, &placement);
+        let target = free_drag_rect(self.display, kind, size, old_rect.x, old_rect.y);
+        let others: Vec<Rect> = self
+            .views
+            .iter()
+            .enumerate()
+            .filter(|(other_index, _)| *other_index != index)
+            .map(|(_, view)| view.rect)
+            .collect();
+        let Some((col, row)) = nearest_free_slot(self.display, kind, size, target, &others) else {
+            return Ok(());
+        };
+        let placement = slot_placement(self.display, kind, size, col, row);
+        let rect = slot_rect(self.display, kind, size, col, row);
+        self.cleanup_morphs();
         self.layout.set_size(id, size, placement);
         if self
             .hover
@@ -999,18 +1116,53 @@ impl Host {
         {
             self.hover = None;
         }
+
+        // Crossfade two content layers: the old footprint stays painted as the outgoing layer, the
+        // new footprint is a fresh layer painted for the new size.
+        let new_layer = err(self.gfx.layer())?;
+        let glass = &self.views[index].glass;
+        err(glass.attach_content(&err(new_layer.visual.cast::<Visual>())?))?;
+        err(new_layer.visual.SetOpacity(0.0))?;
+        let old_layer = std::mem::replace(&mut self.views[index].content, new_layer);
         {
             let view = &mut self.views[index];
+            view.outgoing.push(old_layer);
             view.size = size;
             view.rect = rect;
         }
         self.paint_view(&self.views[index])?;
+
+        let outgoing = self.views[index]
+            .outgoing
+            .last()
+            .ok_or_else(|| "missing morph snapshot".to_string())?;
+        err(outgoing.fade(
+            Some(1.0),
+            0.0,
+            Duration::from_millis(MORPH_MS),
+            Duration::ZERO,
+        ))?;
+        err(self.views[index].content.fade(
+            Some(0.0),
+            1.0,
+            Duration::from_millis(180),
+            Duration::from_millis(20),
+        ))?;
+
         let shape = self.widget_shape(rect);
-        let spring = snap_spring();
+        let spring = Spring::from_framer(360.0, 30.0, 1.0);
         err(self.views[index].glass.move_to(
             shape,
             [Some(spring), Some(spring), Some(spring), Some(spring), None],
         ))?;
+        unsafe {
+            let _ = SetTimer(
+                Some(self.input),
+                MORPH_TIMER_ID,
+                (MORPH_MS + 80) as u32,
+                None,
+            );
+        }
         self.refresh_region();
         if commit {
             self.commit_layout();
@@ -1018,9 +1170,17 @@ impl Host {
         Ok(())
     }
 
+    fn in_gallery_panel(&self, x: f32, y: f32) -> bool {
+        self.gallery.panel_rect.contains(x, y)
+    }
+
     fn on_input(&mut self, event: InputEvent) -> Result<(), String> {
         match event {
             InputEvent::Timer => Ok(()),
+            InputEvent::CleanupMorph => {
+                self.cleanup_morphs();
+                Ok(())
+            }
             InputEvent::Reassert { followups } => {
                 if !self.gallery.open {
                     send_to_desktop(self.show);
@@ -1042,39 +1202,65 @@ impl Host {
                 Ok(())
             }
             InputEvent::Leave => {
-                if self.gallery.open {
-                    if self.gallery.drag.is_none() {
+                if self.drag.is_none() && self.gallery.drag.is_none() {
+                    if self.gallery.open {
                         self.set_gallery_hover(None, false)?;
+                    } else {
+                        self.set_hover(None)?;
                     }
-                } else if self.drag.is_none() {
-                    self.set_hover(None)?;
                 }
                 Ok(())
             }
             InputEvent::Move(x, y) => {
-                if self.gallery.open {
-                    self.on_gallery_move(x as f32, y as f32)
+                let (fx, fy) = (x as f32, y as f32);
+                if self.gallery.drag.is_some() || self.drag.is_some() {
+                    if self.gallery.drag.is_some() {
+                        self.on_gallery_move(fx, fy)
+                    } else {
+                        self.on_widget_move(fx, fy)
+                    }
+                } else if self.gallery.open {
+                    if self.in_gallery_panel(fx, fy) {
+                        self.on_gallery_move(fx, fy)
+                    } else {
+                        self.set_gallery_hover(None, false)
+                    }
                 } else {
-                    self.on_widget_move(x as f32, y as f32)
+                    self.on_widget_move(fx, fy)
                 }
             }
             InputEvent::LDown(x, y) => {
-                if self.gallery.open {
-                    self.on_gallery_down(x as f32, y as f32)
-                } else {
-                    self.on_widget_down(x as f32, y as f32)
+                let (fx, fy) = (x as f32, y as f32);
+                if self.drag.is_some() || self.gallery.drag.is_some() {
+                    return Ok(());
                 }
+                if self.gallery.open {
+                    if self.in_gallery_panel(fx, fy) {
+                        return self.on_gallery_down(fx, fy);
+                    }
+                    if self.view_at(fx, fy).is_some() {
+                        // Existing widgets can be rearranged while the library is open.
+                        return self.on_widget_down(fx, fy);
+                    }
+                    // Clicking empty desktop leaves edit mode.
+                    return self.on_gallery_down(fx, fy);
+                }
+                self.on_widget_down(fx, fy)
             }
             InputEvent::LUp(x, y) => {
-                if self.gallery.open {
-                    self.on_gallery_up(x as f32, y as f32)
+                let (fx, fy) = (x as f32, y as f32);
+                if self.gallery.drag.is_some() {
+                    self.on_gallery_up(fx, fy)
+                } else if self.drag.is_some() {
+                    self.on_widget_up(fx, fy)
                 } else {
-                    self.on_widget_up(x as f32, y as f32)
+                    Ok(())
                 }
             }
             InputEvent::RUp(x, y) => {
-                if !self.gallery.open {
-                    self.on_widget_right_click(x as f32, y as f32)
+                let (fx, fy) = (x as f32, y as f32);
+                if self.drag.is_none() && self.view_at(fx, fy).is_some() {
+                    self.on_widget_right_click(fx, fy)
                 } else {
                     Ok(())
                 }
@@ -1082,7 +1268,7 @@ impl Host {
         }
     }
 
-    /// Checks the wall clock and repaints only what changed (minute/day boundaries).
+    /// Checks the wall clock and battery, repainting only what changed (minute/day boundaries).
     fn update_time(&mut self) -> Result<(), String> {
         let now = now_local();
         let minute_changed = now.minute != self.now.minute
@@ -1090,17 +1276,23 @@ impl Host {
             || !same_day(&now, &self.now);
         let day_changed = !same_day(&now, &self.now);
         self.now = now;
-        if !minute_changed {
+        let battery = read_battery();
+        let battery_changed = battery != self.battery;
+        self.battery = battery;
+        if !minute_changed && !battery_changed {
             return Ok(());
         }
-        // Repaint hidden widgets too, so closing the gallery always reveals a current time/day.
         for view in &self.views {
-            if view.kind == WidgetKind::Clock || (day_changed && view.kind == WidgetKind::Calendar)
-            {
+            let repaint = match view.kind {
+                WidgetKind::Clock => minute_changed,
+                WidgetKind::Calendar => minute_changed && day_changed,
+                WidgetKind::Battery => battery_changed,
+            };
+            if repaint {
                 self.paint_view(view)?;
             }
         }
-        if self.gallery.open {
+        if self.gallery.open && minute_changed {
             self.paint_gallery()?;
             if let Some(drag) = &self.gallery.drag {
                 self.paint_ghost(drag.kind)?;
@@ -1136,7 +1328,7 @@ impl Host {
                     }
                 }
                 self.layout = sanitized;
-                self.quantize_layout();
+                self.resolve_layout_overlaps();
                 self.sync_views()?;
                 self.publish_layout();
                 self.refresh_region();
@@ -1183,7 +1375,7 @@ impl Host {
                     }
                 }
                 self.layout = WidgetLayout::starter();
-                self.quantize_layout();
+                self.resolve_layout_overlaps();
                 self.sync_views()?;
                 self.refresh_region();
                 self.commit_layout();
@@ -1346,23 +1538,7 @@ fn run_inner(
     let settings = config.settings.clone();
     let palette = Palette::from_settings(&settings);
     let overlay = (display.width as f32, display.height as f32);
-
-    // Scrim: full-monitor dim while the gallery is raised.
-    let scrim = err(gfx.compositor.CreateSpriteVisual())?;
-    err(scrim.SetSize(Vector2 {
-        X: overlay.0,
-        Y: overlay.1,
-    }))?;
-    err(scrim.SetOffset(Vector3 {
-        X: 0.0,
-        Y: 0.0,
-        Z: 0.0,
-    }))?;
-    err(scrim.SetBrush(&err(gfx
-        .compositor
-        .CreateColorBrushWithColor(ui_color(0.0, 0.0, 0.0, 0.30)))?))?;
-    err(scrim.SetIsVisible(false))?;
-    err(err(root.Children())?.InsertAtTop(&scrim))?;
+    let battery = read_battery();
 
     let gallery_glass = err(Glass::new(&gfx, overlay))?;
     err(gallery_glass.apply_theme(&palette))?;
@@ -1389,16 +1565,17 @@ fn run_inner(
             glass: gallery_glass,
             content: gallery_content,
             ghost,
-            scrim,
             open: false,
             hovered: None,
             close_hover: false,
             drag: None,
             panel_rect: Rect::default(),
+            minimized_windows: Vec::new(),
         },
         hover: None,
         drag: None,
         now,
+        battery,
         reassert_left: 0,
         layout_shared,
         gallery_shared: gallery_shared.clone(),
@@ -1406,7 +1583,7 @@ fn run_inner(
         _target: Box::new(target),
     };
 
-    host.quantize_layout();
+    host.resolve_layout_overlaps();
     host.publish_layout();
     host.sync_views()?;
     host.refresh_region();

@@ -18,6 +18,8 @@ pub mod service;
 pub mod settings;
 
 #[cfg(windows)]
+mod battery_view;
+#[cfg(windows)]
 mod calendar_view;
 #[cfg(windows)]
 mod clock_view;
@@ -40,7 +42,7 @@ mod paint;
 #[cfg(windows)]
 mod theme;
 
-pub use layout::{Edge, Placement, WidgetInstance, WidgetKind, WidgetLayout, WidgetSize};
+pub use layout::{Placement, WidgetInstance, WidgetKind, WidgetLayout, WidgetSize};
 pub use service::{Command, StartConfig, WidgetEvent, WidgetsHandle, WidgetsStatus};
 pub use settings::{ThemeMode, WidgetSettings};
 pub use settings::{ENABLED_KEY, LAYOUT_KEY};

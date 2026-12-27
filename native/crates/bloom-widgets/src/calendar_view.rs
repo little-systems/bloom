@@ -1,4 +1,4 @@
-//! Calendar widget painter and hit geometry for the square (200×200) and tile (360×200)
+//! Calendar widget painter and hit geometry for the square (200×200) and tile (412×200)
 //! footprints. All coordinates are DIPs. The card height is fixed; months needing fewer than six
 //! rows simply leave breathing room at the bottom.
 
@@ -53,7 +53,8 @@ fn metrics(size: WidgetSize) -> CalMetrics {
     let (pad_x, grid_w) = if small {
         (12.0, width - 24.0)
     } else {
-        (40.0, 280.0)
+        // Keep the month grid (280 DIPs wide) centred in the wider tile.
+        ((width - 280.0) / 2.0, 280.0)
     };
     CalMetrics {
         width,

@@ -157,6 +157,11 @@ impl Glass {
         visual.StartAnimation(h!("Offset"), &x)
     }
 
+    /// Detaches a previously attached content layer (used to retire a morph crossfade snapshot).
+    pub fn detach_content(&self, visual: &Visual) -> Result<()> {
+        self.body.Children()?.Remove(visual)
+    }
+
     pub fn set_visible(&self, visible: bool) -> Result<()> {
         self.root.SetIsVisible(visible)
     }

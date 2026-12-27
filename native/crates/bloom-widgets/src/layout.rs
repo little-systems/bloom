@@ -16,15 +16,17 @@ pub const DEFAULT_DISPLAY: &str = "primary";
 pub enum WidgetKind {
     Clock,
     Calendar,
+    Battery,
 }
 
 impl WidgetKind {
-    pub const ALL: [WidgetKind; 2] = [WidgetKind::Clock, WidgetKind::Calendar];
+    pub const ALL: [WidgetKind; 3] = [WidgetKind::Clock, WidgetKind::Calendar, WidgetKind::Battery];
 
     pub fn as_str(self) -> &'static str {
         match self {
             WidgetKind::Clock => "clock",
             WidgetKind::Calendar => "calendar",
+            WidgetKind::Battery => "battery",
         }
     }
 
@@ -32,13 +34,14 @@ impl WidgetKind {
         match value {
             "clock" => Some(WidgetKind::Clock),
             "calendar" => Some(WidgetKind::Calendar),
+            "battery" => Some(WidgetKind::Battery),
             _ => None,
         }
     }
 }
 
-/// Two widget footprints: a wide tile and a square. Both are 200 DIPs tall and their widths are
-/// multiples of the 20-DIP layout grid.
+/// Two widget footprints: a wide tile and a square. Both are 200 DIPs tall; a tile is exactly two
+/// squares plus the 12-DIP gap so two adjacent squares line up flush beneath one tile.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WidgetSize {
@@ -73,46 +76,14 @@ impl WidgetSize {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Edge {
-    Top,
-    Bottom,
-    Left,
-    Right,
-}
-
-impl Edge {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Edge::Top => "top",
-            Edge::Bottom => "bottom",
-            Edge::Left => "left",
-            Edge::Right => "right",
-        }
-    }
-
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "top" => Some(Edge::Top),
-            "bottom" => Some(Edge::Bottom),
-            "left" => Some(Edge::Left),
-            "right" => Some(Edge::Right),
-            _ => None,
-        }
-    }
-}
-
-/// Where a widget sits on its display.
-///
-/// Floating coordinates and edge offsets are normalized `0.0..=1.0` over the display's usable work
-/// area, measured over the free travel range so `1.0` means flush against the far edge. The host
-/// converts to physical pixels at the display's own WebView-free DPI scale.
+/// Where a widget sits on its display: a grid-slot position stored as normalized `0.0..=1.0`
+/// coordinates over the display's usable work area and free travel range (so `1.0` is flush against
+/// the far edge). The host quantizes this to a grid slot and rejects overlaps with a consistent
+/// gap; normalized storage keeps layouts valid across DPI and resolution changes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "camelCase")]
 pub enum Placement {
     Floating { x: f32, y: f32 },
-    Edge { edge: Edge, offset: f32 },
 }
 
 impl Placement {
@@ -120,28 +91,19 @@ impl Placement {
         Placement::Floating { x, y }.normalized()
     }
 
-    pub fn edge(edge: Edge, offset: f32) -> Self {
-        Placement::Edge { edge, offset }.normalized()
-    }
-
-    /// Clamps both coordinates, replacing non-finite values with a safe center.
+    /// Clamps coordinates, replacing non-finite values with a safe center.
     pub fn normalized(self) -> Self {
-        let norm = |v: f32, fallback: f32| {
+        let norm = |v: f32| {
             if v.is_finite() {
                 v.clamp(0.0, 1.0)
             } else {
-                fallback
+                0.5
             }
         };
-        match self {
-            Placement::Floating { x, y } => Placement::Floating {
-                x: norm(x, 0.5),
-                y: norm(y, 0.5),
-            },
-            Placement::Edge { edge, offset } => Placement::Edge {
-                edge,
-                offset: norm(offset, 0.5),
-            },
+        let Placement::Floating { x, y } = self;
+        Placement::Floating {
+            x: norm(x),
+            y: norm(y),
         }
     }
 }
@@ -195,7 +157,7 @@ impl WidgetLayout {
     }
 
     /// First-run layout: Calendar tile above a Clock square in the right-hand grid column.
-    /// The host quantizes both placements onto the display's 20-DIP grid on startup.
+    /// The host quantizes both placements onto the display's slot grid on startup.
     pub fn starter() -> Self {
         Self {
             version: LAYOUT_VERSION,
@@ -365,6 +327,7 @@ mod tests {
                 {"id": "a", "kind": "clock", "size": "square", "display": "primary", "placement": {"mode": "floating", "x": 0.2, "y": 0.3}},
                 {"id": "b", "kind": "weather", "placement": {"mode": "floating", "x": 0.2, "y": 0.3}},
                 {"id": "c", "kind": "calendar", "placement": {"mode": "edge", "edge": "left", "offset": 0.5}},
+                {"id": "d", "kind": "battery", "placement": {"mode": "floating", "x": 0.4, "y": 0.5}},
                 "nonsense",
                 {"id": "a", "kind": "calendar", "size": "giant", "placement": {"mode": "floating", "x": 4.0, "y": -2.0}}
             ]
@@ -373,13 +336,12 @@ mod tests {
         assert_eq!(layout.widgets.len(), 3);
         assert_eq!(layout.widgets[0].id, "a");
         assert_eq!(layout.widgets[0].size, WidgetSize::Square);
-        // Missing or unknown sizes fall back to the wide tile for old/external layouts.
-        assert_eq!(layout.widgets[1].id, "c");
+        // Missing or unknown sizes fall back to the wide tile; edge placements from old builds are
+        // dropped and re-homed by the user on the slot grid.
+        assert_eq!(layout.widgets[1].id, "d");
+        assert_eq!(layout.widgets[1].kind, WidgetKind::Battery);
         assert_eq!(layout.widgets[1].size, WidgetSize::Tile);
-        assert_eq!(
-            layout.widgets[1].placement,
-            Placement::edge(Edge::Left, 0.5)
-        );
+        assert_eq!(layout.widgets[1].placement, Placement::floating(0.4, 0.5));
         assert_eq!(layout.widgets[2].id, "a-2");
         assert_eq!(layout.widgets[2].size, WidgetSize::Tile);
         assert_eq!(
@@ -434,11 +396,8 @@ mod tests {
             Placement::Floating { x: 0.5, y: 1.0 }
         );
         assert_eq!(
-            Placement::edge(Edge::Right, f32::INFINITY),
-            Placement::Edge {
-                edge: Edge::Right,
-                offset: 0.5
-            }
+            Placement::floating(-2.0, f32::INFINITY),
+            Placement::Floating { x: 0.0, y: 0.5 }
         );
     }
 }

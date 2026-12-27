@@ -228,22 +228,6 @@ pub fn chevron(
     line(dc, gfx, tip, cy, tail, cy + half_h, width, c);
 }
 
-/// A small close "x" icon centred at `(cx, cy)`.
-#[allow(clippy::too_many_arguments)]
-pub fn close_icon(
-    dc: &ID2D1DeviceContext,
-    gfx: &Gfx,
-    cx: f32,
-    cy: f32,
-    size: f32,
-    width: f32,
-    c: Color,
-) {
-    let h = size * 0.5;
-    line(dc, gfx, cx - h, cy - h, cx + h, cy + h, width, c);
-    line(dc, gfx, cx + h, cy - h, cx - h, cy + h, width, c);
-}
-
 /// A small two-ring calendar glyph; used on gallery cards.
 #[allow(clippy::too_many_arguments)]
 pub fn calendar_icon(dc: &ID2D1DeviceContext, gfx: &Gfx, x: f32, y: f32, w: f32, h: f32, c: Color) {

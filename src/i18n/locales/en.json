@@ -215,28 +215,10 @@
 		},
 		"desktopWidgets": {
 			"enable": "Desktop Widgets",
-			"enableDesc": "Native Clock and Calendar cards that stay on your desktop, behind open apps.",
-			"gallery": "Widget Gallery",
-			"galleryDesc": "Open the gallery on the desktop and drag a widget into place.",
-			"galleryOpen": "Drag a card onto the desktop, or click it to add it in the next free spot.",
-			"openGallery": "Open Gallery",
-			"closeGallery": "Close Gallery",
-			"addTitle": "Add a Widget",
-			"controlHint": "Drag widgets on the desktop to move them on the grid. Right-click a widget to switch between square and tile.",
-			"sizeLabel": "Size of {{name}} widget",
-			"square": "Square",
-			"tile": "Tile",
-			"clock": "Clock",
-			"calendar": "Calendar",
-			"empty": "No widgets on the desktop yet. Add one above or drag one from the gallery.",
-			"placementFloating": "Floating",
-			"placementTop": "Top edge",
-			"placementBottom": "Bottom edge",
-			"placementLeft": "Left edge",
-			"placementRight": "Right edge",
-			"remove": "Remove {{name}}",
-			"reset": "Reset Widget Layout",
-			"resetDesc": "Restore the Calendar tile above the Clock square in the right-hand grid column."
+			"enableDesc": "Native desktop widgets that stay on your desktop, behind open apps.",
+			"gallery": "Widget Library",
+			"galleryDesc": "Show the desktop and open the widget library. Drag widgets out, arrange them, then click Done.",
+			"addWidgets": "Add Widgets…"
 		},
 		"overlays": {
 			"volume": "Volume HUD",
@@ -749,6 +731,7 @@
 			"diskManagement": "Disk Management",
 			"computerManagement": "Computer Management",
 			"taskManager": "Task Manager",
+			"addWidgets": "Add Widgets…",
 			"taskbarSettings": "Taskbar Settings"
 		},
 		"dockExtras": {
