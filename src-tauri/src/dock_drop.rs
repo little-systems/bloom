@@ -10,7 +10,6 @@
 //! dock webview as `dock-drag` events. The webview hit-tests its icons and
 //! calls back into the commands here.
 use std::cell::{Cell, RefCell};
-use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 
 use tauri::{AppHandle, Emitter, Manager};
@@ -192,6 +191,7 @@ unsafe fn dragged_items(data: &IDataObject) -> Vec<DraggedItem> {
 #[implement(IDropTarget)]
 struct DockDropTarget {
     app: AppHandle,
+    label: String,
     hwnd: HWND,
     effect: Cell<DROPEFFECT>,
     last_point: Cell<(i32, i32)>,
@@ -219,14 +219,16 @@ impl DockDropTarget {
         if let Some(items) = items {
             event["items"] = serde_json::to_value(items).unwrap_or_default();
         }
-        let _ = self.app.emit_to("dock", "dock-drag", event);
+        let _ = self.app.emit_to(self.label.as_str(), "dock-drag", event);
     }
 
     /// The webview sees no pointer events during a system drag, so the dock
     /// counts as hovered while a drag is over it: it stays open and keeps
     /// taking the drag.
     fn set_hovered(&self, hovered: bool) {
-        crate::state::DOCK_IS_HOVERED.store(hovered, Ordering::Relaxed);
+        crate::state::update_window_state(&self.label, |state| {
+            state.dock_hovered = hovered;
+        });
     }
 }
 
@@ -301,18 +303,12 @@ impl IDropTarget_Impl for DockDropTarget_Impl {
     }
 }
 
-/// (Re)registers the dock's drop target on its window and every current
-/// descendant. Safe to call again; it replaces earlier registrations.
+/// (Re)registers the drop target on every dock window and each of its current
+/// descendants. Safe to call again; it replaces earlier registrations.
 pub fn setup(app: &AppHandle) {
-    let Some(hwnd) = app
-        .get_webview_window("dock")
-        .and_then(|window| window.hwnd().ok())
-    else {
-        return;
-    };
-
     struct Context {
         app: AppHandle,
+        label: String,
         top: HWND,
         targets: Vec<IDropTarget>,
     }
@@ -320,6 +316,7 @@ pub fn setup(app: &AppHandle) {
     unsafe fn register(hwnd: HWND, context: &mut Context) {
         let target: IDropTarget = DockDropTarget {
             app: context.app.clone(),
+            label: context.label.clone(),
             hwnd: context.top,
             effect: Cell::new(DROPEFFECT_NONE),
             last_point: Cell::new((i32::MIN, i32::MIN)),
@@ -338,22 +335,35 @@ pub fn setup(app: &AppHandle) {
         BOOL(1)
     }
 
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    let mut all_targets = Vec::new();
+    for label in
+        crate::monitors::labels_for_role_with_windows(app, crate::monitors::WindowRole::Dock)
+    {
+        let Some(hwnd) = app
+            .get_webview_window(&label)
+            .and_then(|window| window.hwnd().ok())
+        else {
+            continue;
+        };
         let mut context = Context {
             app: app.clone(),
+            label,
             top: hwnd,
             targets: Vec::new(),
         };
-        register(hwnd, &mut context);
-        let _ = EnumChildWindows(
-            Some(hwnd),
-            Some(child),
-            LPARAM(&mut context as *mut Context as isize),
-        );
-        if let Ok(mut store) = DOCK_DROP_TARGETS.lock() {
-            *store = Some(TargetStore(context.targets));
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            register(hwnd, &mut context);
+            let _ = EnumChildWindows(
+                Some(hwnd),
+                Some(child),
+                LPARAM(&mut context as *mut Context as isize),
+            );
         }
+        all_targets.extend(context.targets);
+    }
+    if let Ok(mut store) = DOCK_DROP_TARGETS.lock() {
+        *store = Some(TargetStore(all_targets));
     }
 }
 
@@ -397,11 +407,20 @@ pub async fn dock_pins_for_dropped(
 /// the taskbar does, without minimizing it when it's already in front.
 #[tauri::command]
 pub async fn raise_window_for_drag(app: AppHandle, hwnd: isize) {
-    let bars: Vec<isize> = ["dock", "main"]
-        .iter()
-        .filter_map(|label| app.get_webview_window(label)?.hwnd().ok())
-        .map(|bar| bar.0 as isize)
-        .collect();
+    let mut bars: Vec<isize> = Vec::new();
+    for role in [
+        crate::monitors::WindowRole::Dock,
+        crate::monitors::WindowRole::Notch,
+    ] {
+        for label in crate::monitors::labels_for_role_with_windows(&app, role) {
+            if let Some(hwnd) = app
+                .get_webview_window(&label)
+                .and_then(|window| window.hwnd().ok())
+            {
+                bars.push(hwnd.0 as isize);
+            }
+        }
+    }
     let _ = tauri::async_runtime::spawn_blocking(move || unsafe {
         use windows::Win32::UI::WindowsAndMessaging::{
             IsIconic, IsWindow, SetForegroundWindow, SetWindowPos, ShowWindow, HWND_NOTOPMOST,

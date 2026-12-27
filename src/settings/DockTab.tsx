@@ -24,6 +24,8 @@ import {
 	X
 } from "lucide-react";
 import { SettingRow } from "./SettingRow";
+import { MonitorPicker } from "./MonitorPicker";
+import type { MonitorSelectionMode } from "../monitors";
 import {
 	KNOWN_FOLDER_OPTIONS,
 	driveLetter,
@@ -125,6 +127,12 @@ interface DockTabProps {
 	dockPreviewEnabled: boolean;
 	toggleDockPreview: () => void;
 	dockShowBackgroundApps: boolean;
+	dockMonitors: MonitorSelectionMode;
+	setDockMonitorsValue: (mode: MonitorSelectionMode) => void;
+	dockMonitorIds: string[];
+	toggleDockMonitorId: (id: string) => void;
+	dockPerMonitorApps: boolean;
+	toggleDockPerMonitorApps: () => void;
 	dockShowHiddenIcons: boolean;
 	toggleDockShowHiddenIcons: () => void;
 	toggleDockShowBackgroundApps: () => void;
@@ -165,6 +173,12 @@ export function DockTab({
 	dockPreviewEnabled,
 	toggleDockPreview,
 	dockShowBackgroundApps,
+	dockMonitors,
+	setDockMonitorsValue,
+	dockMonitorIds,
+	toggleDockMonitorId,
+	dockPerMonitorApps,
+	toggleDockPerMonitorApps,
 	dockShowHiddenIcons,
 	toggleDockShowHiddenIcons,
 	toggleDockShowBackgroundApps,
@@ -292,6 +306,14 @@ export function DockTab({
 							</select>
 						</SettingRow>
 
+						<MonitorPicker
+							mode={dockMonitors}
+							selectedIds={dockMonitorIds}
+							description={t("settings.displays.dockDescription")}
+							onModeChange={setDockMonitorsValue}
+							onToggleId={toggleDockMonitorId}
+						/>
+
 						{dockMode !== "fixed" && (
 							<SettingRow
 								previewId="peek-delay"
@@ -341,6 +363,23 @@ export function DockTab({
 									aria-label={t("ui.dockTab.showBackgroundApps")}
 									checked={dockShowBackgroundApps}
 									onChange={toggleDockShowBackgroundApps}
+								/>
+								<span className="slider"></span>
+							</label>
+						</SettingRow>
+
+						<SettingRow
+							previewId="per-monitor-apps"
+							icon={Monitor}
+							label={t("settings.dock.perMonitorApps")}
+							desc={t("settings.dock.perMonitorAppsDesc")}
+						>
+							<label className="toggle-switch">
+								<input
+									type="checkbox"
+									aria-label={t("settings.dock.perMonitorApps")}
+									checked={dockPerMonitorApps}
+									onChange={toggleDockPerMonitorApps}
 								/>
 								<span className="slider"></span>
 							</label>

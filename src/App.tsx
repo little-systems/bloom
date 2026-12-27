@@ -30,6 +30,9 @@ import { CompactMediaPlayer } from "./CompactMediaPlayer";
 import { singleFlight } from "./singleFlight";
 import { useWeather } from "./hooks/useWeather";
 import { useSettingsSync } from "./hooks/useSettingsSync";
+import { useWindowMonitorContext } from "./hooks/useWindowMonitorContext";
+import { NOTCH_MEDIA_ALL_DISPLAYS_KEY } from "./monitors";
+import { isNotchWindowLabel } from "./windowRole";
 import { t, tCount, resolveLanguage, setLocale, useTranslation, getLocale } from "./i18n";
 import { useTrailingThrottle } from "./hooks/useTrailingThrottle";
 import { useMediaSourceIcon } from "./hooks/useMediaSourceIcon";
@@ -414,6 +417,19 @@ interface MediaInfo {
 	position_updated_at?: number;
 }
 
+const NO_MEDIA_INFO: MediaInfo = {
+	title: "",
+	artist: "",
+	is_playing: false,
+	has_media: false,
+	artwork: undefined,
+	source_app: null,
+	position_ms: 0,
+	duration_ms: 0,
+	seek_enabled: false,
+	position_updated_at: 0
+};
+
 interface WifiStatus {
 	enabled: boolean;
 	connected: boolean;
@@ -649,6 +665,15 @@ function useRegionGatedReveal(
 
 function App() {
 	useTranslation();
+	const monitorContext = useWindowMonitorContext();
+	const isPrimaryNotch = monitorContext ? monitorContext.is_primary : true;
+	const monitorId = monitorContext?.monitor.id ?? null;
+	const [mediaAllDisplays, setMediaAllDisplays] = useState(
+		() => localStorage.getItem(NOTCH_MEDIA_ALL_DISPLAYS_KEY) !== "false"
+	);
+	const mediaAllowedHere = mediaAllDisplays || isPrimaryNotch;
+	const mediaAllowedRef = useRef(mediaAllowedHere);
+	mediaAllowedRef.current = mediaAllowedHere;
 
 	useEffect(() => {
 		return initTheme();
@@ -750,7 +775,51 @@ function App() {
 	});
 	const [albumArtUrl, setAlbumArtUrl] = useState<string | null>(null);
 	const [albumArtKey, setAlbumArtKey] = useState(0);
+	const latestMediaRef = useRef<MediaInfo>(NO_MEDIA_INFO);
 	const sourceAppIcon = useMediaSourceIcon(mediaInfo.source_app);
+	const applyMediaInfo = useCallback((info: MediaInfo) => {
+		setIsPlaying(info.is_playing);
+		setMediaInfo((prev) => {
+			const prevArt = prev.artwork?.[0];
+			const nextArt = info.artwork?.[0];
+			const artChanged = prevArt !== nextArt;
+			if (
+				prev.title === info.title &&
+				prev.artist === info.artist &&
+				prev.is_playing === info.is_playing &&
+				prev.has_media === info.has_media &&
+				prev.source_app === info.source_app &&
+				!artChanged &&
+				prev.position_ms === info.position_ms &&
+				prev.duration_ms === info.duration_ms
+			) {
+				return prev;
+			}
+			if (nextArt) {
+				setAlbumArtUrl((prevUrl) => {
+					if (prevUrl !== nextArt) {
+						setAlbumArtKey((k) => k + 1);
+						return nextArt;
+					}
+					return prevUrl;
+				});
+			} else {
+				setAlbumArtUrl(null);
+			}
+			return info;
+		});
+	}, []);
+
+	// Per-display media: when `bloom-notch-media-all-displays` is off, only
+	// the primary notch shows the media widget and media peeks. Other notches
+	// still track the latest session so turning the option back on is immediate.
+	useEffect(() => {
+		if (mediaAllowedHere) {
+			applyMediaInfo(latestMediaRef.current);
+		} else {
+			applyMediaInfo(NO_MEDIA_INFO);
+		}
+	}, [mediaAllowedHere, applyMediaInfo]);
 	const [volume, setVolume] = useState(0.5);
 	const [isMuted, setIsMuted] = useState(false);
 	// Sliders show 0 while muted, matching the overlay HUD.
@@ -799,6 +868,7 @@ function App() {
 	useEffect(() => {
 		setWindowLabel(getCurrentWebviewWindow().label);
 	}, []);
+	const isNotch = isNotchWindowLabel(windowLabel);
 
 	// Update state
 	const [updateAvailable, setUpdateAvailable] = useState(false);
@@ -808,7 +878,7 @@ function App() {
 	const [showUpdatePulse, setShowUpdatePulse] = useState(false);
 
 	useEffect(() => {
-		if (windowLabel !== "main") return;
+		if (!isNotch) return;
 
 		let unlisten: (() => void) | undefined;
 		let disposed = false;
@@ -844,7 +914,7 @@ function App() {
 			unlisten?.();
 			if (updatePulseTimerRef.current) clearTimeout(updatePulseTimerRef.current);
 		};
-	}, [windowLabel, notchMode, triggerEventPeek]);
+	}, [isNotch, notchMode, triggerEventPeek]);
 
 	// Remote announcement shown as a persistent notch card until dismissed.
 	const {
@@ -886,7 +956,7 @@ function App() {
 	const [bloomMode, setBloomMode] = useState<BloomMode>("status");
 	const [agentSessionsExpanded, setAgentSessionsExpanded] = useState(false);
 	const agentAlerts = useAgentAlerts(
-		windowLabel === "main",
+		isNotch,
 		!isReady || !isVisible || startupAnimating || isOpen || announcementOpen || deviceAlertOnScreen || bloomMode === "shelf",
 		agentSessionsExpanded
 	);
@@ -1003,23 +1073,23 @@ function App() {
 	}, [isAnyInteraction]);
 
 	useEffect(() => {
-		if (windowLabel === "main") {
+		if (isNotch) {
 			invoke("set_notch_hovered", { hovered: isNotchHovered }).catch(() => {});
 		}
-	}, [isNotchHovered, windowLabel]);
+	}, [isNotchHovered, isNotch]);
 
 	// Tell the backend whether the notch is actually on screen so a hidden
 	// notch (smart/peek mode) stays click-through instead of swallowing clicks
 	// in its footprint.
 	useEffect(() => {
-		if (windowLabel === "main") {
+		if (isNotch) {
 			invoke("set_notch_visible", { visible: isVisible && !isHidden }).catch(() => {});
 		}
-	}, [isVisible, isHidden, windowLabel]);
+	}, [isVisible, isHidden, isNotch]);
 
 	useEffect(() => {
 		const updateRect = () => {
-			if (bloomRef.current && windowLabel === "main") {
+			if (bloomRef.current && isNotch) {
 				// Activity bubbles sit beside the pill and must stay clickable too.
 				const rects = [bloomRef.current, musicBubbleRef.current, shelfBubbleRef.current, agentBubbleRef.current]
 					.filter((el): el is NonNullable<typeof el> => el !== null)
@@ -1052,7 +1122,7 @@ function App() {
 			window.removeEventListener("resize", updateRect);
 			observer.disconnect();
 		};
-	}, [isExpanded, isHidden, windowLabel, scale]);
+	}, [isExpanded, isHidden, windowLabel, scale, monitorId]);
 
 	useEffect(() => {
 		if (!windowLabel) return;
@@ -1173,7 +1243,7 @@ function App() {
 		() => localStorage.getItem("bloom-notch-system-enabled") === "true"
 	);
 	const connectedDevices = useConnectedDevices(
-		windowLabel === "main" && settingsDevicesPanelEnabled
+		isNotch && settingsDevicesPanelEnabled
 	);
 	const [settingsTimerSoundEnabled, setSettingsTimerSoundEnabled] = useState(
 		() => localStorage.getItem("bloom-timer-sound-enabled") !== "false"
@@ -1290,16 +1360,20 @@ function App() {
 					setNotchMode(mapped);
 				}
 
+				const rawDockMode = getVal("bloom-dock-mode", "smart") as string;
+				const loadedDockMode = rawDockMode === "auto-hide" ? "smart" : rawDockMode;
+				setDockMode(loadedDockMode);
+				setDockEnabled(getVal("bloom-dock-enabled", "true") === "true");
+				setMediaAllDisplays(
+					getVal(NOTCH_MEDIA_ALL_DISPLAYS_KEY, "true") !== "false"
+				);
+
 				if (windowLabel === "main") {
 					const firstRun = localStorage.getItem("bloom-first-run") === null;
 					if (firstRun) {
 						// Startup is an explicit choice in first-time setup.
 						localStorage.setItem("bloom-first-run", "done");
 					}
-					const rawDockMode = getVal("bloom-dock-mode", "smart") as string;
-					const dockMode = rawDockMode === "auto-hide" ? "smart" : rawDockMode;
-					setDockMode(dockMode);
-					setDockEnabled(getVal("bloom-dock-enabled", "true") === "true");
 					const storedVersion = localStorage.getItem("bloom-app-version");
 					let waitForSplash = firstRun || storedVersion === null;
 					if (!waitForSplash) {
@@ -1400,6 +1474,7 @@ function App() {
 			"bloom-dock-enabled": setDockEnabled,
 			"bloom-dock-mode": setDockMode,
 			"bloom-notch-mode": setNotchMode,
+			[NOTCH_MEDIA_ALL_DISPLAYS_KEY]: setMediaAllDisplays,
 			"bloom-status-widgets": (value) => {
 				try {
 					const parsed = JSON.parse(value);
@@ -2413,7 +2488,7 @@ function App() {
 	}, []);
 
 	useEffect(() => {
-		if (windowLabel !== "main") return;
+		if (!isNotch) return;
 		const unlistenConnection = listen<BluetoothConnection>(
 			"bluetooth-connection",
 			({ payload }) => {
@@ -2477,7 +2552,7 @@ function App() {
 			unlistenJack.then((f) => f());
 			unlistenBuds.then((f) => f());
 		};
-	}, [windowLabel, showDeviceAlert]);
+	}, [isNotch, showDeviceAlert]);
 
 	// In a dev build, any drawing can be shown from the console, e.g.
 	// __bloomDeviceAlert("stem-buds", "AirPods Pro", true, 82), and a late
@@ -2762,50 +2837,15 @@ function App() {
 		const unlisten = listen<MediaInfo>("media-update", (event) => {
 			const info = event.payload;
 			if (!info) return;
-
-			setMediaInfo((prev) => {
-				// Find if artwork changed by checking the first element
-				const prevArt = prev.artwork?.[0];
-				const nextArt = info.artwork?.[0];
-				const artChanged = prevArt !== nextArt;
-
-				if (
-					prev.title === info.title &&
-					prev.artist === info.artist &&
-					prev.is_playing === info.is_playing &&
-					prev.has_media === info.has_media &&
-					prev.source_app === info.source_app &&
-					!artChanged &&
-					prev.position_ms === info.position_ms &&
-					prev.duration_ms === info.duration_ms
-				) {
-					return prev;
-				}
-
-				// Update playing state separately for the hook triggers
-				setIsPlaying(info.is_playing);
-
-				if (info.artwork && info.artwork.length > 0) {
-					const newArt = info.artwork[0];
-					setAlbumArtUrl((prev) => {
-						if (prev !== newArt) {
-							setAlbumArtKey((k) => k + 1);
-							return newArt;
-						}
-						return prev;
-					});
-				} else {
-					setAlbumArtUrl(null);
-				}
-
-				return info;
-			});
+			latestMediaRef.current = info;
+			if (!mediaAllowedRef.current) return;
+			applyMediaInfo(info);
 		});
 
 		return () => {
 			unlisten.then((fn) => fn());
 		};
-	}, []);
+	}, [applyMediaInfo]);
 
 	// Media controls via Tauri commands
 	/* Unused saveAndBroadcast removed to fix TS build error */
@@ -3059,8 +3099,8 @@ function App() {
 			const nextMode = dockMode === "fixed" ? "smart" : dockMode === "smart" ? "peek" : "fixed";
 			setDockMode(nextMode);
 			localStorage.setItem("bloom-dock-mode", nextMode);
-			invoke("save_setting", { key: "bloom-dock-mode", value: nextMode }).catch(console.error);
 			try {
+				await invoke("save_setting", { key: "bloom-dock-mode", value: nextMode });
 				await invoke("change_dock_mode", { mode: nextMode });
 			} catch (err) {
 				console.error("Failed to change dock mode:", err);
@@ -3075,8 +3115,8 @@ function App() {
 			const nextMode = notchMode === "fixed" ? "smart" : notchMode === "smart" ? "peek" : "fixed";
 			setNotchMode(nextMode);
 			localStorage.setItem("bloom-notch-mode", nextMode);
-			invoke("save_setting", { key: "bloom-notch-mode", value: nextMode }).catch(console.error);
 			try {
+				await invoke("save_setting", { key: "bloom-notch-mode", value: nextMode });
 				await invoke("change_notch_mode", { mode: nextMode });
 			} catch (err) {
 				console.error("Failed to change notch mode:", err);
@@ -3969,7 +4009,7 @@ function App() {
 	// state. Sent before paint after every render, but only when the region
 	// changes.
 	useLayoutEffect(() => {
-		if (windowLabel === "main") updateNotchRegion();
+		if (isNotch) updateNotchRegion();
 	});
 
 	return (

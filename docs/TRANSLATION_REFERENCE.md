@@ -171,6 +171,21 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.appearance.decreaseScale` | Decrease Scale |
 | `settings.appearance.increaseScale` | Increase Scale |
 
+## Settings → Displays
+
+| Reference key | English text |
+| --- | --- |
+| `settings.displays.showOn` | Show On |
+| `settings.displays.allDisplays` | All Displays |
+| `settings.displays.primaryDisplay` | Primary Display |
+| `settings.displays.selectedDisplays` | Selected Displays |
+| `settings.displays.noDisplays` | No displays detected |
+| `settings.displays.displayName` | Display {{number}} |
+| `settings.displays.primaryBadge` | Primary |
+| `settings.displays.selectedHint` | Disconnected displays keep their place and return when reconnected. |
+| `settings.displays.notchDescription` | Which displays show the notch |
+| `settings.displays.dockDescription` | Which displays show the dock |
+
 ## Settings → Dock
 
 | Reference key | English text |
@@ -179,6 +194,8 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.dock.enabledDesc` | Replace Windows taskbar |
 | `settings.dock.behavior` | Behavior |
 | `settings.dock.behaviorDesc` | Choose how the dock appears |
+| `settings.dock.perMonitorApps` | Show Apps Per Display |
+| `settings.dock.perMonitorAppsDesc` | Show an app only on the dock for the display containing its window |
 | `settings.dock.previews` | Show App Previews |
 | `settings.dock.previewsDesc` | Show window thumbnails on hover |
 | `settings.dock.showHiddenIcons` | Show Hidden Tray Icons |
@@ -216,6 +233,8 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.notch.timerSoundDesc` | Play a chime when the timer finishes |
 | `settings.notch.music` | Music Mode |
 | `settings.notch.musicDesc` | Interactive live music widget |
+| `settings.notch.mediaAllDisplays` | Media on All Displays |
+| `settings.notch.mediaAllDisplaysDesc` | Show the media widget and media peeks on every notch; off keeps them on the primary display's notch |
 | `settings.notch.compact` | Compact Mode |
 | `settings.notch.compactDesc` | Show visualizer &amp; artwork when collapsed |
 | `settings.notch.mediaLayout` | Media Layout |

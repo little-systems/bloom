@@ -17,9 +17,12 @@ import {
 	Activity,
 	X,
 	ChevronRight,
-	LayoutGrid
+	LayoutGrid,
+	Monitor
 } from "lucide-react";
 import { SettingRow } from "./SettingRow";
+import { MonitorPicker } from "./MonitorPicker";
+import type { MonitorSelectionMode } from "../monitors";
 import { CommandCenterLayoutEditor } from "../components/CommandCenterLayoutEditor";
 import { STATUS_WIDGET_DEFS, StatusWidgetsEditor } from "../components/StatusWidgetsEditor";
 import type { CommandCenterConfig as CommandCenterLayout } from "../commandCenter";
@@ -39,6 +42,12 @@ interface NotchTabProps {
 	setNotchModeValue: (mode: string) => void;
 	notchEdgeDelay: number;
 	handleNotchEdgeDelayChange: (val: number) => void;
+	notchMonitors: MonitorSelectionMode;
+	setNotchMonitorsValue: (mode: MonitorSelectionMode) => void;
+	notchMonitorIds: string[];
+	toggleNotchMonitorId: (id: string) => void;
+	notchMediaAllDisplays: boolean;
+	toggleNotchMediaAllDisplays: () => void;
 	calendarMondayFirst: boolean;
 	toggleCalendarMondayFirst: () => void;
 	calendarEnabled: boolean;
@@ -95,6 +104,12 @@ export function NotchTab({
 	setNotchModeValue,
 	notchEdgeDelay,
 	handleNotchEdgeDelayChange,
+	notchMonitors,
+	setNotchMonitorsValue,
+	notchMonitorIds,
+	toggleNotchMonitorId,
+	notchMediaAllDisplays,
+	toggleNotchMediaAllDisplays,
 	calendarMondayFirst,
 	toggleCalendarMondayFirst,
 	calendarEnabled,
@@ -235,6 +250,14 @@ export function NotchTab({
 						/>
 					</SettingRow>
 				)}
+
+				<MonitorPicker
+					mode={notchMonitors}
+					selectedIds={notchMonitorIds}
+					description={t("settings.displays.notchDescription")}
+					onModeChange={setNotchMonitorsValue}
+					onToggleId={toggleNotchMonitorId}
+				/>
 			</div>
 
 			<div className="setting-group-label">{t("ui.notchTab.panels")}</div>
@@ -411,6 +434,25 @@ export function NotchTab({
 						<span className="slider"></span>
 					</label>
 				</SettingRow>
+
+				{musicModeEnabled && (
+					<SettingRow
+						previewId="media-all-displays"
+						icon={Monitor}
+						label={t("settings.notch.mediaAllDisplays")}
+						desc={t("settings.notch.mediaAllDisplaysDesc")}
+					>
+						<label className="toggle-switch">
+							<input
+								type="checkbox"
+								aria-label={t("settings.notch.mediaAllDisplays")}
+								checked={notchMediaAllDisplays}
+								onChange={toggleNotchMediaAllDisplays}
+							/>
+							<span className="slider"></span>
+						</label>
+					</SettingRow>
+				)}
 
 				{musicModeEnabled && (
 					<details className="settings-disclosure">

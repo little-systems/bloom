@@ -713,8 +713,7 @@ pub fn test_agent_alert(
         at: None,
     };
     alert.validate()?;
-    app.emit_to("main", "agent-alert", alert)
-        .map_err(|e| e.to_string())
+    app.emit("agent-alert", alert).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -846,7 +845,7 @@ fn receive(
                 != Some("false");
             if enabled && !stale && !recent.contains_key(&key) {
                 recent.insert(key, Instant::now());
-                let _ = app.emit_to("main", "agent-alert", alert);
+                let _ = app.emit("agent-alert", alert);
             }
             "204 No Content"
         }
@@ -913,7 +912,7 @@ pub fn setup(app: &tauri::AppHandle) {
                     |mut owners| take_ended(owners.get_or_insert_with(HashMap::new), process_alive),
                 );
                 for alert in ended {
-                    let _ = watcher.emit_to("main", "agent-alert", alert);
+                    let _ = watcher.emit("agent-alert", alert);
                 }
             });
             let app = app.clone();

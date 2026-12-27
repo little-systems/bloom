@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::sync::mpsc::{channel, sync_channel, Sender, SyncSender};
 use std::sync::{
-    atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicIsize, AtomicU32, AtomicU8, Ordering},
+    atomic::{AtomicBool, AtomicI64, AtomicIsize, AtomicU32, AtomicU8, Ordering},
     Mutex, OnceLock,
 };
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -45,7 +45,9 @@ pub fn setup_keyboard_hook(app_handle: AppHandle) {
     std::thread::spawn(move || {
         // Exiting removes the hook with the process; never touch it mid-shutdown.
         while !SHUTTING_DOWN.load(Ordering::Relaxed) {
-            let wanted = NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed) && dock_win_number_enabled();
+            let wanted = NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed)
+                && primary_native_taskbar_hidden()
+                && dock_win_number_enabled();
             if wanted != (KEYBOARD_HOOK.load(Ordering::Relaxed) != 0) {
                 // A low-level hook runs on the thread that installed it, which
                 // needs a message loop, so install and remove it on the main thread.
@@ -98,6 +100,23 @@ fn overlay_enabled(app: &AppHandle, key: &str) -> bool {
     crate::utils::get_setting_str(app, key)
         .map(|v| v != "false")
         .unwrap_or(true)
+}
+
+/// Broadcasts brightness for window state (notch slider, overlay) and sends a
+/// targeted HUD event to the overlay on the display under the pointer.
+pub fn emit_brightness_change(app: &AppHandle, brightness: u32) {
+    let event = BrightnessChangeEvent { brightness };
+    let _ = app.emit("brightness-change", event.clone());
+    if let Some(label) = crate::monitors::active_overlay_label(app) {
+        let _ = app.emit_to(label, "overlay-brightness", event);
+    }
+}
+
+fn emit_volume_change(app: &AppHandle, event: VolumeChangeEvent) {
+    let _ = app.emit("volume-change", event.clone());
+    if let Some(label) = crate::monitors::active_overlay_label(app) {
+        let _ = app.emit_to(label, "overlay-volume", event);
+    }
 }
 
 /// Physical Win state straight from the OS. The tracked flag can go stale when
@@ -157,9 +176,12 @@ fn emit_dock_win_number(index: u8) {
     let Some(app) = KEYBOARD_HOOK_APP_HANDLE.get().cloned() else {
         return;
     };
-    // Never block the input pipeline on WebView IPC.
+    // Never block the input pipeline on WebView IPC. The dock on the display
+    // under the pointer owns Win+Number, like the taskbar on that display.
     tauri::async_runtime::spawn(async move {
-        let _ = app.emit_to("dock", "dock-win-number", index);
+        if let Some(label) = crate::monitors::active_dock_label(&app) {
+            let _ = app.emit_to(label, "dock-win-number", index);
+        }
     });
 }
 
@@ -206,6 +228,7 @@ unsafe extern "system" fn keyboard_hook_proc(
                             WIN_KEY_DOWN.store(false, Ordering::Relaxed);
                             WIN_NUMBER_HELD.store(0, Ordering::Relaxed);
                         } else if NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed)
+                            && primary_native_taskbar_hidden()
                             && dock_win_number_enabled()
                         {
                             if WIN_NUMBER_HELD.swap(slot, Ordering::Relaxed) != slot {
@@ -257,6 +280,7 @@ pub fn setup_taskbar_hook() {
 
 static WINDOW_CHANGE_APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
 static LAST_WINDOW_CHANGE_MS: AtomicI64 = AtomicI64::new(0);
+static WINDOW_CHANGE_SCHEDULED: AtomicBool = AtomicBool::new(false);
 
 pub fn setup_window_change_hook(app_handle: AppHandle) {
     unsafe {
@@ -264,8 +288,8 @@ pub fn setup_window_change_hook(app_handle: AppHandle) {
 
         use windows::Win32::UI::Accessibility::SetWinEventHook;
         use windows::Win32::UI::WindowsAndMessaging::{
-            EVENT_OBJECT_CREATE, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_SHOW,
-            WINEVENT_OUTOFCONTEXT,
+            EVENT_OBJECT_CREATE, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE,
+            EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW, WINEVENT_OUTOFCONTEXT,
         };
 
         // Hook create and destroy events for top-level windows
@@ -306,9 +330,21 @@ pub fn setup_window_change_hook(app_handle: AppHandle) {
             0,
             WINEVENT_OUTOFCONTEXT,
         );
+        // Moving a window to another display changes which dock owns it. The
+        // debounce below coalesces the burst of location events into one poll.
+        let _loc_hook = SetWinEventHook(
+            EVENT_OBJECT_LOCATIONCHANGE,
+            EVENT_OBJECT_LOCATIONCHANGE,
+            None,
+            Some(window_change_event_proc),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT,
+        );
 
         // Store hooks to prevent them from being dropped
         Box::leak(Box::new(_create_hook));
+        Box::leak(Box::new(_loc_hook));
     }
 }
 
@@ -387,12 +423,19 @@ unsafe extern "system" fn window_change_event_proc(
     LAST_WINDOW_CHANGE_MS.store(now, Ordering::Relaxed);
 
     if let Some(app_handle) = WINDOW_CHANGE_APP_HANDLE.get().cloned() {
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
-            if LAST_WINDOW_CHANGE_MS.load(Ordering::Relaxed) == now {
-                let _ = app_handle.emit("windows-changed", ());
-            }
-        });
+        if !WINDOW_CHANGE_SCHEDULED.swap(true, Ordering::Relaxed) {
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    let stamp = LAST_WINDOW_CHANGE_MS.load(Ordering::Relaxed);
+                    tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
+                    if LAST_WINDOW_CHANGE_MS.load(Ordering::Relaxed) == stamp {
+                        WINDOW_CHANGE_SCHEDULED.store(false, Ordering::Relaxed);
+                        let _ = app_handle.emit("windows-changed", ());
+                        break;
+                    }
+                }
+            });
+        }
     }
 }
 
@@ -1095,16 +1138,6 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                                 }
                             }
                         }
-                        (SystemCommand::ToggleVisibility(visible), _) => {
-                            let _ = handle_system.emit("visibility-change", visible);
-                            if let Some(w) = handle_system.get_webview_window("bottom-corners") {
-                                if visible {
-                                    let _ = w.show();
-                                } else {
-                                    let _ = w.hide();
-                                }
-                            }
-                        }
                     }
                 }
                 if let Some(ref aev) = audio_endpoint_volume {
@@ -1116,8 +1149,8 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                             last_muted = is_muted;
                             crate::state::CURRENT_VOLUME
                                 .store((vol * 100.0) as u32, Ordering::Relaxed);
-                            let _ = handle_system.emit(
-                                "volume-change",
+                            emit_volume_change(
+                                &handle_system,
                                 VolumeChangeEvent {
                                     volume: vol,
                                     is_muted,
@@ -1272,20 +1305,24 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
             for event in events {
                 let Ok(event) = event else { break };
                 let brightness = event.brightness as u32;
-                if get_now_ms() - LAST_BRIGHTNESS_CHANGE.load(Ordering::Relaxed) < 2000
+                if (get_now_ms().max(0) as u64)
+                    .saturating_sub(LAST_BRIGHTNESS_CHANGE.load(Ordering::Relaxed))
+                    < 2000
                     || brightness == last_brightness
                 {
                     continue;
                 }
                 last_brightness = brightness;
                 CURRENT_BRIGHTNESS.store(brightness, Ordering::Relaxed);
-                let _ = handle_brightness
-                    .emit("brightness-change", BrightnessChangeEvent { brightness });
+                emit_brightness_change(&handle_brightness, brightness);
             }
         }
         // Fall back to polling when the subscription is unavailable or ends.
         loop {
-            if get_now_ms() - LAST_BRIGHTNESS_CHANGE.load(Ordering::Relaxed) < 2000 {
+            if (get_now_ms().max(0) as u64)
+                .saturating_sub(LAST_BRIGHTNESS_CHANGE.load(Ordering::Relaxed))
+                < 2000
+            {
                 std::thread::sleep(std::time::Duration::from_millis(500));
                 continue;
             }
@@ -1295,8 +1332,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                     if brightness != last_brightness {
                         last_brightness = brightness;
                         CURRENT_BRIGHTNESS.store(brightness, Ordering::Relaxed);
-                        let _ = handle_brightness
-                            .emit("brightness-change", BrightnessChangeEvent { brightness });
+                        emit_brightness_change(&handle_brightness, brightness);
                     }
                 }
             }
@@ -1304,26 +1340,55 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
         }
     });
 
-    let tx_clone = tx.clone();
-    let handle_visibility = app_handle.clone();
+    start_visibility_worker(app_handle.clone());
+
+    tx
+}
+
+/// Per-display foreground overlap, fullscreen and visibility worker.
+fn start_visibility_worker(app_handle: AppHandle) {
     std::thread::spawn(move || {
-        use windows::Win32::Foundation::{POINT, RECT};
-        use windows::Win32::Graphics::Gdi::ClientToScreen;
+        use crate::monitors::{
+            binding_for_label, emit_to_monitor_role, labels_for_role_with_windows, monitor_by_id,
+            WindowRole,
+        };
+        use crate::state::set_monitor_fullscreen;
+        use windows::Win32::Foundation::RECT;
+        use windows::Win32::Graphics::Gdi::{
+            ClientToScreen, GetMonitorInfoA, MonitorFromWindow, MONITORINFO,
+            MONITOR_DEFAULTTONEAREST,
+        };
         use windows::Win32::UI::WindowsAndMessaging::{
             GetClientRect, GetForegroundWindow, GetWindowLongW, GetWindowRect, IsIconic, IsWindow,
             IsZoomed, GWL_STYLE, WS_CAPTION, WS_MAXIMIZE,
         };
-        let mut last_visible = true;
-        let mut last_dock_overlap: Option<bool> = None;
-        let mut last_notch_overlap: Option<bool> = None;
-        let mut last_dock_maximized: Option<bool> = None;
-        let mut last_fg_maximized = false;
+
+        struct ForegroundContext {
+            monitor_id: String,
+            rect: RECT,
+            monitor_rect: RECT,
+            fullscreen: bool,
+            maximized: bool,
+        }
+
+        let mut last_dock_overlap: std::collections::HashMap<String, Option<bool>> =
+            std::collections::HashMap::new();
+        let mut last_notch_overlap: std::collections::HashMap<String, Option<bool>> =
+            std::collections::HashMap::new();
+        let mut last_dock_maximized: std::collections::HashMap<String, Option<bool>> =
+            std::collections::HashMap::new();
+        let mut last_monitor_fs: std::collections::HashMap<String, bool> =
+            std::collections::HashMap::new();
+        let mut seen_visibility_windows: std::collections::HashSet<String> =
+            std::collections::HashSet::new();
         let mut last_hwnd = HWND(std::ptr::null_mut());
+        let mut last_fg_maximized = false;
+        let mut last_shell_check = Instant::now() - Duration::from_secs(5);
         let mut last_emit = Instant::now();
         let mut is_known_shell = false;
         let my_process_id = std::process::id();
         let mut last_monitor_update = Instant::now() - Duration::from_secs(5);
-        let mut cached_scale = 1.0f64;
+        let mut cached_monitors: Vec<crate::monitors::MonitorInfo> = Vec::new();
         // Re-check the native flyout every ~1.5s: picks up setting changes and
         // a host window recreated by an Explorer restart.
         let mut osd_sync_ticks = 0u32;
@@ -1335,24 +1400,23 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
             }
             unsafe {
                 let now = Instant::now();
-                if now.duration_since(last_monitor_update) > Duration::from_millis(1000) {
-                    if let Some(m) = handle_visibility.primary_monitor().ok().flatten() {
-                        cached_scale = m.scale_factor();
-                        last_monitor_update = now;
-                    }
+                if now.duration_since(last_monitor_update) > Duration::from_millis(1000)
+                    || cached_monitors.is_empty()
+                {
+                    cached_monitors = crate::monitors::refresh_monitor_cache(&app_handle);
+                    last_monitor_update = now;
                 }
-                use windows::Win32::Graphics::Gdi::{
-                    GetMonitorInfoA, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
-                };
+                if cached_monitors.is_empty() {
+                    std::thread::sleep(std::time::Duration::from_millis(150));
+                    continue;
+                }
+
                 let mut hwnd = GetForegroundWindow();
 
                 // Bloom's HUD and menus can briefly become the foreground
                 // window while the user drags a control or right-clicks the
-                // dock. Walking the Z-order from that window may select a
-                // different app on every tick, making the smart dock flash.
-                // Keep evaluating the last real foreground window until an
-                // external app actually takes focus. Native popup menus use
-                // the #32768 class and need the same treatment.
+                // dock. Keep evaluating the last real foreground window until
+                // an external app actually takes focus.
                 let mut foreground_pid = 0u32;
                 if !hwnd.is_invalid() {
                     GetWindowThreadProcessId(hwnd, Some(&mut foreground_pid));
@@ -1377,10 +1441,6 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                 }
 
                 // Find the first meaningful window for overlap detection.
-                // We skip Bloom windows, invisible windows, minimized windows, and 'cloaked' system ghosts.
-                // On systems with many top-level shell/helper windows, the app can be
-                // far down the Z-order. Keep a generous bound, but never treat the
-                // unchecked window at the bound as a valid foreground window.
                 let mut check_count = 0;
                 let mut found_window = false;
                 while !hwnd.is_invalid() && check_count < 512 {
@@ -1435,30 +1495,15 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                 if !found_window {
                     hwnd = HWND(std::ptr::null_mut());
                 }
-                // Overlap uses the expanded content width. Hit-testing still
-                // uses DOCK_RECT, which includes the live pill and previews.
-                let overlap_span =
-                    DOCK_OVERLAP_RECT.lock().ok().and_then(|r| *r).map(|r| {
-                        dock_span_px(r, crate::state::webview_scale("dock", cached_scale))
-                    });
 
-                let mut should_overlap = false;
-                let mut should_notch_overlap = false;
-                let mut should_maximized = false;
-                let mut current_is_fs = false;
-
-                // Cheap check every tick: the foreground hwnd doesn't change when
-                // the user clicks maximize, so without this the adaptive dock
-                // would wait for the 3s fallback recompute to react.
                 let fg_is_maximized = !hwnd.is_invalid() && IsZoomed(hwnd).as_bool();
-
-                if !hwnd.is_invalid()
-                    && (hwnd != last_hwnd
-                        || fg_is_maximized != last_fg_maximized
-                        || last_emit.elapsed() >= Duration::from_secs(3))
+                if hwnd != last_hwnd
+                    || fg_is_maximized != last_fg_maximized
+                    || last_shell_check.elapsed() >= Duration::from_secs(3)
                 {
                     last_hwnd = hwnd;
                     last_fg_maximized = fg_is_maximized;
+                    last_shell_check = Instant::now();
                     let mut class_name = [0u8; 256];
                     let len = windows::Win32::UI::WindowsAndMessaging::GetClassNameA(
                         hwnd,
@@ -1485,41 +1530,40 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                     is_known_shell = is_desktop || is_shell;
                 }
 
-                if !hwnd.is_invalid() {
-                    if is_known_shell {
-                        should_overlap = false;
-                        current_is_fs = false;
-                    } else {
-                        // Current hwnd is now guaranteed to be visible, non-iconic and non-cloaked
-                        use windows::Win32::UI::WindowsAndMessaging::{
-                            GWL_EXSTYLE, WS_EX_TOOLWINDOW,
-                        };
-                        let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
-                        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
-
-                        let is_transient = (ex_style & WS_EX_TOOLWINDOW.0) != 0;
-
-                        if !is_transient {
-                            let mut rect = RECT::default();
-                            let dwm_res = DwmGetWindowAttribute(
-                                hwnd,
-                                DWMWA_EXTENDED_FRAME_BOUNDS,
-                                &mut rect as *mut _ as *mut _,
-                                std::mem::size_of::<RECT>() as u32,
-                            );
-                            let has_rect =
-                                dwm_res.is_ok() || GetWindowRect(hwnd, &mut rect).is_ok();
-
-                            if has_rect {
-                                let h_monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-                                let mut mi = MONITORINFO {
-                                    cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-                                    ..Default::default()
-                                };
-
-                                if GetMonitorInfoA(h_monitor, &mut mi).as_bool() {
-                                    let screen_rect = mi.rcMonitor;
-                                    let is_primary = is_primary_monitor(mi.dwFlags);
+                let mut fg_ctx: Option<ForegroundContext> = None;
+                if !hwnd.is_invalid() && !is_known_shell {
+                    use windows::Win32::UI::WindowsAndMessaging::{GWL_EXSTYLE, WS_EX_TOOLWINDOW};
+                    let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+                    let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+                    let is_transient = (ex_style & WS_EX_TOOLWINDOW.0) != 0;
+                    if !is_transient {
+                        let mut rect = RECT::default();
+                        let dwm_res = DwmGetWindowAttribute(
+                            hwnd,
+                            DWMWA_EXTENDED_FRAME_BOUNDS,
+                            &mut rect as *mut _ as *mut _,
+                            std::mem::size_of::<RECT>() as u32,
+                        );
+                        let has_rect = dwm_res.is_ok() || GetWindowRect(hwnd, &mut rect).is_ok();
+                        if has_rect {
+                            let h_monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                            let mut mi = MONITORINFO {
+                                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                                ..Default::default()
+                            };
+                            if GetMonitorInfoA(h_monitor, &mut mi).as_bool() {
+                                let screen_rect = mi.rcMonitor;
+                                let monitor_id = crate::monitors::monitor_id_for_hwnd_handle(hwnd)
+                                    .or_else(|| {
+                                        crate::monitors::monitor_id_for_point(
+                                            screen_rect.left,
+                                            screen_rect.top,
+                                        )
+                                    });
+                                if let Some(monitor_id) = monitor_id {
+                                    let monitor_id = monitor_by_id(&cached_monitors, &monitor_id)
+                                        .map(|monitor| monitor.id)
+                                        .unwrap_or(monitor_id);
                                     let is_maximized =
                                         IsZoomed(hwnd).as_bool() || (style & WS_MAXIMIZE.0) != 0;
                                     let is_maximized_standard =
@@ -1528,157 +1572,218 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                                     let mut is_client_fullscreen = false;
                                     let mut client_rect = RECT::default();
                                     if GetClientRect(hwnd, &mut client_rect).is_ok() {
-                                        let mut top_left = POINT {
+                                        let mut top_left = windows::Win32::Foundation::POINT {
                                             x: client_rect.left,
                                             y: client_rect.top,
                                         };
-                                        let mut bottom_right = POINT {
+                                        let mut bottom_right = windows::Win32::Foundation::POINT {
                                             x: client_rect.right,
                                             y: client_rect.bottom,
                                         };
                                         let _ = ClientToScreen(hwnd, &mut top_left);
                                         let _ = ClientToScreen(hwnd, &mut bottom_right);
-
                                         is_client_fullscreen = top_left.x <= screen_rect.left
                                             && top_left.y <= screen_rect.top
                                             && bottom_right.x >= screen_rect.right
                                             && bottom_right.y >= screen_rect.bottom;
                                     }
-
                                     let is_matches_screen = rect.left <= screen_rect.left
                                         && rect.top <= screen_rect.top
                                         && rect.right >= screen_rect.right
                                         && rect.bottom >= screen_rect.bottom;
-
-                                    // Truly fullscreen means client covers screen, OR window matches screen but is not just a standard maximized window
-                                    current_is_fs = is_primary
-                                        && (is_client_fullscreen || is_matches_screen)
+                                    let fullscreen = (is_client_fullscreen || is_matches_screen)
                                         && !is_maximized_standard;
-
-                                    if is_primary && (current_is_fs || is_maximized) {
-                                        should_overlap = true;
-                                        should_notch_overlap = true;
-                                        // Standard maximized windows leave the dock's
-                                        // reserved strip empty on both sides, so the dock
-                                        // can stretch to a full taskbar. True fullscreen
-                                        // windows cover the screen and should not.
-                                        should_maximized = is_maximized && !current_is_fs;
-                                    } else if is_primary {
-                                        should_overlap = false;
-                                        if let Some(span) = overlap_span {
-                                            should_overlap = window_reaches_dock(
-                                                span,
-                                                (rect.left, rect.right, rect.bottom),
-                                                screen_rect.bottom - (56.0 * cached_scale) as i32,
-                                            );
-                                        }
-
-                                        if let Ok(notch_rect_lock) = NOTCH_RECT.lock() {
-                                            if let Some(nr) = *notch_rect_lock {
-                                                let scale = crate::state::webview_scale(
-                                                    "main",
-                                                    cached_scale,
-                                                );
-                                                let n_left = (nr.x as f64 * scale) as i32;
-                                                let n_right =
-                                                    n_left + (nr.width as f64 * scale) as i32;
-                                                let res_h = (36.0 * scale) as i32;
-                                                let trigger_y = screen_rect.top + res_h;
-
-                                                if rect.left < n_right - 4
-                                                    && rect.right > n_left + 4
-                                                    && rect.top < trigger_y - 4
-                                                {
-                                                    should_notch_overlap = true;
-                                                }
-                                            }
-                                        }
-                                    }
+                                    fg_ctx = Some(ForegroundContext {
+                                        monitor_id,
+                                        rect,
+                                        monitor_rect: screen_rect,
+                                        fullscreen,
+                                        maximized: is_maximized,
+                                    });
                                 }
                             }
-                        } else {
-                            should_overlap = false;
-                            current_is_fs = false;
                         }
                     }
-                } else {
-                    last_hwnd = hwnd;
-                    should_overlap = false;
-                    current_is_fs = false;
-                    is_known_shell = false;
                 }
 
-                // Only report dock overlap when the dock window is actually visible.
-                // On autostart, the overlap thread starts before init_dock shows the window,
-                // and without this guard it emits dock-overlap:true which hides the dock
-                // right after init_dock emits dock-overlap:false.
-                let dock_visible = handle_visibility
-                    .get_webview_window("dock")
-                    .is_some_and(|w| w.is_visible().unwrap_or(false));
-                let effective_dock_overlap = should_overlap && dock_visible;
+                // Publish per-display fullscreen state and hide Bloom only on
+                // the display whose foreground window is fullscreen.
+                for monitor in &cached_monitors {
+                    let fullscreen = fg_ctx.as_ref().is_some_and(|ctx| {
+                        ctx.monitor_id.eq_ignore_ascii_case(&monitor.id) && ctx.fullscreen
+                    });
+                    set_monitor_fullscreen(&monitor.id, fullscreen);
+                    let previous = last_monitor_fs.insert(monitor.id.clone(), fullscreen);
+                    if previous != Some(fullscreen) {
+                        let visible = !fullscreen;
+                        emit_to_monitor_role(
+                            &app_handle,
+                            WindowRole::Notch,
+                            &monitor.id,
+                            "visibility-change",
+                            visible,
+                        );
+                        emit_to_monitor_role(
+                            &app_handle,
+                            WindowRole::Dock,
+                            &monitor.id,
+                            "visibility-change",
+                            visible,
+                        );
+                    }
+                }
 
-                // Update overlap state
-                CURRENT_DOCK_OVERLAP.store(
-                    if effective_dock_overlap { 1 } else { 0 },
-                    Ordering::Relaxed,
-                );
-                CURRENT_NOTCH_OVERLAP
-                    .store(if should_notch_overlap { 1 } else { 0 }, Ordering::Relaxed);
-                CURRENT_FOREGROUND_FULLSCREEN.store(current_is_fs, Ordering::Relaxed);
+                // Newly created windows have not seen an initial visibility event.
+                for role in [WindowRole::Notch, WindowRole::Dock] {
+                    for label in labels_for_role_with_windows(&app_handle, role) {
+                        if seen_visibility_windows.insert(label.clone()) {
+                            let visible = binding_for_label(&label)
+                                .and_then(|(_, id)| {
+                                    monitor_by_id(&cached_monitors, &id)
+                                        .map(|monitor| !monitor_id_is_fullscreen(&monitor.id))
+                                })
+                                .unwrap_or(true);
+                            let _ = app_handle.emit_to(label, "visibility-change", visible);
+                        }
+                    }
+                }
 
-                if Some(effective_dock_overlap) != last_dock_overlap
-                    || last_emit.elapsed() >= Duration::from_secs(3)
-                {
-                    let _ = handle_visibility.emit("dock-overlap", effective_dock_overlap);
-                    last_dock_overlap = Some(effective_dock_overlap);
+                let periodic = last_emit.elapsed() >= Duration::from_secs(3);
+                let bloom_scale = crate::utils::get_bloom_scale(&app_handle);
+
+                // Dock overlap / maximized per dock window and display.
+                for label in labels_for_role_with_windows(&app_handle, WindowRole::Dock) {
+                    let Some((_, monitor_id)) = binding_for_label(&label) else {
+                        continue;
+                    };
+                    let Some(monitor) = monitor_by_id(&cached_monitors, &monitor_id) else {
+                        continue;
+                    };
+                    let (should_overlap, maximized) = match fg_ctx
+                        .as_ref()
+                        .filter(|ctx| ctx.monitor_id.eq_ignore_ascii_case(&monitor.id))
+                    {
+                        Some(ctx) => {
+                            let maximized = ctx.maximized && !ctx.fullscreen;
+                            let overlap = if ctx.fullscreen || ctx.maximized {
+                                true
+                            } else {
+                                let state = window_state(&label);
+                                // The dock's reported DPR includes bloom-scale
+                                // (it is applied with WebView page zoom).
+                                let scale = crate::monitors::dock_effective_scale(
+                                    &label,
+                                    &monitor,
+                                    bloom_scale,
+                                );
+                                state
+                                    .dock_overlap_rect
+                                    .map(|rect| {
+                                        let win_x = state
+                                            .dock_window_rect
+                                            .map(|(position, _)| position.x)
+                                            .unwrap_or(monitor.x);
+                                        let left = win_x + (rect.x as f64 * scale) as i32;
+                                        let right = left + (rect.width as f64 * scale) as i32;
+                                        let trigger_y =
+                                            ctx.monitor_rect.bottom - (56.0 * scale) as i32;
+                                        window_reaches_dock(
+                                            (left, right),
+                                            (ctx.rect.left, ctx.rect.right, ctx.rect.bottom),
+                                            trigger_y,
+                                        )
+                                    })
+                                    .unwrap_or(false)
+                            };
+                            (overlap, maximized)
+                        }
+                        None => (false, false),
+                    };
+                    let dock_visible = app_handle
+                        .get_webview_window(&label)
+                        .is_some_and(|window| window.is_visible().unwrap_or(false));
+                    let effective_overlap = should_overlap && dock_visible;
+                    with_window_state(&label, |state| {
+                        state.dock_overlap = i32::from(effective_overlap);
+                        state.dock_maximized = maximized;
+                    });
+                    let previous = last_dock_overlap.entry(label.clone()).or_insert(None);
+                    if *previous != Some(effective_overlap) || periodic {
+                        let _ = app_handle.emit_to(&label, "dock-overlap", effective_overlap);
+                        *previous = Some(effective_overlap);
+                    }
+                    let previous_max = last_dock_maximized.entry(label.clone()).or_insert(None);
+                    if *previous_max != Some(maximized) || periodic {
+                        let _ = app_handle.emit_to(&label, "dock-maximized", maximized);
+                        *previous_max = Some(maximized);
+                    }
+                }
+
+                // Notch overlap per notch window and display.
+                for label in labels_for_role_with_windows(&app_handle, WindowRole::Notch) {
+                    let Some((_, monitor_id)) = binding_for_label(&label) else {
+                        continue;
+                    };
+                    let Some(monitor) = monitor_by_id(&cached_monitors, &monitor_id) else {
+                        continue;
+                    };
+                    let should_notch_overlap = match fg_ctx
+                        .as_ref()
+                        .filter(|ctx| ctx.monitor_id.eq_ignore_ascii_case(&monitor.id))
+                    {
+                        Some(ctx) => {
+                            if ctx.fullscreen || ctx.maximized {
+                                true
+                            } else {
+                                let state = window_state(&label);
+                                state
+                                    .notch_rect
+                                    .map(|nr| {
+                                        let scale = webview_scale(&label, monitor.scale_factor);
+                                        let (win_x, _win_y) = state
+                                            .main_window_rect
+                                            .map(|(position, _)| (position.x, position.y))
+                                            .unwrap_or((monitor.x, monitor.y));
+                                        let n_left = win_x + (nr.x as f64 * scale) as i32;
+                                        let n_right = n_left + (nr.width as f64 * scale) as i32;
+                                        let res_h = (36.0 * bloom_scale * scale) as i32;
+                                        let trigger_y = ctx.monitor_rect.top + res_h;
+                                        ctx.rect.left < n_right - 4
+                                            && ctx.rect.right > n_left + 4
+                                            && ctx.rect.top < trigger_y - 4
+                                    })
+                                    .unwrap_or(false)
+                            }
+                        }
+                        None => false,
+                    };
+                    with_window_state(&label, |state| {
+                        state.notch_overlap = i32::from(should_notch_overlap);
+                    });
+                    let previous = last_notch_overlap.entry(label.clone()).or_insert(None);
+                    if *previous != Some(should_notch_overlap) || periodic {
+                        let _ = app_handle.emit_to(&label, "notch-overlap", should_notch_overlap);
+                        *previous = Some(should_notch_overlap);
+                    }
+                }
+                if periodic {
                     last_emit = Instant::now();
-                }
-
-                if Some(should_notch_overlap) != last_notch_overlap
-                    || last_emit.elapsed() >= Duration::from_secs(3)
-                {
-                    let _ = handle_visibility.emit("notch-overlap", should_notch_overlap);
-                    last_notch_overlap = Some(should_notch_overlap);
-                }
-
-                // Adaptive dock signal: a standard maximized foreground window.
-                // Unlike dock-overlap this is not guarded by dock visibility, so
-                // init_dock can emit the current value when the dock is enabled.
-                CURRENT_FOREGROUND_MAXIMIZED.store(should_maximized, Ordering::Relaxed);
-                if Some(should_maximized) != last_dock_maximized
-                    || last_emit.elapsed() >= Duration::from_secs(3)
-                {
-                    let _ = handle_visibility.emit("dock-maximized", should_maximized);
-                    last_dock_maximized = Some(should_maximized);
-                }
-
-                // Update full-screen visibility (hides TopBar/Corners)
-                if current_is_fs && last_visible {
-                    let _ = tx_clone.send(SystemCommand::ToggleVisibility(false));
-                    last_visible = false;
-                } else if !current_is_fs && !last_visible {
-                    let _ = tx_clone.send(SystemCommand::ToggleVisibility(true));
-                    last_visible = true;
                 }
 
                 osd_sync_ticks += 1;
                 if osd_sync_ticks >= 10 {
                     osd_sync_ticks = 0;
-                    sync_native_osd(&handle_visibility);
+                    sync_native_osd(&app_handle);
                 }
 
                 // Enforce native taskbar hiding (periodic check)
                 if NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed)
-                    && (refresh_taskbar_owner() || any_native_taskbar_visible())
+                    && (refresh_taskbar_owner() || any_replaced_taskbar_visible())
                 {
                     set_taskbar_visibility(false, false);
                 }
             }
 
-            // Capture UI state is event-driven: WinEvent callbacks set the
-            // recheck flag on top-level window show/hide/destroy and foreground
-            // changes, so the scan below only runs when something changed
-            // (throttled to coalesce bursts of window events).
             let scan_now = now_ms();
             if CAPTURE_RECHECK.load(Ordering::Relaxed)
                 && scan_now - CAPTURE_LAST_SCAN_MS.load(Ordering::Relaxed) >= 400
@@ -1688,16 +1793,18 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                 let active = is_capture_ui_present();
                 if active != CAPTURE_UI_ACTIVE.load(Ordering::Relaxed) {
                     CAPTURE_UI_ACTIVE.store(active, Ordering::Relaxed);
-                    apply_capture_ui_state(&handle_visibility, active);
+                    apply_capture_ui_state(&app_handle, active);
                 }
             }
             std::thread::sleep(std::time::Duration::from_millis(150));
         }
     });
-
-    tx
 }
 
+fn monitor_id_is_fullscreen(monitor_id: &str) -> bool {
+    crate::state::is_monitor_fullscreen(monitor_id)
+}
+#[cfg(test)]
 fn dock_span_px(dock: IntRect, scale: f64) -> (i32, i32) {
     let left = (dock.x as f64 * scale) as i32;
     (left, left + (dock.width as f64 * scale) as i32)
@@ -2026,25 +2133,9 @@ pub fn setup_brightness_worker() {
 static MOUSE_HOOK_UPDATES: OnceLock<SyncSender<()>> = OnceLock::new();
 static MOUSE_HOOK_CURSOR: AtomicI64 = AtomicI64::new(0);
 static MOUSE_HOOK_LAST_EVENT_MS: AtomicI64 = AtomicI64::new(0);
-static MH_LAST_MAIN_IGNORE: AtomicI32 = AtomicI32::new(-1);
-static MH_LAST_DOCK_IGNORE: AtomicI32 = AtomicI32::new(-1);
-static MH_LAST_OV_IGNORE: AtomicI32 = AtomicI32::new(-1);
-static MH_LAST_EDGE_HOVER: AtomicI32 = AtomicI32::new(-1);
-static MH_LAST_TOP_EDGE_HOVER: AtomicI32 = AtomicI32::new(-1);
-// Volume and brightness HUD edge hover, wherever each HUD sits (see `hud`).
-// Only the cursor worker writes these and emits their events.
-static MH_VOLUME_EDGE_HOVER: AtomicI32 = AtomicI32::new(-1);
-static MH_BRIGHTNESS_EDGE_HOVER: AtomicI32 = AtomicI32::new(-1);
-static MH_DOCK_EXPIRY_MS: AtomicI64 = AtomicI64::new(0);
-static MH_TOPBAR_EXPIRY_MS: AtomicI64 = AtomicI64::new(0);
-static MH_VOLUME_EXPIRY_MS: AtomicI64 = AtomicI64::new(0);
-static MH_BRIGHTNESS_EXPIRY_MS: AtomicI64 = AtomicI64::new(0);
 /// The HUD config the cursor worker last applied (bits of `hud::HudConfig`);
 /// out of range until the first frame. Only the cursor worker writes it.
 static MH_APPLIED_HUD_CONFIG: AtomicU8 = AtomicU8::new(u8::MAX);
-static MH_LAST_MONITOR_UPDATE_MS: AtomicI64 = AtomicI64::new(0);
-static MH_CACHED_MON_POS: Mutex<Option<(i32, i32)>> = Mutex::new(None);
-static MH_CACHED_MON_SIZE: Mutex<Option<(u32, u32)>> = Mutex::new(None);
 static CAPTURE_UI_ACTIVE: AtomicBool = AtomicBool::new(false);
 static CAPTURE_RECHECK: AtomicBool = AtomicBool::new(true);
 static CAPTURE_LAST_SCAN_MS: AtomicI64 = AtomicI64::new(0);
@@ -2087,11 +2178,6 @@ fn is_start_menu_process_path(path: &str) -> bool {
     })
 }
 
-fn is_primary_monitor(flags: u32) -> bool {
-    const PRIMARY_MONITOR_FLAG: u32 = 1;
-    flags & PRIMARY_MONITOR_FLAG != 0
-}
-
 /// Hover-intent ("pressure") gate for the top edge. Contact with the top band
 /// only starts a dwell clock; the edge is armed — and only then peeks the notch
 /// or claims cursor input — after the cursor has rested in the band for the
@@ -2103,8 +2189,6 @@ const TOP_EDGE_DWELL_MS: i64 = 200;
 /// The mouse hook only fires on WM_MOUSEMOVE, so a pending dwell is completed
 /// by a watchdog that re-checks at this cadence.
 const TOP_EDGE_POLL_MS: u64 = 40;
-static MH_TOP_EDGE_ENTER_MS: AtomicI64 = AtomicI64::new(0);
-static MH_TOP_EDGE_ARMED: AtomicBool = AtomicBool::new(false);
 
 /// Hover-intent ("pressure") gate for the bottom edge, the dock-side mirror of
 /// the top-edge gate. Contact with the bottom band only starts a dwell clock;
@@ -2117,8 +2201,6 @@ const BOTTOM_EDGE_DWELL_MS: i64 = 200;
 /// The mouse hook only fires on WM_MOUSEMOVE, so a pending dwell is completed
 /// by a watchdog that re-checks at this cadence.
 const BOTTOM_EDGE_POLL_MS: u64 = 40;
-static MH_DOCK_EDGE_ENTER_MS: AtomicI64 = AtomicI64::new(0);
-static MH_DOCK_EDGE_ARMED: AtomicBool = AtomicBool::new(false);
 
 /// Placement of the volume and brightness HUDs and which of them an edge
 /// hover opens. Pure logic, so the mouse hook can read one consistent
@@ -3942,8 +4024,7 @@ pub(crate) fn wake_cursor_worker() {
 fn apply_hud_config() -> hud::HudConfig {
     let config = hud::current();
     if hud::store_config(&MH_APPLIED_HUD_CONFIG, config) {
-        MH_VOLUME_EXPIRY_MS.store(0, Ordering::Relaxed);
-        MH_BRIGHTNESS_EXPIRY_MS.store(0, Ordering::Relaxed);
+        crate::state::reset_all_hud_expiries();
     }
     config
 }
@@ -3956,86 +4037,75 @@ fn hud_config_unapplied() -> bool {
     hud::current().to_bits() != MH_APPLIED_HUD_CONFIG.load(Ordering::Relaxed)
 }
 
-fn hud_hover_state(hud: hud::Hud) -> &'static AtomicI32 {
-    match hud {
-        hud::Hud::Volume => &MH_VOLUME_EDGE_HOVER,
-        hud::Hud::Brightness => &MH_BRIGHTNESS_EDGE_HOVER,
-    }
-}
-
-/// Physical bounds `(x, y, width, height)` of the expanded per-app volume
-/// mixer (notch + panel), if it is open. The frontend reports the card in
-/// overlay CSS pixels; scale and monitor offset convert it to virtual-desktop
-/// coordinates.
-fn volume_mixer_physical_rect_for(app: &AppHandle) -> Option<(i32, i32, i32, i32)> {
-    let (x, y, width, height) = (*crate::state::VOLUME_MIXER_RECT.lock().ok()?)?;
-    let ov_win = app.get_webview_window("overlay")?;
-    let monitor = ov_win.primary_monitor().ok().flatten()?;
-    let scale = crate::state::webview_scale("overlay", monitor.scale_factor());
-    let pos = monitor.position();
+/// Physical bounds `(x, y, width, height)` of this overlay's expanded per-app
+/// volume mixer (notch + panel), if it is open. The frontend reports the card
+/// in overlay CSS pixels relative to its full-display window; scale and its
+/// bound display's offset convert it to virtual-desktop coordinates.
+fn volume_mixer_physical_rect_for(
+    app: &AppHandle,
+    overlay_label: &str,
+) -> Option<(i32, i32, i32, i32)> {
+    let state = window_state(overlay_label);
+    let (x, y, width, height) = state.volume_mixer_rect?;
+    let monitor = crate::monitors::monitor_for_label(app, overlay_label)?;
+    let scale = crate::state::webview_scale(overlay_label, monitor.scale_factor);
     Some((
-        pos.x + (x * scale) as i32,
-        pos.y + (y * scale) as i32,
+        monitor.x + (x * scale) as i32,
+        monitor.y + (y * scale) as i32,
         (width * scale) as i32,
         (height * scale) as i32,
     ))
 }
 
-/// The primary monitor `(x, y, width, height)` in physical px and the
-/// overlay's scale (its webview pixel ratio times `bloom-scale`): the
-/// geometry the HUD slots are laid out and hit-tested with, as the overlay
-/// reads it too (see `hudStackFits` in hudSide.ts).
-fn overlay_hud_geometry(app_handle: &AppHandle) -> Option<(hud::MonitorRect, f64)> {
-    let monitor = app_handle.primary_monitor().ok().flatten()?;
-    let size = monitor.size();
-    let pos = monitor.position();
-    let scale = crate::state::webview_scale("overlay", monitor.scale_factor())
+/// This overlay's bound display `(x, y, width, height)` in physical px and
+/// its scale (webview pixel ratio times `bloom-scale`): the geometry the HUD
+/// slots are laid out and hit-tested with, as the overlay reads it too.
+fn overlay_hud_geometry(
+    app_handle: &AppHandle,
+    overlay_label: &str,
+) -> Option<(hud::MonitorRect, f64)> {
+    let monitor = crate::monitors::monitor_for_label(app_handle, overlay_label)?;
+    let scale = crate::state::webview_scale(overlay_label, monitor.scale_factor)
         * crate::utils::get_bloom_scale(app_handle);
-    Some(((pos.x, pos.y, size.width as i32, size.height as i32), scale))
+    Some((monitor.rect(), scale))
 }
 
 /// The mouse hook only runs on mouse movement, so a cursor that stops just
-/// outside the mixer would leave it open indefinitely. This watchdog re-checks
-/// the position and, once the cursor is off the card, has the cursor worker
-/// end the volume hover. It never writes the hover state or emits hover
-/// events itself: the worker is their only writer and sender, so a decision
-/// from a cursor sample taken here can't race a newer frame, and events stay
-/// in the worker's order.
+/// outside a mixer would leave it open indefinitely. This watchdog re-checks
+/// the position and, once the cursor is off a card, has the cursor worker end
+/// that overlay's volume hover.
 fn setup_volume_mixer_watchdog(app_handle: AppHandle) {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_millis(200));
         if SHUTTING_DOWN.load(Ordering::Relaxed) {
             continue;
         }
-        let Some(mixer) = volume_mixer_physical_rect_for(&app_handle) else {
-            continue;
-        };
         let mut pt = windows::Win32::Foundation::POINT::default();
         if unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt) }.is_err() {
             continue;
         }
         let point = (pt.x, pt.y);
-        if hud::rect_contains(mixer, point) {
-            continue;
-        }
-        // The volume HUD's edge, read each tick, so moving the HUD while the
-        // mixer is open takes effect here at once.
-        let monitor = app_handle.primary_monitor().ok().flatten().map(|m| {
-            let pos = m.position();
-            let size = m.size();
-            (pos.x, pos.y, size.width as i32, size.height as i32)
-        });
-        if hud::mixer_watchdog_closes(hud::current(), mixer, point, monitor) {
-            // Drop the hover grace and let the worker decide from the cursor
-            // as it is now: it ends the hover through its ordered transitions,
-            // or keeps it if the cursor came back to the mixer or the edge.
-            // The timer is cleared before the wake, so a frame the wake
-            // starts sees it cleared. A wake that finds the channel full
-            // creates no such ordering with the pending frame; if the hover
-            // survives that frame, the next tick clears and wakes again.
-            MH_VOLUME_EXPIRY_MS.store(0, Ordering::Relaxed);
-            if MH_VOLUME_EDGE_HOVER.load(Ordering::Relaxed) != 0 {
-                wake_cursor_worker();
+        for label in crate::monitors::labels_for_role_with_windows(
+            &app_handle,
+            crate::monitors::WindowRole::Overlay,
+        ) {
+            let Some(mixer) = volume_mixer_physical_rect_for(&app_handle, &label) else {
+                continue;
+            };
+            if hud::rect_contains(mixer, point) {
+                continue;
+            }
+            let Some((monitor_rect, _)) = overlay_hud_geometry(&app_handle, &label) else {
+                continue;
+            };
+            if hud::mixer_watchdog_closes(hud::current(), mixer, point, Some(monitor_rect)) {
+                let hovering = window_state(&label).volume_edge_hover != 0;
+                crate::state::update_window_state(&label, |state| {
+                    state.volume_expiry_ms = 0;
+                });
+                if hovering {
+                    wake_cursor_worker();
+                }
             }
         }
     });
@@ -4057,8 +4127,7 @@ pub fn refresh_main_interaction(app_handle: &AppHandle) {
     if unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt) }.is_err() {
         return;
     }
-    let fg_fs = CURRENT_FOREGROUND_FULLSCREEN.load(Ordering::Relaxed);
-    update_main_interaction(app_handle, pt, now_ms(), fg_fs);
+    update_main_interaction(app_handle, pt, now_ms());
 }
 
 /// True while a screen-capture UI (Windows Snipping Tool) has a visible window.
@@ -4132,44 +4201,73 @@ fn apply_capture_ui_state(app: &AppHandle, active: bool) {
     if SHUTTING_DOWN.load(Ordering::Relaxed) {
         return;
     }
-    if active && DOCK_SHELL_INTERACTION.swap(false, Ordering::Relaxed) {
-        let _ = app.emit_to("dock", "dock-shell-interaction", false);
-    }
     if active {
         DOCK_START_PRESS_MS.store(0, Ordering::Relaxed);
-    }
-    if let Some(main_win) = app.get_webview_window("main") {
-        if active {
-            if let Ok(hwnd) = main_win.hwnd() {
-                set_click_through(hwnd, true);
+        for label in
+            crate::monitors::labels_for_role_with_windows(app, crate::monitors::WindowRole::Dock)
+        {
+            let was_active = window_state(&label).shell_interaction;
+            crate::state::update_window_state(&label, |state| {
+                state.shell_interaction = false;
+            });
+            if was_active {
+                let _ = app.emit_to(&label, "dock-shell-interaction", false);
             }
-            let _ = main_win.hide();
-        } else {
-            let _ = main_win.show();
-            reconcile_main_appbar(app);
         }
+    }
+    for label in
+        crate::monitors::labels_for_role_with_windows(app, crate::monitors::WindowRole::Notch)
+    {
+        if let Some(main_win) = app.get_webview_window(&label) {
+            if active {
+                if let Ok(hwnd) = main_win.hwnd() {
+                    set_click_through(hwnd, true);
+                }
+                let _ = main_win.hide();
+            } else {
+                let _ = main_win.show();
+                if let Ok(hwnd) = main_win.hwnd() {
+                    re_assert_topmost(hwnd);
+                }
+            }
+        }
+    }
+    if !active {
+        reconcile_main_appbar(app);
     }
     if active {
-        if let Some(hwnd) = app.get_webview_window("dock").and_then(|w| w.hwnd().ok()) {
-            set_click_through(hwnd, true);
-        }
-        if let Some(hwnd) = app
-            .get_webview_window("overlay")
-            .and_then(|w| w.hwnd().ok())
+        for label in
+            crate::monitors::labels_for_role_with_windows(app, crate::monitors::WindowRole::Dock)
         {
-            set_click_through(hwnd, true);
+            if let Some(window) = app.get_webview_window(&label) {
+                if let Ok(hwnd) = window.hwnd() {
+                    set_click_through(hwnd, true);
+                }
+            }
+        }
+        for label in
+            crate::monitors::labels_for_role_with_windows(app, crate::monitors::WindowRole::Overlay)
+        {
+            if let Some(window) = app.get_webview_window(&label) {
+                if let Ok(hwnd) = window.hwnd() {
+                    set_click_through(hwnd, true);
+                }
+            }
         }
     }
     // Force the mouse hook to re-evaluate hit-testing on the next move.
-    MH_LAST_MAIN_IGNORE.store(-1, Ordering::Relaxed);
-    MH_LAST_DOCK_IGNORE.store(-1, Ordering::Relaxed);
-    MH_LAST_OV_IGNORE.store(-1, Ordering::Relaxed);
-    // Cancel any pending top/bottom-edge dwell so they cannot arm while Bloom
-    // is click-through for the capture tool.
-    MH_TOP_EDGE_ENTER_MS.store(0, Ordering::Relaxed);
-    MH_TOP_EDGE_ARMED.store(false, Ordering::Relaxed);
-    MH_DOCK_EDGE_ENTER_MS.store(0, Ordering::Relaxed);
-    MH_DOCK_EDGE_ARMED.store(false, Ordering::Relaxed);
+    let labels = crate::state::window_state_labels();
+    for label in labels {
+        crate::state::update_window_state(&label, |state| {
+            state.last_main_ignore = -1;
+            state.last_dock_ignore = -1;
+            state.last_ov_ignore = -1;
+            state.top_edge_enter_ms = 0;
+            state.top_edge_armed = false;
+            state.dock_edge_enter_ms = 0;
+            state.dock_edge_armed = false;
+        });
+    }
 }
 
 pub fn setup_mouse_hook(app_handle: AppHandle) {
@@ -4324,160 +4422,162 @@ fn top_edge_dwell_ms(app_handle: &AppHandle) -> i64 {
         .clamp(0, 2000)
 }
 
-/// True when the cursor sits inside the top-edge hot band on the primary
-/// monitor. Shared by the dwell gate and top-edge hit-testing continuity.
-fn in_top_edge_band(cursor: windows::Win32::Foundation::POINT, scale: f64) -> bool {
-    let (mon_x, mon_y) = MH_CACHED_MON_POS
-        .lock()
-        .ok()
-        .and_then(|g| *g)
-        .unwrap_or((0, 0));
-    let mon_w = MH_CACHED_MON_SIZE
-        .lock()
-        .ok()
-        .and_then(|g| *g)
-        .map(|s| s.0 as i32)
-        .unwrap_or(1920);
-
+/// True when the cursor sits inside the top-edge hot band of `monitor_rect`.
+fn in_top_edge_band(
+    cursor: windows::Win32::Foundation::POINT,
+    monitor_rect: (i32, i32, i32, i32),
+    scale: f64,
+) -> bool {
+    let (mon_x, mon_y, mon_w, _mon_h) = monitor_rect;
     cursor.y <= (mon_y + (TOP_EDGE_BAND_PX * scale) as i32)
         && cursor.x >= mon_x
         && cursor.x <= (mon_x + mon_w)
 }
 
 /// True once the cursor has stayed inside the top band long enough to count as
-/// a deliberate reveal. Mere contact does not arm: a pass through the top strip
-/// on the way to a maximized window's tab/title-bar controls must not peek the
-/// notch. Leaving the band disarms and restarts the clock.
-///
-/// The mouse hook only fires on movement, so `setup_top_edge_watchdog` also
-/// calls this while a dwell is pending so it can complete on a stationary
-/// cursor.
+/// a deliberate reveal. Dwell state is stored per notch window.
 fn top_edge_armed_for(
     app_handle: &AppHandle,
+    label: &str,
     cursor: windows::Win32::Foundation::POINT,
     now: i64,
+    monitor_rect: (i32, i32, i32, i32),
     scale: f64,
 ) -> bool {
-    if !in_top_edge_band(cursor, scale) {
-        MH_TOP_EDGE_ENTER_MS.store(0, Ordering::Relaxed);
-        MH_TOP_EDGE_ARMED.store(false, Ordering::Relaxed);
-        return false;
-    }
-    if MH_TOP_EDGE_ARMED.load(Ordering::Relaxed) {
-        return true;
-    }
-    let dwell_ms = top_edge_dwell_ms(app_handle);
-    if dwell_ms <= 0 {
-        MH_TOP_EDGE_ARMED.store(true, Ordering::Relaxed);
-        return true;
-    }
-    let enter = MH_TOP_EDGE_ENTER_MS.load(Ordering::Relaxed);
-    if enter == 0 {
-        MH_TOP_EDGE_ENTER_MS.store(now, Ordering::Relaxed);
-        return false;
-    }
-    if now - enter >= dwell_ms {
-        MH_TOP_EDGE_ARMED.store(true, Ordering::Relaxed);
-        return true;
-    }
-    false
+    let in_band = in_top_edge_band(cursor, monitor_rect, scale);
+    crate::state::with_window_state(label, |state| {
+        if !in_band {
+            state.top_edge_enter_ms = 0;
+            state.top_edge_armed = false;
+            return false;
+        }
+        if state.top_edge_armed {
+            return true;
+        }
+        let dwell_ms = top_edge_dwell_ms(app_handle);
+        if dwell_ms <= 0 {
+            state.top_edge_armed = true;
+            return true;
+        }
+        let enter = state.top_edge_enter_ms;
+        if enter == 0 {
+            state.top_edge_enter_ms = now;
+            return false;
+        }
+        if now - enter >= dwell_ms {
+            state.top_edge_armed = true;
+            return true;
+        }
+        false
+    })
 }
 
-/// Hover + click-through state for the notch window. Shared by the mouse hook
-/// (on movement) and the top-edge watchdog (to finish a stationary dwell).
+/// Hover + click-through state for every notch window. Each display is
+/// evaluated against its own bounds and its own reported geometry; only the
+/// notch on the display under the pointer can be hovered or interactive.
 fn update_main_interaction(
     app_handle: &AppHandle,
     cursor: windows::Win32::Foundation::POINT,
     now: i64,
-    fg_fs: bool,
 ) {
-    if fg_fs {
-        // Fullscreen foreground app or capture overlay: Bloom steps aside and
-        // any pending top-edge dwell is dropped.
-        MH_TOP_EDGE_ENTER_MS.store(0, Ordering::Relaxed);
-        MH_TOP_EDGE_ARMED.store(false, Ordering::Relaxed);
-        if let Some(main_win) = app_handle.get_webview_window("main") {
-            if let Ok(hwnd) = main_win.hwnd() {
-                if MH_LAST_MAIN_IGNORE.load(Ordering::Relaxed) != 1 {
-                    re_assert_topmost(hwnd);
-                }
-                set_click_through(hwnd, true);
-            }
-            MH_LAST_MAIN_IGNORE.store(1, Ordering::Relaxed);
-        }
-        if MH_LAST_TOP_EDGE_HOVER.swap(0, Ordering::Relaxed) != 0 {
-            let _ = app_handle.emit("notch-edge-hover", false);
-        }
-        // Bloom is fully click-through here, so the webview cannot clear its
-        // own hover state; do it for it.
-        if NOTCH_IS_HOVERED.swap(false, Ordering::Relaxed) {
-            let _ = app_handle.emit("notch-pointer-left", ());
-        }
-        return;
-    }
-
-    let Some(main_win) = app_handle.get_webview_window("main") else {
-        return;
-    };
-    if !main_win.is_visible().unwrap_or(false) {
-        return;
-    }
-
-    let in_notch_hover = NOTCH_IS_HOVERED.load(Ordering::Relaxed);
-    let monitor_scale = main_win.scale_factor().unwrap_or(1.0);
-    // CSS-pixel rects must use the webview ratio (which includes Windows text
-    // scaling); the physical edge bands below use the monitor DPI.
-    let scale = crate::state::webview_scale("main", monitor_scale);
-    // The top-edge reveal exists only to bring a hidden notch on screen: it is
-    // dwell-gated, and fixed mode (always visible) skips it entirely. This is
-    // about showing the notch — the hit-testing continuity below is separate
-    // and must stay immediate.
-    let edge_armed = if notch_mode_reserves_work_area(
-        get_setting_str(app_handle, "bloom-notch-mode").as_deref(),
-    ) {
-        MH_TOP_EDGE_ENTER_MS.store(0, Ordering::Relaxed);
-        MH_TOP_EDGE_ARMED.store(false, Ordering::Relaxed);
-        false
-    } else {
-        top_edge_armed_for(app_handle, cursor, now, monitor_scale)
-    };
-
-    let mut is_notch_hovered = false;
-    if edge_armed || in_notch_hover {
-        is_notch_hovered = true;
-        MH_TOPBAR_EXPIRY_MS.store(now + 500, Ordering::Relaxed);
-    }
-
-    // An OS file drag can only reach the webview's drop target when the
-    // window is not click-through: WS_EX_TRANSPARENT hides the entire window
-    // (and its webview children) from OLE hit-testing, which shows the
-    // no-drop cursor and never emits drag events. Detect a held left button
-    // so a drag over the notch can force interactivity.
+    let active_monitor_id = crate::monitors::monitor_id_for_point(cursor.x, cursor.y);
+    let fixed_mode =
+        notch_mode_reserves_work_area(get_setting_str(app_handle, "bloom-notch-mode").as_deref());
     let drag_held = unsafe {
         use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
         (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0
     };
 
-    let mut is_click_interactive = false;
-    let main_rect_val = MAIN_WINDOW_RECT.lock().ok().and_then(|g| *g);
+    for label in crate::monitors::labels_for_role_with_windows(
+        app_handle,
+        crate::monitors::WindowRole::Notch,
+    ) {
+        let Some(monitor) = crate::monitors::monitor_for_label(app_handle, &label) else {
+            continue;
+        };
+        let Some(main_win) = app_handle.get_webview_window(&label) else {
+            continue;
+        };
+        let is_active = active_monitor_id
+            .as_deref()
+            .is_some_and(|id| id.eq_ignore_ascii_case(&monitor.id));
+        let fullscreen = crate::state::is_monitor_fullscreen(&monitor.id);
 
-    if let Some((win_pos, _)) = main_rect_val {
-        if let Ok(region) = NOTCH_RECT.try_lock() {
-            if let Some(r) = *region {
+        if !is_active || fullscreen {
+            crate::state::with_window_state(&label, |state| {
+                state.top_edge_enter_ms = 0;
+                state.top_edge_armed = false;
+            });
+            let state = window_state(&label);
+            if fullscreen && state.last_main_ignore != 1 {
+                if let Ok(hwnd) = main_win.hwnd() {
+                    re_assert_topmost(hwnd);
+                }
+            }
+            if let Ok(hwnd) = main_win.hwnd() {
+                set_click_through(hwnd, true);
+            }
+            crate::state::update_window_state(&label, |state| {
+                state.last_main_ignore = 1;
+                if state.last_top_edge_hover != 0 {
+                    state.last_top_edge_hover = 0;
+                }
+            });
+            if state.last_top_edge_hover != 0 {
+                let _ = app_handle.emit_to(&label, "notch-edge-hover", false);
+            }
+            if state.notch_hovered {
+                crate::state::update_window_state(&label, |state| {
+                    state.notch_hovered = false;
+                });
+                let _ = app_handle.emit_to(&label, "notch-pointer-left", ());
+            }
+            continue;
+        }
+
+        if !main_win.is_visible().unwrap_or(false) {
+            continue;
+        }
+
+        let state = window_state(&label);
+        let monitor_scale = monitor.scale_factor;
+        let scale = crate::state::webview_scale(&label, monitor_scale);
+        let monitor_rect = monitor.rect();
+        let edge_armed = if fixed_mode {
+            crate::state::update_window_state(&label, |state| {
+                state.top_edge_enter_ms = 0;
+                state.top_edge_armed = false;
+            });
+            false
+        } else {
+            top_edge_armed_for(app_handle, &label, cursor, now, monitor_rect, monitor_scale)
+        };
+
+        let mut is_notch_hovered = false;
+        let mut topbar_expiry = state.topbar_expiry_ms;
+        if edge_armed || state.notch_hovered {
+            is_notch_hovered = true;
+            topbar_expiry = now + 500;
+            crate::state::update_window_state(&label, |state| {
+                state.topbar_expiry_ms = now + 500;
+            });
+        }
+
+        let mut is_click_interactive = false;
+        if let Some((win_pos, _)) = state.main_window_rect {
+            if let Some(region) = state.notch_rect {
                 let pad_x = (20.0 * scale) as i32;
                 let pad_y_bottom = (5.0 * scale) as i32;
-                // Hysteresis keeps the notch interactive a little past its
-                // bounds once grabbed, so removing the edge-forced
-                // interactivity doesn't reintroduce boundary flicker.
-                let hyst = if MH_LAST_MAIN_IGNORE.load(Ordering::Relaxed) == 0 {
+                let hyst = if state.last_main_ignore == 0 {
                     (10.0 * scale) as i32
                 } else {
                     0
                 };
-                let rx = win_pos.x + (r.x as f64 * scale) as i32 - pad_x - hyst;
-                let rw = (r.width as f64 * scale) as i32 + (pad_x * 2) + (hyst * 2);
+                let rx = win_pos.x + (region.x as f64 * scale) as i32 - pad_x - hyst;
+                let rw = (region.width as f64 * scale) as i32 + (pad_x * 2) + (hyst * 2);
                 let ry_top = win_pos.y;
-                let ry_bottom = win_pos.y + (r.height as f64 * scale) as i32 + pad_y_bottom + hyst;
+                let ry_bottom =
+                    win_pos.y + (region.height as f64 * scale) as i32 + pad_y_bottom + hyst;
 
                 let in_notch_rect = cursor.x >= rx
                     && cursor.x <= (rx + rw)
@@ -4485,76 +4585,62 @@ fn update_main_interaction(
                     && cursor.y <= ry_bottom;
 
                 // Approaching along the top edge keeps the window interactive
-                // while near the notch's horizontal span. This must stay
-                // immediate (never dwell-gated): NOTCH_RECT lags the expand/
-                // contract animation, and letting click-through flip mid-hover
-                // makes the notch expand/contract repeatedly. It is gated on
-                // the notch being on screen (or a live hover) so a hidden
-                // notch still can't swallow pass-by clicks.
+                // while near the notch's horizontal span (immediate, not
+                // dwell-gated).
                 let edge_pad = (60.0 * scale) as i32;
-                let in_top_span = in_top_edge_band(cursor, monitor_scale)
+                let in_top_span = in_top_edge_band(cursor, monitor_rect, monitor_scale)
                     && cursor.x >= rx - edge_pad
                     && cursor.x <= rx + rw + edge_pad;
 
-                let notch_visible = NOTCH_IS_VISIBLE.load(Ordering::Relaxed);
-                let hover_active =
-                    is_notch_hovered || now < MH_TOPBAR_EXPIRY_MS.load(Ordering::Relaxed);
+                let notch_visible = state.notch_visible;
+                let hover_active = is_notch_hovered || now < topbar_expiry;
                 if (notch_visible || hover_active) && (in_notch_rect || in_top_span) {
                     is_click_interactive = true;
                 }
-
-                // A held left button means a possible OS drag: OLE cannot
-                // hit-test a click-through window, so force interactivity over
-                // the notch or the drop target is unreachable.
                 if drag_held && (in_notch_rect || in_top_span) {
                     is_click_interactive = true;
                 }
             }
         }
-    }
 
-    let final_notch_hover = is_notch_hovered || now < MH_TOPBAR_EXPIRY_MS.load(Ordering::Relaxed);
-    let prev = MH_LAST_TOP_EDGE_HOVER.load(Ordering::Relaxed);
-    let new_val = if final_notch_hover { 1 } else { 0 };
-    if prev != new_val {
-        let _ = app_handle.emit("notch-edge-hover", final_notch_hover);
-        MH_LAST_TOP_EDGE_HOVER.store(new_val, Ordering::Relaxed);
-    }
+        let final_notch_hover = is_notch_hovered || now < topbar_expiry;
+        let new_val = i32::from(final_notch_hover);
+        if state.last_top_edge_hover != new_val {
+            let _ = app_handle.emit_to(&label, "notch-edge-hover", final_notch_hover);
+            crate::state::update_window_state(&label, |state| {
+                state.last_top_edge_hover = new_val;
+            });
+        }
 
-    // An open dock menu no longer makes the notch take clicks: a press outside
-    // the menu is caught by the mouse hook instead (see mouse_hook_proc).
-    let final_ignore = !is_click_interactive;
-    let prev_ignore = MH_LAST_MAIN_IGNORE.load(Ordering::Relaxed);
-    let new_ignore = if final_ignore { 1 } else { 0 };
-    if prev_ignore != new_ignore {
-        // Z-order re-assertion is a synchronous window operation; skip it
-        // while a drag may be active, where it can visibly hitch the drag.
-        if !drag_held {
-            if let Ok(hwnd) = main_win.hwnd() {
-                re_assert_topmost(hwnd);
+        let final_ignore = !is_click_interactive;
+        let new_ignore = i32::from(final_ignore);
+        if state.last_main_ignore != new_ignore {
+            if !drag_held {
+                if let Ok(hwnd) = main_win.hwnd() {
+                    re_assert_topmost(hwnd);
+                }
+            }
+            crate::state::update_window_state(&label, |state| {
+                state.last_main_ignore = new_ignore;
+            });
+            if new_ignore == 1 {
+                let was_hovered = crate::state::with_window_state(&label, |state| {
+                    let hovered = state.notch_hovered;
+                    state.notch_hovered = false;
+                    hovered
+                });
+                if was_hovered {
+                    let _ = app_handle.emit_to(&label, "notch-pointer-left", ());
+                }
             }
         }
-        MH_LAST_MAIN_IGNORE.store(new_ignore, Ordering::Relaxed);
-        // Once the window is click-through the webview can never receive the
-        // mouseleave that would clear its hover state (it may already have
-        // missed it if the pointer left in the same frame). Tell it explicitly
-        // or the notch stays expanded in peek/smart mode.
-        if new_ignore == 1 && NOTCH_IS_HOVERED.swap(false, Ordering::Relaxed) {
-            let _ = app_handle.emit("notch-pointer-left", ());
+        if let Ok(hwnd) = main_win.hwnd() {
+            set_click_through(hwnd, final_ignore);
         }
-    }
-    // Applied on every update, not only on a change: it writes only when the
-    // window's actual style differs, so it also repairs a style that tao
-    // rewrote behind the cache's back.
-    if let Ok(hwnd) = main_win.hwnd() {
-        set_click_through(hwnd, final_ignore);
     }
 }
 
-/// Keeps notch hit-testing fresh while the cursor is stationary: completes a
-/// pending top-edge dwell, forces interactivity during a held-button drag, and
-/// catches boundary crossings the movement-only hook misses (so the click-
-/// through flip — and its hover-clear — always happens).
+/// Keeps notch hit-testing fresh while the cursor is stationary.
 fn setup_top_edge_watchdog(app_handle: AppHandle) {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_millis(TOP_EDGE_POLL_MS));
@@ -4565,13 +4651,11 @@ fn setup_top_edge_watchdog(app_handle: AppHandle) {
         if unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt) }.is_err() {
             continue;
         }
-        let fg_fs = CURRENT_FOREGROUND_FULLSCREEN.load(Ordering::Relaxed);
-        update_main_interaction(&app_handle, pt, now_ms(), fg_fs);
+        update_main_interaction(&app_handle, pt, now_ms());
     });
 }
 
-/// Bottom-edge hover-intent delay in milliseconds. `0` disables the gate so the
-/// dock reveals the moment the band is touched (the pre-fix behavior).
+/// Bottom-edge hover-intent delay in milliseconds. `0` disables the gate.
 fn dock_edge_dwell_ms(app_handle: &AppHandle) -> i64 {
     crate::utils::get_setting_str(app_handle, "bloom-dock-edge-delay")
         .and_then(|s| s.parse::<i64>().ok())
@@ -4580,139 +4664,120 @@ fn dock_edge_dwell_ms(app_handle: &AppHandle) -> i64 {
 }
 
 /// True once the cursor has stayed inside the bottom band long enough to count
-/// as a deliberate reveal. Mere contact does not arm: a pass along the bottom
-/// strip on the way to a maximized window's bottom controls must not reveal the
-/// dock. Leaving the band disarms and restarts the clock.
-///
-/// The mouse hook only fires on movement, so `setup_dock_edge_watchdog` also
-/// calls this while a dwell is pending so it can complete on a stationary
-/// cursor.
+/// as a deliberate reveal. Dwell state is stored per dock window.
 fn dock_edge_armed_for(
     app_handle: &AppHandle,
+    label: &str,
     cursor: windows::Win32::Foundation::POINT,
     now: i64,
+    monitor_rect: (i32, i32, i32, i32),
     scale: f64,
 ) -> bool {
-    let (mon_x, mon_y) = MH_CACHED_MON_POS
-        .lock()
-        .ok()
-        .and_then(|g| *g)
-        .unwrap_or((0, 0));
-    let (mon_w, mon_h) = MH_CACHED_MON_SIZE
-        .lock()
-        .ok()
-        .and_then(|g| *g)
-        .map(|s| (s.0 as i32, s.1 as i32))
-        .unwrap_or((1920, 1080));
-
+    let (mon_x, mon_y, mon_w, mon_h) = monitor_rect;
     let in_band = cursor.y >= (mon_y + mon_h - (BOTTOM_EDGE_BAND_PX * scale) as i32)
         && cursor.x >= mon_x
         && cursor.x <= (mon_x + mon_w);
-
-    if !in_band {
-        MH_DOCK_EDGE_ENTER_MS.store(0, Ordering::Relaxed);
-        MH_DOCK_EDGE_ARMED.store(false, Ordering::Relaxed);
-        return false;
-    }
-    if MH_DOCK_EDGE_ARMED.load(Ordering::Relaxed) {
-        return true;
-    }
-    let dwell_ms = dock_edge_dwell_ms(app_handle);
-    if dwell_ms <= 0 {
-        MH_DOCK_EDGE_ARMED.store(true, Ordering::Relaxed);
-        return true;
-    }
-    let enter = MH_DOCK_EDGE_ENTER_MS.load(Ordering::Relaxed);
-    if enter == 0 {
-        MH_DOCK_EDGE_ENTER_MS.store(now, Ordering::Relaxed);
-        return false;
-    }
-    if now - enter >= dwell_ms {
-        MH_DOCK_EDGE_ARMED.store(true, Ordering::Relaxed);
-        return true;
-    }
-    false
+    crate::state::with_window_state(label, |state| {
+        if !in_band {
+            state.dock_edge_enter_ms = 0;
+            state.dock_edge_armed = false;
+            return false;
+        }
+        if state.dock_edge_armed {
+            return true;
+        }
+        let dwell_ms = dock_edge_dwell_ms(app_handle);
+        if dwell_ms <= 0 {
+            state.dock_edge_armed = true;
+            return true;
+        }
+        let enter = state.dock_edge_enter_ms;
+        if enter == 0 {
+            state.dock_edge_enter_ms = now;
+            return false;
+        }
+        if now - enter >= dwell_ms {
+            state.dock_edge_armed = true;
+            return true;
+        }
+        false
+    })
 }
 
-/// Hover + click-through state for the dock window. Shared by the mouse hook
-/// (on movement) and the bottom-edge watchdog (to finish a stationary dwell).
+/// Hover + click-through state for every dock window, per display.
 fn update_dock_interaction(
     app_handle: &AppHandle,
     cursor: windows::Win32::Foundation::POINT,
     now: i64,
-    fg_fs: bool,
 ) {
-    if fg_fs && !DOCK_SHELL_INTERACTION.load(Ordering::Relaxed) {
-        // Fullscreen foreground app or capture overlay: the dock must not
-        // intercept input (e.g. a Snipping Tool selection ending at the
-        // bottom edge), so keep it click-through.
-        MH_DOCK_EDGE_ENTER_MS.store(0, Ordering::Relaxed);
-        MH_DOCK_EDGE_ARMED.store(false, Ordering::Relaxed);
-        if let Some(hwnd) = app_handle
-            .get_webview_window("dock")
-            .and_then(|w| w.hwnd().ok())
-        {
-            set_click_through(hwnd, true);
+    let active_monitor_id = crate::monitors::monitor_id_for_point(cursor.x, cursor.y);
+    for label in
+        crate::monitors::labels_for_role_with_windows(app_handle, crate::monitors::WindowRole::Dock)
+    {
+        let Some(monitor) = crate::monitors::monitor_for_label(app_handle, &label) else {
+            continue;
+        };
+        let Some(dock_win) = app_handle.get_webview_window(&label) else {
+            continue;
+        };
+        if !dock_win.is_visible().unwrap_or(false) {
+            continue;
         }
-        MH_LAST_DOCK_IGNORE.store(1, Ordering::Relaxed);
-        if MH_LAST_EDGE_HOVER.swap(0, Ordering::Relaxed) != 0 {
-            let _ = app_handle.emit("dock-edge-hover", false);
+        let state = window_state(&label);
+        let is_active = active_monitor_id
+            .as_deref()
+            .is_some_and(|id| id.eq_ignore_ascii_case(&monitor.id));
+        let fullscreen = crate::state::is_monitor_fullscreen(&monitor.id);
+
+        if !is_active || (fullscreen && !state.shell_interaction) {
+            crate::state::with_window_state(&label, |state| {
+                state.dock_edge_enter_ms = 0;
+                state.dock_edge_armed = false;
+            });
+            if let Ok(hwnd) = dock_win.hwnd() {
+                set_click_through(hwnd, true);
+            }
+            crate::state::update_window_state(&label, |state| {
+                state.last_dock_ignore = 1;
+                if state.last_edge_hover != 0 {
+                    state.last_edge_hover = 0;
+                }
+            });
+            if state.last_edge_hover != 0 {
+                let _ = app_handle.emit_to(&label, "dock-edge-hover", false);
+            }
+            continue;
         }
-        return;
-    }
 
-    let Some(dock_win) = app_handle.get_webview_window("dock") else {
-        return;
-    };
-    if !dock_win.is_visible().unwrap_or(false) {
-        return;
-    }
+        let monitor_rect = monitor.rect();
+        let monitor_scale = monitor.scale_factor;
+        let css_scale = crate::state::webview_scale(&label, monitor_scale);
+        let mut is_click_interactive = false;
+        let mut is_hovered = false;
+        let mut dock_span: Option<(i32, i32)> = None;
 
-    let (mon_x, mon_y) = MH_CACHED_MON_POS
-        .lock()
-        .ok()
-        .and_then(|g| *g)
-        .unwrap_or((0, 0));
-    let (mon_w, mon_h) = MH_CACHED_MON_SIZE
-        .lock()
-        .ok()
-        .and_then(|g| *g)
-        .map(|s| (s.0 as i32, s.1 as i32))
-        .unwrap_or((1920, 1080));
-
-    let mut is_click_interactive = false;
-    let mut is_hovered = false;
-    let mut dock_span: Option<(i32, i32)> = None;
-
-    let dock_rect_val = DOCK_WINDOW_RECT.lock().ok().and_then(|g| *g);
-
-    if let Some((win_pos, win_size)) = dock_rect_val {
-        let in_window = cursor.x >= win_pos.x
-            && cursor.x <= (win_pos.x + win_size.width as i32)
-            && cursor.y >= win_pos.y
-            && cursor.y <= (win_pos.y + win_size.height as i32);
-
-        if in_window {
-            if let Ok(region) = DOCK_RECT.try_lock() {
-                if let Some(r) = *region {
-                    let scale =
-                        crate::state::webview_scale("dock", dock_win.scale_factor().unwrap_or(1.0));
-                    let pad_x = (5.0 * scale) as i32;
-                    let pad_y_top = (8.0 * scale) as i32;
-                    let pad_y_bottom = (5.0 * scale) as i32;
-                    // Hysteresis keeps the dock interactive a little past
-                    // its bounds once grabbed, so removing the edge-forced
-                    // interactivity doesn't reintroduce boundary flicker.
-                    let hyst = if MH_LAST_DOCK_IGNORE.load(Ordering::Relaxed) == 0 {
-                        (10.0 * scale) as i32
+        if let Some((win_pos, win_size)) = state.dock_window_rect {
+            let in_window = cursor.x >= win_pos.x
+                && cursor.x <= (win_pos.x + win_size.width as i32)
+                && cursor.y >= win_pos.y
+                && cursor.y <= (win_pos.y + win_size.height as i32);
+            if in_window {
+                if let Some(r) = state.dock_rect {
+                    let pad_x = (5.0 * css_scale) as i32;
+                    let pad_y_top = (8.0 * css_scale) as i32;
+                    let pad_y_bottom = (5.0 * css_scale) as i32;
+                    let hyst = if state.last_dock_ignore == 0 {
+                        (10.0 * css_scale) as i32
                     } else {
                         0
                     };
-                    let rx = win_pos.x + (r.x as f64 * scale) as i32 - pad_x - hyst;
-                    let ry = win_pos.y + (r.y as f64 * scale) as i32 - pad_y_top - hyst;
-                    let rw = (r.width as f64 * scale) as i32 + (pad_x * 2) + (hyst * 2);
-                    let rh =
-                        (r.height as f64 * scale) as i32 + pad_y_top + pad_y_bottom + (hyst * 2);
+                    let rx = win_pos.x + (r.x as f64 * css_scale) as i32 - pad_x - hyst;
+                    let ry = win_pos.y + (r.y as f64 * css_scale) as i32 - pad_y_top - hyst;
+                    let rw = (r.width as f64 * css_scale) as i32 + (pad_x * 2) + (hyst * 2);
+                    let rh = (r.height as f64 * css_scale) as i32
+                        + pad_y_top
+                        + pad_y_bottom
+                        + (hyst * 2);
                     if cursor.x >= rx
                         && cursor.x <= (rx + rw)
                         && cursor.y >= ry
@@ -4722,19 +4787,14 @@ fn update_dock_interaction(
                     }
                     dock_span = Some((rx, rx + rw));
                 }
-            }
-
-            if !is_click_interactive && MENU_IS_OPEN.load(Ordering::Relaxed) {
-                if let Ok(rect) = MENU_RECT.try_lock() {
-                    if let Some(r) = *rect {
-                        let scale = crate::state::webview_scale(
-                            "dock",
-                            dock_win.scale_factor().unwrap_or(1.0),
-                        );
-                        let rx = win_pos.x + (r.x as f64 * scale) as i32 - (5.0 * scale) as i32;
-                        let ry = win_pos.y + (r.y as f64 * scale) as i32 - (5.0 * scale) as i32;
-                        let rw = (r.width as f64 * scale) as i32 + (10.0 * scale) as i32;
-                        let rh = (r.height as f64 * scale) as i32 + (10.0 * scale) as i32;
+                if !is_click_interactive && state.menu_open {
+                    if let Some(r) = state.menu_rect {
+                        let rx =
+                            win_pos.x + (r.x as f64 * css_scale) as i32 - (5.0 * css_scale) as i32;
+                        let ry =
+                            win_pos.y + (r.y as f64 * css_scale) as i32 - (5.0 * css_scale) as i32;
+                        let rw = (r.width as f64 * css_scale) as i32 + (10.0 * css_scale) as i32;
+                        let rh = (r.height as f64 * css_scale) as i32 + (10.0 * css_scale) as i32;
                         if cursor.x >= rx
                             && cursor.x <= (rx + rw)
                             && cursor.y >= ry
@@ -4746,65 +4806,59 @@ fn update_dock_interaction(
                 }
             }
         }
-    }
 
-    // Hot-edge detection (Bottom edge). Only a dwelled (armed) edge, a dock
-    // hover, or a recent hover reveals the dock — a pass through the band does
-    // not.
-    let in_dock_hover = DOCK_IS_HOVERED.load(Ordering::Relaxed);
-    let scale = dock_win.scale_factor().unwrap_or(1.0);
-    let edge_armed = dock_edge_armed_for(app_handle, cursor, now, scale);
-    let at_bottom_edge = cursor.y >= (mon_y + mon_h - (BOTTOM_EDGE_BAND_PX * scale) as i32)
-        && cursor.x >= mon_x
-        && cursor.x <= (mon_x + mon_w);
+        let edge_armed =
+            dock_edge_armed_for(app_handle, &label, cursor, now, monitor_rect, monitor_scale);
+        let at_bottom_edge = cursor.y
+            >= (monitor.y + monitor.height as i32 - (BOTTOM_EDGE_BAND_PX * monitor_scale) as i32)
+            && cursor.x >= monitor.x
+            && cursor.x <= monitor.x + monitor.width as i32;
 
-    if edge_armed || in_dock_hover {
-        is_hovered = true;
-        MH_DOCK_EXPIRY_MS.store(now + 500, Ordering::Relaxed);
-    }
+        let in_dock_hover = state.dock_hovered;
+        let mut dock_expiry = state.dock_expiry_ms;
+        if edge_armed || in_dock_hover {
+            is_hovered = true;
+            dock_expiry = now + 500;
+            crate::state::update_window_state(&label, |state| {
+                state.dock_expiry_ms = now + 500;
+            });
+        }
 
-    // Approaching along the bottom edge keeps the dock interactive while near
-    // its horizontal span, so the reveal can't be clicked through mid-animation.
-    // Only an armed edge may claim the strip; the corners and a mere pass stay
-    // click-through.
-    if at_bottom_edge && edge_armed {
-        if let Some((span_left, span_right)) = dock_span {
-            let edge_pad = (60.0 * scale) as i32;
-            if cursor.x >= span_left - edge_pad && cursor.x <= span_right + edge_pad {
-                is_click_interactive = true;
+        if at_bottom_edge && edge_armed {
+            if let Some((span_left, span_right)) = dock_span {
+                let edge_pad = (60.0 * css_scale) as i32;
+                if cursor.x >= span_left - edge_pad && cursor.x <= span_right + edge_pad {
+                    is_click_interactive = true;
+                }
             }
         }
-    }
 
-    let final_dock_hover = is_hovered || now < MH_DOCK_EXPIRY_MS.load(Ordering::Relaxed);
-    let prev = MH_LAST_EDGE_HOVER.load(Ordering::Relaxed);
-    let new_val = if final_dock_hover { 1 } else { 0 };
-    if prev != new_val {
-        let _ = app_handle.emit("dock-edge-hover", final_dock_hover);
-        MH_LAST_EDGE_HOVER.store(new_val, Ordering::Relaxed);
-    }
-
-    // An open menu or popup takes clicks only over itself (MENU_RECT above);
-    // a press anywhere else closes it through the mouse hook.
-    let should_ignore = !is_click_interactive;
-    let prev_ignore = MH_LAST_DOCK_IGNORE.load(Ordering::Relaxed);
-    let new_ignore = if should_ignore { 1 } else { 0 };
-    if prev_ignore != new_ignore {
-        if let Ok(hwnd) = dock_win.hwnd() {
-            re_assert_topmost(hwnd);
+        let final_dock_hover = is_hovered || now < dock_expiry;
+        let new_val = i32::from(final_dock_hover);
+        if state.last_edge_hover != new_val {
+            let _ = app_handle.emit_to(&label, "dock-edge-hover", final_dock_hover);
+            crate::state::update_window_state(&label, |state| {
+                state.last_edge_hover = new_val;
+            });
         }
-        MH_LAST_DOCK_IGNORE.store(new_ignore, Ordering::Relaxed);
-    }
-    // Every update, as for the notch: writes only when the style differs, and
-    // repairs a style tao rewrote.
-    if let Ok(hwnd) = dock_win.hwnd() {
-        set_click_through(hwnd, should_ignore);
+
+        let should_ignore = !is_click_interactive;
+        let new_ignore = i32::from(should_ignore);
+        if state.last_dock_ignore != new_ignore {
+            if let Ok(hwnd) = dock_win.hwnd() {
+                re_assert_topmost(hwnd);
+            }
+            crate::state::update_window_state(&label, |state| {
+                state.last_dock_ignore = new_ignore;
+            });
+        }
+        if let Ok(hwnd) = dock_win.hwnd() {
+            set_click_through(hwnd, should_ignore);
+        }
     }
 }
 
-/// Keeps dock hit-testing fresh while the cursor is stationary: completes a
-/// pending bottom-edge dwell and catches boundary crossings the movement-only
-/// hook misses (so the click-through flip always happens).
+/// Keeps dock hit-testing fresh while the cursor is stationary.
 fn setup_dock_edge_watchdog(app_handle: AppHandle) {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_millis(BOTTOM_EDGE_POLL_MS));
@@ -4815,8 +4869,7 @@ fn setup_dock_edge_watchdog(app_handle: AppHandle) {
         if unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt) }.is_err() {
             continue;
         }
-        let fg_fs = CURRENT_FOREGROUND_FULLSCREEN.load(Ordering::Relaxed);
-        update_dock_interaction(&app_handle, pt, now_ms(), fg_fs);
+        update_dock_interaction(&app_handle, pt, now_ms());
     });
 }
 
@@ -4831,48 +4884,58 @@ unsafe extern "system" fn mouse_hook_proc(
         MOUSE_HOOK_LAST_EVENT_MS.store(hook_tick_ms(), Ordering::Relaxed);
     }
     // Start closes itself on the press of a click outside it, the dock's
-    // Start button included, before that click reaches Bloom. The hook sees
-    // the press first, so it records whether Start was open for the click to
-    // use. A cheap foreground check, and only on presses.
+    // Start button included, before that click reaches Bloom.
     if code >= 0 && wparam.0 == WM_LBUTTONDOWN as usize {
         START_OPEN_AT_PRESS.store(crate::commands::is_start_menu_open(), Ordering::Relaxed);
     }
     if code >= 0 && wparam.0 == WM_RBUTTONDOWN as usize {
         let point = (*(lparam.0 as *const MSLLHOOKSTRUCT)).pt;
         let start_press = dock_takes_press(point) && crate::commands::is_start_menu_open();
-        DOCK_START_PRESS_MS.store(if start_press { now_ms() } else { 0 }, Ordering::Relaxed);
+        DOCK_START_PRESS_MS.store(
+            if start_press { now_ms() as u64 } else { 0 },
+            Ordering::Relaxed,
+        );
     }
     // A dock menu or the Add App popup closes when you press outside it. The
     // dock window's region keeps it from catching that press, so the dock
-    // can't see it; tell it here. The flag is cleared now, so it can't be left
-    // set even if the dock webview never answers.
+    // can't see it; tell the owning dock window here.
     if code >= 0
         && (wparam.0 == WM_LBUTTONDOWN as usize || wparam.0 == WM_RBUTTONDOWN as usize)
-        && MENU_IS_OPEN.load(Ordering::Relaxed)
+        && WINDOW_CHANGE_APP_HANDLE.get().is_some()
     {
         let point = (*(lparam.0 as *const MSLLHOOKSTRUCT)).pt;
-        if !dock_takes_press(point) {
-            MENU_IS_OPEN.store(false, Ordering::Relaxed);
-            if let Some(app) = WINDOW_CHANGE_APP_HANDLE.get().cloned() {
-                // Off the hook thread: a low-level hook must return quickly.
-                std::thread::spawn(move || {
-                    let _ = app.emit("dock-dismiss-menu", ());
-                });
+        let app_handle = WINDOW_CHANGE_APP_HANDLE.get().cloned();
+        if let Some(app_handle) = app_handle {
+            for label in crate::monitors::labels_for_role_with_windows(
+                &app_handle,
+                crate::monitors::WindowRole::Dock,
+            ) {
+                if !window_state(&label).menu_open {
+                    continue;
+                }
+                if !dock_takes_press_for(&label, point) {
+                    crate::state::update_window_state(&label, |state| {
+                        state.menu_open = false;
+                    });
+                    let app_handle = app_handle.clone();
+                    std::thread::spawn(move || {
+                        let _ = app_handle.emit_to(&label, "dock-dismiss-menu", ());
+                    });
+                }
             }
         }
     }
     CallNextHookEx(None, code, wparam, lparam)
 }
 
-/// Whether the dock window takes a press at `point`: it isn't click-through
-/// and the point is inside its window region. Such a press reaches the dock,
-/// which closes its menus itself.
-unsafe fn dock_takes_press(point: windows::Win32::Foundation::POINT) -> bool {
+/// Whether a specific dock window takes a press at `point`: it isn't
+/// click-through and the point is inside its window region.
+unsafe fn dock_takes_press_for(label: &str, point: windows::Win32::Foundation::POINT) -> bool {
     use windows::Win32::Foundation::RECT;
     use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, GetWindowRgn, PtInRegion};
     use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
 
-    let hwnd = HWND(DOCK_HWND.load(Ordering::Relaxed) as *mut _);
+    let hwnd = HWND(window_state(label).hwnd as *mut _);
     if hwnd.0.is_null() || GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT.0 != 0 {
         return false;
     }
@@ -4881,7 +4944,6 @@ unsafe fn dock_takes_press(point: windows::Win32::Foundation::POINT) -> bool {
         return false;
     }
     let region = CreateRectRgn(0, 0, 0, 0);
-    // No region yet means the whole window.
     let inside = if GetWindowRgn(hwnd, region).0 == 0 {
         point.x >= bounds.left
             && point.x < bounds.right
@@ -4894,116 +4956,122 @@ unsafe fn dock_takes_press(point: windows::Win32::Foundation::POINT) -> bool {
     inside
 }
 
+/// Whether any dock window takes a press at `point`.
+unsafe fn dock_takes_press(point: windows::Win32::Foundation::POINT) -> bool {
+    crate::monitors::labels_for_role(crate::monitors::WindowRole::Dock)
+        .into_iter()
+        .any(|label| dock_takes_press_for(&label, point))
+}
+
 fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Foundation::POINT) {
     if SHUTTING_DOWN.load(Ordering::Relaxed) {
         return;
     }
     let now = now_ms();
     let hud_config = apply_hud_config();
-    {
-        // While a capture UI (Snipping Tool) is up, Bloom is fully
-        // click-through and skipped entirely so the tool owns the screen.
-        if CAPTURE_UI_ACTIVE.load(Ordering::Relaxed) {
-            if let Some(hwnd) = app_handle
-                .get_webview_window("main")
-                .and_then(|w| w.hwnd().ok())
-            {
-                set_click_through(hwnd, true);
-            }
-            MH_LAST_MAIN_IGNORE.store(1, Ordering::Relaxed);
-            if let Some(hwnd) = app_handle
-                .get_webview_window("dock")
-                .and_then(|w| w.hwnd().ok())
-            {
-                set_click_through(hwnd, true);
-            }
-            MH_LAST_DOCK_IGNORE.store(1, Ordering::Relaxed);
-            if MH_LAST_OV_IGNORE.load(Ordering::Relaxed) != 1 {
-                if let Some(hwnd) = app_handle
-                    .get_webview_window("overlay")
-                    .and_then(|w| w.hwnd().ok())
-                {
+
+    if CAPTURE_UI_ACTIVE.load(Ordering::Relaxed) {
+        for label in crate::monitors::labels_for_role_with_windows(
+            app_handle,
+            crate::monitors::WindowRole::Notch,
+        ) {
+            if let Some(window) = app_handle.get_webview_window(&label) {
+                if let Ok(hwnd) = window.hwnd() {
                     set_click_through(hwnd, true);
                 }
-                MH_LAST_OV_IGNORE.store(1, Ordering::Relaxed);
             }
-            if MH_LAST_EDGE_HOVER.swap(0, Ordering::Relaxed) != 0 {
-                let _ = app_handle.emit("dock-edge-hover", false);
-            }
-            if MH_LAST_TOP_EDGE_HOVER.swap(0, Ordering::Relaxed) != 0 {
-                let _ = app_handle.emit("notch-edge-hover", false);
-            }
-            return;
-        }
-
-        // Refresh cached monitor info every 1s
-        if now - MH_LAST_MONITOR_UPDATE_MS.load(Ordering::Relaxed) > 1000 {
-            if let Ok(Some(monitor)) = app_handle.primary_monitor() {
-                let pos = *monitor.position();
-                let size = *monitor.size();
-                *MH_CACHED_MON_POS.lock().unwrap() = Some((pos.x, pos.y));
-                *MH_CACHED_MON_SIZE.lock().unwrap() = Some((size.width, size.height));
-                MH_LAST_MONITOR_UPDATE_MS.store(now, Ordering::Relaxed);
+            let state = window_state(&label);
+            crate::state::update_window_state(&label, |state| {
+                state.last_main_ignore = 1;
+                state.last_top_edge_hover = 0;
+                state.notch_hovered = false;
+            });
+            if state.last_top_edge_hover > 0 {
+                let _ = app_handle.emit_to(&label, "notch-edge-hover", false);
             }
         }
+        for label in crate::monitors::labels_for_role_with_windows(
+            app_handle,
+            crate::monitors::WindowRole::Dock,
+        ) {
+            if let Some(window) = app_handle.get_webview_window(&label) {
+                if let Ok(hwnd) = window.hwnd() {
+                    set_click_through(hwnd, true);
+                }
+            }
+            let state = window_state(&label);
+            crate::state::update_window_state(&label, |state| {
+                state.last_dock_ignore = 1;
+                state.last_edge_hover = 0;
+            });
+            if state.last_edge_hover > 0 {
+                let _ = app_handle.emit_to(&label, "dock-edge-hover", false);
+            }
+        }
+        for label in crate::monitors::labels_for_role_with_windows(
+            app_handle,
+            crate::monitors::WindowRole::Overlay,
+        ) {
+            if let Some(window) = app_handle.get_webview_window(&label) {
+                if let Ok(hwnd) = window.hwnd() {
+                    set_click_through(hwnd, true);
+                }
+            }
+            crate::state::update_window_state(&label, |state| {
+                state.last_ov_ignore = 1;
+            });
+        }
+        return;
+    }
 
-        let cached_pos = MH_CACHED_MON_POS.lock().unwrap().unwrap_or((0, 0));
-        let cached_size = MH_CACHED_MON_SIZE.lock().unwrap().unwrap_or((1920, 1080));
-        let mon_x = cached_pos.0;
-        let mon_y = cached_pos.1;
-        let mon_w = cached_size.0 as i32;
-        let mon_h = cached_size.1 as i32;
+    update_dock_interaction(app_handle, cursor, now);
+    update_main_interaction(app_handle, cursor, now);
 
-        let fg_fs = CURRENT_FOREGROUND_FULLSCREEN.load(Ordering::Relaxed);
+    let point = (cursor.x, cursor.y);
+    let active_monitor_id = crate::monitors::monitor_id_for_point(cursor.x, cursor.y);
+    let bloom_scale = crate::utils::get_bloom_scale(app_handle);
 
-        // --- Dock Interaction ---
-        update_dock_interaction(app_handle, cursor, now, fg_fs);
-
-        // --- Main (TopBar) Interaction ---
-        update_main_interaction(app_handle, cursor, now, fg_fs);
-
-        // Expanded per-app volume mixer (if open) — the reported rect covers
-        // the notch plus panel, so it keeps the card alive and clickable.
-        let point = (cursor.x, cursor.y);
-        let mixer_rect = volume_mixer_physical_rect_for(app_handle);
-        let in_mixer = mixer_rect.is_some_and(|rect| hud::rect_contains(rect, point));
-
-        // --- Volume and Brightness HUD edges ---
-        // Each HUD hovers from the edge it sits on, when it claims that edge
-        // (see `hud::edge_claims`): stacked on a shared edge, both do. A
-        // fullscreen app ends both hovers.
-        let next_hover = if fg_fs {
+    // --- Volume and Brightness HUD edges, per overlay/display ---
+    for label in crate::monitors::labels_for_role_with_windows(
+        app_handle,
+        crate::monitors::WindowRole::Overlay,
+    ) {
+        let Some(monitor) = crate::monitors::monitor_for_label(app_handle, &label) else {
+            continue;
+        };
+        let is_active = active_monitor_id
+            .as_deref()
+            .is_some_and(|id| id.eq_ignore_ascii_case(&monitor.id));
+        let fullscreen = crate::state::is_monitor_fullscreen(&monitor.id);
+        let state = window_state(&label);
+        let monitor_rect = monitor.rect();
+        let next_hover = if !is_active || fullscreen {
+            crate::state::update_window_state(&label, |state| {
+                state.volume_expiry_ms = 0;
+                state.brightness_expiry_ms = 0;
+            });
             (false, false)
         } else {
-            let edge_monitor = (mon_x, mon_y, mon_w, mon_h);
-            // Whether the pair stacks only matters with both HUDs able to
-            // claim one shared edge, and only once the cursor is at it; then
-            // it comes from the geometry the slots are hit-tested with.
+            let scale = crate::state::webview_scale(&label, monitor.scale_factor) * bloom_scale;
+            let in_mixer = volume_mixer_physical_rect_for(app_handle, &label)
+                .is_some_and(|rect| hud::rect_contains(rect, point));
             let stacked = hud_config.volume_side == hud_config.brightness_side
                 && hud_config.edge_trigger(hud::Hud::Volume)
                 && hud_config.edge_trigger(hud::Hud::Brightness)
-                && hud::at_side_edge(point, edge_monitor, hud_config.volume_side)
-                && overlay_hud_geometry(app_handle)
-                    .is_some_and(|(monitor, scale)| hud::stacked(hud_config, monitor.3, scale));
+                && hud::at_side_edge(point, monitor_rect, hud_config.volume_side)
+                && hud::stacked(hud_config, monitor_rect.3, scale);
             let (volume_edge, brightness_edge) =
-                hud::edge_hits(hud_config, point, edge_monitor, stacked);
-
-            // Each HUD's hover also holds while the cursor is on its own card
-            // in its slot (see `hud::keeps_hover`): volume's upper and
-            // brightness's lower one when they stack. The card is only looked
-            // up while that hover is going and the edge alone doesn't hold it.
-            let on_own_card = |hud: hud::Hud| {
-                overlay_hud_geometry(app_handle).is_some_and(|(monitor, scale)| {
-                    hud::over_card(hud_config, hud, point, monitor, scale)
-                })
-            };
-            let volume_hovering = MH_VOLUME_EDGE_HOVER.load(Ordering::Relaxed) != 0;
+                hud::edge_hits(hud_config, point, monitor_rect, stacked);
+            let over_card =
+                |hud: hud::Hud| hud::over_card(hud_config, hud, point, monitor_rect, scale);
+            let volume_hovering = state.volume_edge_hover != 0;
             let volume_on_card =
-                !volume_edge && !in_mixer && volume_hovering && on_own_card(hud::Hud::Volume);
-            let brightness_hovering = MH_BRIGHTNESS_EDGE_HOVER.load(Ordering::Relaxed) != 0;
+                !volume_edge && !in_mixer && volume_hovering && over_card(hud::Hud::Volume);
+            let brightness_hovering = state.brightness_edge_hover != 0;
             let brightness_on_card =
-                !brightness_edge && brightness_hovering && on_own_card(hud::Hud::Brightness);
-
+                !brightness_edge && brightness_hovering && over_card(hud::Hud::Brightness);
+            let mut volume_expiry = state.volume_expiry_ms;
+            let mut brightness_expiry = state.brightness_expiry_ms;
             if hud::keeps_hover(
                 hud::Hud::Volume,
                 volume_edge,
@@ -5011,7 +5079,7 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
                 volume_on_card,
                 in_mixer,
             ) {
-                MH_VOLUME_EXPIRY_MS.store(now + 500, Ordering::Relaxed);
+                volume_expiry = now + 500;
             }
             if hud::keeps_hover(
                 hud::Hud::Brightness,
@@ -5020,74 +5088,83 @@ fn process_mouse_position(app_handle: &AppHandle, cursor: windows::Win32::Founda
                 brightness_on_card,
                 in_mixer,
             ) {
-                MH_BRIGHTNESS_EXPIRY_MS.store(now + 500, Ordering::Relaxed);
+                brightness_expiry = now + 500;
             }
-            (
-                now < MH_VOLUME_EXPIRY_MS.load(Ordering::Relaxed),
-                now < MH_BRIGHTNESS_EXPIRY_MS.load(Ordering::Relaxed),
-            )
+            crate::state::update_window_state(&label, |state| {
+                state.volume_expiry_ms = volume_expiry;
+                state.brightness_expiry_ms = brightness_expiry;
+            });
+            (now < volume_expiry, now < brightness_expiry)
         };
         let previous_hover = (
-            hud::reported(MH_VOLUME_EDGE_HOVER.load(Ordering::Relaxed)),
-            hud::reported(MH_BRIGHTNESS_EDGE_HOVER.load(Ordering::Relaxed)),
+            hud::reported(state.volume_edge_hover),
+            hud::reported(state.brightness_edge_hover),
         );
-        // Ended hovers first: an end after a start would hide the HUD that
-        // just took over the edge.
         for (which, hovered) in hud::ordered_hover_transitions(previous_hover, next_hover)
             .into_iter()
             .flatten()
         {
-            let _ = app_handle.emit(which.hover_event(), hovered);
-            hud_hover_state(which).store(i32::from(hovered), Ordering::Relaxed);
+            let _ = app_handle.emit_to(&label, which.hover_event(), hovered);
+            crate::state::update_window_state(&label, |state| match which {
+                hud::Hud::Volume => state.volume_edge_hover = i32::from(hovered),
+                hud::Hud::Brightness => state.brightness_edge_hover = i32::from(hovered),
+            });
         }
+    }
 
-        // --- Overlay cursor passthrough ---
-        if let Some(ov_win) = app_handle.get_webview_window("overlay") {
-            if ONBOARDING_ACTIVE.load(Ordering::Relaxed) {
-                // Setup owns keyboard and pointer input only inside its reported
-                // window region. Do not reapply NOACTIVATE while it has focus.
+    // --- Overlay cursor passthrough, per overlay window ---
+    let primary_overlay =
+        crate::monitors::primary_role_label(app_handle, crate::monitors::WindowRole::Overlay);
+    for label in crate::monitors::labels_for_role_with_windows(
+        app_handle,
+        crate::monitors::WindowRole::Overlay,
+    ) {
+        let Some(monitor) = crate::monitors::monitor_for_label(app_handle, &label) else {
+            continue;
+        };
+        let Some(ov_win) = app_handle.get_webview_window(&label) else {
+            continue;
+        };
+        let state = window_state(&label);
+        let is_primary_overlay = primary_overlay.as_deref() == Some(label.as_str());
+        let fullscreen = crate::state::is_monitor_fullscreen(&monitor.id);
+        let onboarding_here = ONBOARDING_ACTIVE.load(Ordering::Relaxed) && is_primary_overlay;
+        if onboarding_here {
+            if let Ok(hwnd) = ov_win.hwnd() {
+                set_click_through(hwnd, false);
+            }
+            crate::state::update_window_state(&label, |state| {
+                state.last_ov_ignore = 0;
+            });
+        } else if ONBOARDING_ACTIVE.load(Ordering::Relaxed) || fullscreen {
+            let prev = state.last_ov_ignore;
+            if let Ok(hwnd) = ov_win.hwnd() {
+                if prev != 1 {
+                    re_assert_topmost(hwnd);
+                }
+                set_click_through(hwnd, true);
+            }
+            crate::state::update_window_state(&label, |state| {
+                state.last_ov_ignore = 1;
+            });
+        } else {
+            let scale = crate::state::webview_scale(&label, monitor.scale_factor) * bloom_scale;
+            let in_mixer = volume_mixer_physical_rect_for(app_handle, &label)
+                .is_some_and(|rect| hud::rect_contains(rect, point));
+            let over_card =
+                in_mixer || hud::over_any_card(hud_config, point, monitor.rect(), scale);
+            let should_ignore = !over_card;
+            let new_val = i32::from(should_ignore);
+            if state.last_ov_ignore != new_val {
                 if let Ok(hwnd) = ov_win.hwnd() {
-                    set_click_through(hwnd, false);
+                    re_assert_topmost(hwnd);
                 }
-                MH_LAST_OV_IGNORE.store(0, Ordering::Relaxed);
-            } else if fg_fs {
-                let prev = MH_LAST_OV_IGNORE.load(Ordering::Relaxed);
-                if let Ok(hwnd) = ov_win.hwnd() {
-                    if prev != 1 {
-                        re_assert_topmost(hwnd);
-                    }
-                    set_click_through(hwnd, true);
-                }
-                MH_LAST_OV_IGNORE.store(1, Ordering::Relaxed);
-            } else {
-                // The overlay applies `bloom-scale` as CSS zoom, so the cards
-                // are larger than 42x196 CSS px for non-default scales. Each
-                // HUD's card takes input where it is drawn (see
-                // `hud::over_any_card`); everywhere else clicks pass through.
-                let bloom_scale = crate::utils::get_bloom_scale(app_handle);
-                let over_card = in_mixer
-                    || ov_win.primary_monitor().ok().flatten().is_some_and(|m| {
-                        let size = m.size();
-                        let pos = m.position();
-                        let scale =
-                            crate::state::webview_scale("overlay", m.scale_factor()) * bloom_scale;
-                        let monitor = (pos.x, pos.y, size.width as i32, size.height as i32);
-                        hud::over_any_card(hud_config, point, monitor, scale)
-                    });
-
-                let should_ignore = !over_card;
-                let prev = MH_LAST_OV_IGNORE.load(Ordering::Relaxed);
-                let new_val = if should_ignore { 1 } else { 0 };
-                if prev != new_val {
-                    if let Ok(hwnd) = ov_win.hwnd() {
-                        re_assert_topmost(hwnd);
-                    }
-                    MH_LAST_OV_IGNORE.store(new_val, Ordering::Relaxed);
-                }
-                // Every update, as for the notch and dock.
-                if let Ok(hwnd) = ov_win.hwnd() {
-                    set_click_through(hwnd, should_ignore);
-                }
+                crate::state::update_window_state(&label, |state| {
+                    state.last_ov_ignore = new_val;
+                });
+            }
+            if let Ok(hwnd) = ov_win.hwnd() {
+                set_click_through(hwnd, should_ignore);
             }
         }
     }
@@ -5504,130 +5581,148 @@ pub fn sync_overlays(app: &AppHandle) {
     if crate::state::OVERLAY_IN_SPLASH.load(Ordering::Relaxed) {
         return;
     }
-    // Full-screen overlay — notches render at left/right edges via CSS
-    // The window covers the entire primary monitor so it never needs repositioning
-    if let Some(ov_win) = app.get_webview_window("overlay") {
-        if let Ok(Some(monitor)) = ov_win.primary_monitor() {
-            let size = monitor.size();
-            let pos = monitor.position();
-            let _ = ov_win.set_position(tauri::PhysicalPosition::new(pos.x, pos.y));
-            let _ = ov_win.set_size(tauri::PhysicalSize::new(size.width, size.height));
-        }
-        if let Ok(hwnd) = ov_win.hwnd() {
-            if !crate::state::ONBOARDING_ACTIVE.load(Ordering::Relaxed) {
-                re_assert_topmost(hwnd);
+    for label in
+        crate::monitors::labels_for_role_with_windows(app, crate::monitors::WindowRole::Overlay)
+    {
+        if let Some(ov_win) = app.get_webview_window(&label) {
+            if let Some(monitor) = crate::monitors::monitor_for_label(app, &label) {
+                let _ = ov_win.set_position(tauri::PhysicalPosition::new(monitor.x, monitor.y));
+                let _ = ov_win.set_size(tauri::PhysicalSize::new(monitor.width, monitor.height));
+            }
+            if let Ok(hwnd) = ov_win.hwnd() {
+                if !crate::state::ONBOARDING_ACTIVE.load(Ordering::Relaxed) {
+                    re_assert_topmost(hwnd);
+                }
             }
         }
     }
 }
 
 pub fn register_appbar(window: tauri::WebviewWindow) {
-    if let Ok(Some(monitor)) = window.app_handle().primary_monitor() {
-        let m_size = monitor.size();
-        let m_pos = monitor.position();
-        let hwnd = window.hwnd().unwrap();
-        let scale = monitor.scale_factor();
-        let bloom_scale = crate::utils::get_bloom_scale(window.app_handle());
-        let ph = ((420.0 * bloom_scale) * scale) as i32;
-        let pr = ((40.0 * bloom_scale) * scale) as i32; // Scale the reserved top screen space
+    let app = window.app_handle().clone();
+    let label = window.label().to_string();
+    let monitor = crate::monitors::monitor_for_label(&app, &label).or_else(|| {
+        let cached = crate::monitors::cached_monitors();
+        crate::monitors::primary_monitor_info(&cached)
+    });
+    let Some(monitor) = monitor else {
+        let w = window.clone();
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            for _ in 0..10 {
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                if crate::monitors::monitor_for_label(&handle, w.label()).is_some() {
+                    // Reconcile rather than register directly: the notch mode
+                    // may have changed while waiting for the monitor.
+                    reconcile_main_appbar(&handle);
+                    break;
+                }
+            }
+            let _ = w;
+        });
+        return;
+    };
+    let Ok(hwnd) = window.hwnd() else {
+        return;
+    };
+    let scale = crate::state::webview_scale(&label, monitor.scale_factor);
+    let bloom_scale = crate::utils::get_bloom_scale(&app);
+    let ph = crate::monitors::notch_window_height(bloom_scale, scale) as i32;
+    let pr = ((40.0 * bloom_scale) * scale) as i32;
+    let m_size = (monitor.width, monitor.height);
+    let m_pos = (monitor.x, monitor.y);
 
-        unsafe {
-            use windows::Win32::Foundation::RECT;
-            use windows::Win32::UI::Shell::{
-                SHAppBarMessage, ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, APPBARDATA,
+    unsafe {
+        use windows::Win32::Foundation::RECT;
+        use windows::Win32::UI::Shell::{
+            SHAppBarMessage, ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, APPBARDATA,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetWindowRect, SetWindowPos, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER,
+            WS_EX_NOACTIVATE as WS_EX_NA, WS_EX_TOOLWINDOW,
+        };
+
+        crate::utils::update_window_ex_style(hwnd, |ex| ex | WS_EX_TOOLWINDOW.0 | WS_EX_NA.0);
+
+        let mut abd = APPBARDATA {
+            cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+            hWnd: hwnd,
+            uCallbackMessage: 0x8041, // WM_APP + 0x41, reserved for the notch AppBar
+            ..Default::default()
+        };
+
+        let needs_new = {
+            let Ok(mut registrations) = crate::state::main_appbar_registrations().lock() else {
+                return;
             };
-            use windows::Win32::UI::WindowsAndMessaging::{
-                GetWindowRect, SetWindowPos, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER,
-                WS_EX_NOACTIVATE as WS_EX_NA, WS_EX_TOOLWINDOW,
-            };
-
-            // Set styles first
-            crate::utils::update_window_ex_style(hwnd, |ex| ex | WS_EX_TOOLWINDOW.0 | WS_EX_NA.0);
-
-            let mut abd = APPBARDATA {
-                cbSize: std::mem::size_of::<APPBARDATA>() as u32,
-                hWnd: hwnd,
-                uCallbackMessage: 0x8041, // WM_APP + 0x41, reserved for the notch AppBar
-                ..Default::default()
-            };
-
-            if !MAIN_APPBAR_REGISTERED.load(Ordering::Relaxed) {
+            let already = registrations
+                .get(&label)
+                .is_some_and(|id| id.eq_ignore_ascii_case(&monitor.id));
+            if !already {
                 let _ = SHAppBarMessage(ABM_REMOVE, &mut abd);
                 let registered = SHAppBarMessage(ABM_NEW, &mut abd);
                 crate::diagnostics::record(
                     "main_appbar",
-                    &format!("registration_result={registered}"),
+                    &format!(
+                        "label={label} monitor={} registration_result={registered}",
+                        monitor.id
+                    ),
                 );
                 if registered == 0 {
-                    eprintln!("Bloom: notch AppBar registration failed");
+                    eprintln!("Bloom: notch AppBar registration failed for {label}");
                     return;
                 }
-                MAIN_APPBAR_REGISTERED.store(true, Ordering::Relaxed);
+                registrations.insert(label.clone(), monitor.id.clone());
             }
+            !already
+        };
+        let _ = needs_new;
 
-            abd.uEdge = ABE_TOP;
-            abd.rc = RECT {
-                left: m_pos.x,
-                top: m_pos.y,
-                right: m_pos.x + m_size.width as i32,
-                bottom: m_pos.y + pr,
-            };
+        abd.uEdge = ABE_TOP;
+        abd.rc = RECT {
+            left: m_pos.0,
+            top: m_pos.1,
+            right: m_pos.0 + m_size.0 as i32,
+            bottom: m_pos.1 + pr,
+        };
 
-            SHAppBarMessage(ABM_QUERYPOS, &mut abd);
-            SHAppBarMessage(ABM_SETPOS, &mut abd);
+        SHAppBarMessage(ABM_QUERYPOS, &mut abd);
+        SHAppBarMessage(ABM_SETPOS, &mut abd);
 
-            // Use the shell-approved rect for the final position, but keep our ph height for the window
-            let final_width = abd.rc.right - abd.rc.left;
+        let final_width = abd.rc.right - abd.rc.left;
 
-            let mut current_rect = RECT::default();
-            let mut already_positioned = false;
-            if GetWindowRect(hwnd, &mut current_rect).is_ok() {
-                let current_width = current_rect.right - current_rect.left;
-                let current_height = current_rect.bottom - current_rect.top;
-                if current_rect.left == abd.rc.left
-                    && current_rect.top == abd.rc.top
-                    && current_width == final_width
-                    && current_height == ph
-                {
-                    already_positioned = true;
-                }
-            }
-
-            if !already_positioned {
-                let _ = SetWindowPos(
-                    hwnd,
-                    None,
-                    abd.rc.left,
-                    abd.rc.top,
-                    final_width,
-                    ph,
-                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-                );
-            }
-
-            // Re-assert topmost after repositioning — use re_assert_topmost instead of
-            // set_always_on_top(true) to include SWP_NOACTIVATE and re-stamp WS_EX_NOACTIVATE.
-            // This prevents WM_ACTIVATE from reaching WebView2, which caused bloom windows
-            // to blank/hide when other windows were minimized or closed.
-            re_assert_topmost(hwnd);
-
-            if !window.is_visible().unwrap_or(false) {
-                let _ = window.show();
+        let mut current_rect = RECT::default();
+        let mut already_positioned = false;
+        if GetWindowRect(hwnd, &mut current_rect).is_ok() {
+            let current_width = current_rect.right - current_rect.left;
+            let current_height = current_rect.bottom - current_rect.top;
+            if current_rect.left == abd.rc.left
+                && current_rect.top == abd.rc.top
+                && current_width == final_width
+                && current_height == ph
+            {
+                already_positioned = true;
             }
         }
-    } else {
-        let w = window.clone();
-        tauri::async_runtime::spawn(async move {
-            for _ in 0..10 {
-                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-                if let Ok(Some(_monitor)) = w.app_handle().primary_monitor() {
-                    // Reconcile rather than register directly: the notch mode
-                    // may have changed while waiting for the monitor.
-                    reconcile_main_appbar(w.app_handle());
-                    break;
-                }
-            }
-        });
+
+        if !already_positioned {
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                abd.rc.left,
+                abd.rc.top,
+                final_width,
+                ph,
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+        }
+        crate::state::set_expected_notch_rect(&label, abd.rc.left, abd.rc.top, final_width, ph);
+
+        re_assert_topmost(hwnd);
+
+        if !window.is_visible().unwrap_or(false) {
+            let _ = window.show();
+        }
     }
 }
 
@@ -5641,16 +5736,19 @@ fn lock_main_appbar() -> std::sync::MutexGuard<'static, ()> {
     MAIN_APPBAR_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Apply a reservation decision to the main window. Callers must hold
+/// Apply a reservation decision to one notch window. Callers must hold
 /// `MAIN_APPBAR_LOCK`.
 fn set_main_appbar_reservation(main_win: tauri::WebviewWindow, reserve: bool) {
+    let label = main_win.label().to_string();
     if reserve {
         register_appbar(main_win);
     } else if let Ok(hwnd) = main_win.hwnd() {
-        // Ask the shell to remove the reservation unconditionally: the flag
+        // Ask the shell to remove the reservation unconditionally: the map
         // may look clean while the shell still holds the strip.
         unregister_appbar_native(hwnd);
-        MAIN_APPBAR_REGISTERED.store(false, Ordering::Relaxed);
+        if let Ok(mut registrations) = crate::state::main_appbar_registrations().lock() {
+            registrations.remove(&label);
+        }
         re_assert_topmost(hwnd);
     }
 }
@@ -5662,33 +5760,41 @@ fn notch_mode_reserves_work_area(mode: Option<&str>) -> bool {
     mode.map(|m| m == "fixed").unwrap_or(true)
 }
 
-/// Bring the main AppBar registration in line with the configured notch mode.
-///
-/// `MAIN_APPBAR_REGISTERED` can drift from the setting: a DPI/scale change used
-/// to register the window unconditionally, and subsequent power/display events
-/// kept re-registering it from the stale flag, leaving the work-area gap in
-/// smart/peek mode until restart (issue #109). Deciding from the mode makes
-/// every re-registration path self-healing.
+/// Bring every notch window's AppBar registration in line with the configured
+/// notch mode. Deciding from the mode makes every re-registration path
+/// self-healing.
 pub fn reconcile_main_appbar(app: &AppHandle) {
     let _guard = lock_main_appbar();
+    // The frontend applies the stored notch mode after startup/splash; until
+    // then notch windows stay hidden and must not register AppBars early.
+    if !crate::state::NOTCH_ACTIVE.load(Ordering::Relaxed) {
+        return;
+    }
     let mode = get_setting_str(app, "bloom-notch-mode");
-    if let Some(main_win) = app.get_webview_window("main") {
-        set_main_appbar_reservation(main_win, notch_mode_reserves_work_area(mode.as_deref()));
+    let reserve = notch_mode_reserves_work_area(mode.as_deref());
+    for label in
+        crate::monitors::labels_for_role_with_windows(app, crate::monitors::WindowRole::Notch)
+    {
+        if let Some(main_win) = app.get_webview_window(&label) {
+            set_main_appbar_reservation(main_win, reserve);
+        }
     }
 }
 
-/// Apply an explicit mode to the main AppBar. `change_notch_mode` knows the
-/// target mode even when the settings cache has not caught up yet, so it cannot
-/// rely on a reconcile read.
+/// Apply an explicit mode to all notch AppBars.
 pub fn apply_main_appbar_mode(app: &AppHandle, reserve: bool) {
     let _guard = lock_main_appbar();
-    if let Some(main_win) = app.get_webview_window("main") {
-        set_main_appbar_reservation(main_win, reserve);
+    for label in
+        crate::monitors::labels_for_role_with_windows(app, crate::monitors::WindowRole::Notch)
+    {
+        if let Some(main_win) = app.get_webview_window(&label) {
+            set_main_appbar_reservation(main_win, reserve);
+        }
     }
 }
 
 pub fn register_dock_appbar(window: tauri::WebviewWindow) {
-    register_dock_appbar_inner(window, 0);
+    register_dock_appbar_inner(window);
 }
 
 static DOCK_APPBAR_LOCK: Mutex<()> = Mutex::new(());
@@ -5698,175 +5804,180 @@ fn lock_dock_appbar() -> std::sync::MutexGuard<'static, ()> {
 }
 
 pub fn disable_dock_appbar(window: tauri::WebviewWindow) {
+    let label = window.label().to_string();
     let _guard = lock_dock_appbar();
     let _ = window.hide();
     if let Ok(hwnd) = window.hwnd() {
         unregister_appbar_native(hwnd);
     }
-    DOCK_APPBAR_REGISTERED.store(false, Ordering::Relaxed);
+    if let Ok(mut registrations) = crate::state::dock_appbar_registrations().lock() {
+        registrations.remove(&label);
+    }
 }
 
-fn register_dock_appbar_inner(window: tauri::WebviewWindow, attempt: i32) {
+fn register_dock_appbar_inner(window: tauri::WebviewWindow) {
     // Registration retries may outlive a settings change that disabled the dock.
     if !crate::utils::dock_enabled() {
         return;
     }
-    if let Ok(Some(monitor)) = window.app_handle().primary_monitor() {
-        let m_size = monitor.size();
-        let m_pos = monitor.position();
-        let Ok(hwnd) = window.hwnd() else {
-            return;
-        };
-        let scale = monitor.scale_factor();
-        let bloom_scale = crate::utils::get_bloom_scale(window.app_handle());
-
-        // ph = full physical window height. outer_size() can return 0 before the
-        // window has rendered. Never guess a value — bail and let the retry wrapper handle it.
-        let ph = window.outer_size().map(|s| s.height as i32).unwrap_or(0);
-        if ph <= 0 {
-            if attempt < 10 {
-                let w = window.clone();
-                tauri::async_runtime::spawn(async move {
-                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-                    register_dock_appbar_inner(w, attempt + 1);
-                });
-            }
-            return;
-        }
-
-        let pr = ((56.0 * bloom_scale) * scale) as i32;
-
-        // Serialize with disable_dock_appbar, then check the setting again.
-        // A pending registration must not outlive a dock-disable request.
-        let _guard = lock_dock_appbar();
-        if !crate::utils::dock_enabled() {
-            return;
-        }
-
-        unsafe {
-            use windows::Win32::Foundation::RECT;
-            use windows::Win32::UI::Shell::{
-                SHAppBarMessage, ABE_BOTTOM, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS,
-                APPBARDATA,
-            };
-            use windows::Win32::UI::WindowsAndMessaging::{
-                GetWindowRect, RegisterWindowMessageW, SetWindowPos, SWP_FRAMECHANGED,
-                SWP_NOACTIVATE, SWP_NOZORDER, WS_EX_NOACTIVATE as WS_EX_NA, WS_EX_TOOLWINDOW,
-            };
-
-            // Set extended styles (ToolWindow and NoActivate)
-            crate::utils::update_window_ex_style(hwnd, |ex| ex | WS_EX_TOOLWINDOW.0 | WS_EX_NA.0);
-
-            let callback_message = RegisterWindowMessageW(windows::core::w!("BloomDockAppBar"));
-            if callback_message == 0 {
-                return;
-            }
-            let mut abd = APPBARDATA {
-                cbSize: std::mem::size_of::<APPBARDATA>() as u32,
-                hWnd: hwnd,
-                uCallbackMessage: callback_message,
-                ..Default::default()
-            };
-
-            if !DOCK_APPBAR_REGISTERED.load(Ordering::Relaxed) {
-                let _ = SHAppBarMessage(ABM_REMOVE, &mut abd);
-                let registered = SHAppBarMessage(ABM_NEW, &mut abd);
-                crate::diagnostics::record(
-                    "dock_appbar",
-                    &format!("registration_result={registered}"),
-                );
-                if registered == 0 {
-                    eprintln!("Bloom: dock AppBar registration failed");
-                    return;
-                }
-                DOCK_APPBAR_REGISTERED.store(true, Ordering::Relaxed);
-            }
-
-            abd.uEdge = ABE_BOTTOM;
-            abd.rc = RECT {
-                left: m_pos.x,
-                top: m_pos.y + m_size.height as i32 - pr,
-                right: m_pos.x + m_size.width as i32,
-                bottom: m_pos.y + m_size.height as i32,
-            };
-
-            SHAppBarMessage(ABM_QUERYPOS, &mut abd);
-            SHAppBarMessage(ABM_SETPOS, &mut abd);
-
-            // Critical: Force the window to the actual bottom of the screen,
-            // ignoring what ABM_SETPOS might have tried to "correct" (like stacking on invisible taskbar)
-            let final_y = m_pos.y + m_size.height as i32 - ph;
-            let final_width = abd.rc.right - abd.rc.left;
-            if final_width <= 0 {
-                return;
-            }
-
-            let mut current_rect = RECT::default();
-            let mut already_positioned = false;
-            if GetWindowRect(hwnd, &mut current_rect).is_ok() {
-                let current_width = current_rect.right - current_rect.left;
-                let current_height = current_rect.bottom - current_rect.top;
-                if current_rect.left == abd.rc.left
-                    && current_rect.top == final_y
-                    && current_width == final_width
-                    && current_height == ph
-                {
-                    already_positioned = true;
-                }
-            }
-
-            if !already_positioned
-                && SetWindowPos(
-                    hwnd,
-                    None,
-                    abd.rc.left,
-                    final_y,
-                    final_width,
-                    ph,
-                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-                )
-                .is_err()
-            {
-                return;
-            }
-            let mut placed = RECT::default();
-            if GetWindowRect(hwnd, &mut placed).is_err()
-                || placed.left != abd.rc.left
-                || placed.top != final_y
-                || placed.right - placed.left != final_width
-                || placed.bottom - placed.top != ph
-            {
-                return;
-            }
-
-            // Re-assert topmost — same reason as register_appbar.
-            re_assert_topmost(hwnd);
-
-            // Always ensure the window is visible — show() is idempotent
-            if !window.is_visible().unwrap_or(false) && window.show().is_err() {
-                return;
-            }
-            if window.is_visible().unwrap_or(false) && set_taskbar_visibility(false, false) {
-                NATIVE_TASKBAR_HIDDEN.store(true, Ordering::Relaxed);
-            }
-        }
-    } else {
+    let app = window.app_handle().clone();
+    let label = window.label().to_string();
+    let monitor = crate::monitors::monitor_for_label(&app, &label).or_else(|| {
+        let cached = crate::monitors::cached_monitors();
+        crate::monitors::primary_monitor_info(&cached)
+    });
+    let Some(monitor) = monitor else {
         let w = window.clone();
         tauri::async_runtime::spawn(async move {
             for _ in 0..10 {
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-                if let Ok(Some(_monitor)) = w.app_handle().primary_monitor() {
+                if crate::monitors::monitor_for_label(w.app_handle(), w.label()).is_some() {
                     register_dock_appbar(w);
                     break;
                 }
             }
         });
+        return;
+    };
+    let Ok(hwnd) = window.hwnd() else {
+        return;
+    };
+    let bloom_scale = crate::utils::get_bloom_scale(&app);
+    let scale = crate::monitors::dock_effective_scale(&label, &monitor, bloom_scale);
+    let m_size = (monitor.width, monitor.height);
+    let m_pos = (monitor.x, monitor.y);
+
+    // Full physical window height, from the same effective-scale formula used
+    // to place the dock window, so a newly created dock on another display gets
+    // the right height even before Windows reports its outer size. The dock's
+    // page zoom is already part of its reported DPR.
+    let ph = crate::monitors::dock_window_height(scale).min(m_size.1) as i32;
+    if ph <= 0 {
+        return;
+    }
+
+    let pr = (56.0 * scale) as i32;
+
+    let _guard = lock_dock_appbar();
+    if !crate::utils::dock_enabled() {
+        return;
+    }
+
+    unsafe {
+        use windows::Win32::Foundation::RECT;
+        use windows::Win32::UI::Shell::{
+            SHAppBarMessage, ABE_BOTTOM, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, APPBARDATA,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetWindowRect, RegisterWindowMessageW, SetWindowPos, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+            SWP_NOZORDER, WS_EX_NOACTIVATE as WS_EX_NA, WS_EX_TOOLWINDOW,
+        };
+
+        crate::utils::update_window_ex_style(hwnd, |ex| ex | WS_EX_TOOLWINDOW.0 | WS_EX_NA.0);
+
+        let callback_message = RegisterWindowMessageW(windows::core::w!("BloomDockAppBar"));
+        if callback_message == 0 {
+            return;
+        }
+        let mut abd = APPBARDATA {
+            cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+            hWnd: hwnd,
+            uCallbackMessage: callback_message,
+            ..Default::default()
+        };
+
+        {
+            let Ok(mut registrations) = crate::state::dock_appbar_registrations().lock() else {
+                return;
+            };
+            let already = registrations
+                .get(&label)
+                .is_some_and(|id| id.eq_ignore_ascii_case(&monitor.id));
+            if !already {
+                let _ = SHAppBarMessage(ABM_REMOVE, &mut abd);
+                let registered = SHAppBarMessage(ABM_NEW, &mut abd);
+                crate::diagnostics::record(
+                    "dock_appbar",
+                    &format!(
+                        "label={label} monitor={} registration_result={registered}",
+                        monitor.id
+                    ),
+                );
+                if registered == 0 {
+                    eprintln!("Bloom: dock AppBar registration failed for {label}");
+                    return;
+                }
+                registrations.insert(label.clone(), monitor.id.clone());
+            }
+        }
+
+        abd.uEdge = ABE_BOTTOM;
+        abd.rc = RECT {
+            left: m_pos.0,
+            top: m_pos.1 + m_size.1 as i32 - pr,
+            right: m_pos.0 + m_size.0 as i32,
+            bottom: m_pos.1 + m_size.1 as i32,
+        };
+
+        SHAppBarMessage(ABM_QUERYPOS, &mut abd);
+        SHAppBarMessage(ABM_SETPOS, &mut abd);
+
+        let final_y = m_pos.1 + m_size.1 as i32 - ph;
+        let final_width = abd.rc.right - abd.rc.left;
+        if final_width <= 0 {
+            return;
+        }
+
+        let mut current_rect = RECT::default();
+        let mut already_positioned = false;
+        if GetWindowRect(hwnd, &mut current_rect).is_ok() {
+            let current_width = current_rect.right - current_rect.left;
+            let current_height = current_rect.bottom - current_rect.top;
+            if current_rect.left == abd.rc.left
+                && current_rect.top == final_y
+                && current_width == final_width
+                && current_height == ph
+            {
+                already_positioned = true;
+            }
+        }
+
+        if !already_positioned
+            && SetWindowPos(
+                hwnd,
+                None,
+                abd.rc.left,
+                final_y,
+                final_width,
+                ph,
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            )
+            .is_err()
+        {
+            return;
+        }
+        let mut placed = RECT::default();
+        if GetWindowRect(hwnd, &mut placed).is_err()
+            || placed.left != abd.rc.left
+            || placed.top != final_y
+            || placed.right - placed.left != final_width
+            || placed.bottom - placed.top != ph
+        {
+            return;
+        }
+        crate::state::set_expected_dock_rect(&label, abd.rc.left, final_y, final_width, ph);
+
+        re_assert_topmost(hwnd);
+
+        if !window.is_visible().unwrap_or(false) && window.show().is_err() {
+            return;
+        }
+        if window.is_visible().unwrap_or(false) && set_taskbar_visibility(false, false) {
+            NATIVE_TASKBAR_HIDDEN.store(true, Ordering::Relaxed);
+        }
     }
 }
 
-/// True when a top-level dialog is a Windows property sheet, detected by its
-/// tab-control child. This is locale-independent, unlike matching the
-/// "Properties" window title.
 unsafe fn dialog_has_tab_control(hwnd: HWND) -> bool {
     unsafe extern "system" fn child_proc(child: HWND, lparam: LPARAM) -> BOOL {
         let found = &mut *(lparam.0 as *mut bool);
@@ -6212,93 +6323,23 @@ fn reposition_all_windows(app_handle: &AppHandle) {
     if SHUTTING_DOWN.load(Ordering::Relaxed) {
         return;
     }
-    reconcile_main_appbar(app_handle);
-    // Only reposition the dock if it's enabled in settings.
-    // Without this guard, power events (plug/unplug, wake) would re-show
-    // a dock that the user had previously disabled.
-    if crate::utils::dock_enabled() {
-        if let Some(dock_win) = app_handle.get_webview_window("dock") {
-            if get_setting_str(app_handle, "bloom-dock-mode").as_deref() == Some("fixed") {
-                register_dock_appbar(dock_win);
-            } else {
-                // Auto-hide mode: reposition dock at bottom of screen
-                reposition_autohide_dock(app_handle, dock_win);
-            }
-        }
-    }
+    crate::monitors::reconcile_monitor_windows(app_handle);
     if NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed) {
         set_taskbar_visibility(false, false);
     }
-    sync_overlays(app_handle);
     // Re-assert topmost on all windows after repositioning to recover from any z-order loss
-    if let Some(main_win) = app_handle.get_webview_window("main") {
-        if let Ok(hwnd) = main_win.hwnd() {
-            re_assert_topmost(hwnd);
-        }
-    }
-    if let Some(dock_win) = app_handle.get_webview_window("dock") {
-        if let Ok(hwnd) = dock_win.hwnd() {
-            re_assert_topmost(hwnd);
-        }
-    }
-}
-
-fn reposition_autohide_dock(app_handle: &AppHandle, dock_win: tauri::WebviewWindow) {
-    let dock_clone = dock_win.clone();
-    let ah = app_handle.clone();
-    tauri::async_runtime::spawn(async move {
-        for _attempt in 0..5 {
-            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-            if !crate::utils::dock_enabled() {
-                return;
-            }
-            let hwnd_val = match dock_clone.hwnd() {
-                Ok(h) => h.0 as isize,
-                Err(_) => continue,
-            };
-            let ph = match dock_clone.outer_size() {
-                Ok(s) => s.height as i32,
-                Err(_) => continue,
-            };
-            if ph <= 10 {
-                continue;
-            }
-            let monitor_info = dock_clone.primary_monitor().ok().flatten().map(|m| {
-                let s = m.size();
-                let p = m.position();
-                (s.width as i32, s.height as i32, p.x, p.y)
-            });
-            if let Some((m_w, m_h, m_x, m_y)) = monitor_info {
-                let final_y = m_y + m_h - ph;
-                unsafe {
-                    use windows::Win32::Foundation::HWND;
-                    use windows::Win32::UI::WindowsAndMessaging::{
-                        SetWindowPos, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER,
-                    };
-                    let _ = SetWindowPos(
-                        HWND(hwnd_val as *mut _),
-                        None,
-                        m_x,
-                        final_y,
-                        m_w,
-                        ph,
-                        SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-                    );
-                }
-                if let Ok(hwnd) = dock_clone.hwnd() {
+    for role in [
+        crate::monitors::WindowRole::Notch,
+        crate::monitors::WindowRole::Dock,
+    ] {
+        for label in crate::monitors::labels_for_role_with_windows(app_handle, role) {
+            if let Some(win) = app_handle.get_webview_window(&label) {
+                if let Ok(hwnd) = win.hwnd() {
                     re_assert_topmost(hwnd);
                 }
-                if crate::utils::dock_enabled() {
-                    let _ = dock_clone.show();
-                }
-                break;
             }
         }
-        if NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed) {
-            set_taskbar_visibility(false, false);
-        }
-        sync_overlays(&ah);
-    });
+    }
 }
 
 static TASKBAR_CREATED_MESSAGE: AtomicU32 = AtomicU32::new(0);
@@ -6357,6 +6398,28 @@ pub fn setup_display_change_monitor(app_handle: AppHandle) {
     });
 }
 
+/// Whether a WM_SETTINGCHANGE lParam names a display metric that can change
+/// window geometry, monitor DPI or text scaling.
+unsafe fn setting_change_is_display_metric(lparam: windows::Win32::Foundation::LPARAM) -> bool {
+    if lparam.0 == 0 {
+        return false;
+    }
+    let ptr = lparam.0 as *const u16;
+    let mut len = 0usize;
+    while len < 64 {
+        let unit = unsafe { *ptr.add(len) };
+        if unit == 0 {
+            break;
+        }
+        len += 1;
+    }
+    if len == 0 || len >= 64 {
+        return false;
+    }
+    let name = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(ptr, len) });
+    name.eq_ignore_ascii_case("WindowMetrics") || name.eq_ignore_ascii_case("WorkArea")
+}
+
 unsafe extern "system" fn display_monitor_proc(
     hwnd: HWND,
     msg: u32,
@@ -6374,10 +6437,14 @@ unsafe extern "system" fn display_monitor_proc(
     const WM_SETTINGCHANGE: u32 = 0x001A;
 
     if msg != 0 && msg == TASKBAR_CREATED_MESSAGE.load(Ordering::Relaxed) {
-        // Explorer has rebuilt its AppBar list. A primary-monitor DPI change
-        // can send the same broadcast, so re-register in either case.
-        MAIN_APPBAR_REGISTERED.store(false, Ordering::Relaxed);
-        DOCK_APPBAR_REGISTERED.store(false, Ordering::Relaxed);
+        // Explorer has rebuilt its AppBar list. A display/DPI change can send
+        // the same broadcast, so re-register all windows in either case.
+        if let Ok(mut registrations) = crate::state::main_appbar_registrations().lock() {
+            registrations.clear();
+        }
+        if let Ok(mut registrations) = crate::state::dock_appbar_registrations().lock() {
+            registrations.clear();
+        }
         if let Some(app_handle) = DISPLAY_MONITOR_HANDLE.get() {
             let ah = app_handle.clone();
             tauri::async_runtime::spawn(async move {
@@ -6426,9 +6493,18 @@ unsafe extern "system" fn display_monitor_proc(
         }
         WM_DISPLAYCHANGE => {
             let now = get_now_ms();
-            let last = LAST_DISPLAY_CHANGE_MS.load(Ordering::Relaxed);
-            if now - last > 500 {
-                LAST_DISPLAY_CHANGE_MS.store(now, Ordering::Relaxed);
+            let allow = {
+                let mut last = LAST_DISPLAY_CHANGE_MS
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if now - *last > 500 {
+                    *last = now;
+                    true
+                } else {
+                    false
+                }
+            };
+            if allow {
                 if let Some(app_handle) = DISPLAY_MONITOR_HANDLE.get() {
                     let ah = app_handle.clone();
                     tauri::async_runtime::spawn(async move {
@@ -6443,9 +6519,18 @@ unsafe extern "system" fn display_monitor_proc(
             let pw = wparam.0 as u32;
             if pw == PBT_APMPOWERSTATUSCHANGE || pw == PBT_APMRESUMESUSPEND {
                 let now = get_now_ms();
-                let last = LAST_DISPLAY_CHANGE_MS.load(Ordering::Relaxed);
-                if now - last > 1000 {
-                    LAST_DISPLAY_CHANGE_MS.store(now, Ordering::Relaxed);
+                let allow = {
+                    let mut last = LAST_DISPLAY_CHANGE_MS
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    if now - *last > 1000 {
+                        *last = now;
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if allow {
                     if let Some(app_handle) = DISPLAY_MONITOR_HANDLE.get() {
                         let ah = app_handle.clone();
                         tauri::async_runtime::spawn(async move {
@@ -6482,6 +6567,18 @@ unsafe extern "system" fn display_monitor_proc(
                     }
                 };
                 let _ = app_handle.emit("system-accent-changed", color_hex);
+
+                // Display resolution/DPI/text scaling changes arrive as
+                // WM_SETTINGCHANGE ("WindowMetrics") and work-area changes
+                // ("WorkArea"). Reconcile all windows, AppBars and overlays so
+                // every display uses its new geometry without a restart.
+                if msg == WM_SETTINGCHANGE && setting_change_is_display_metric(lparam) {
+                    let ah = app_handle.clone();
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(250)).await;
+                        reposition_all_windows(&ah);
+                    });
+                }
             }
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
@@ -6640,9 +6737,9 @@ mod tests {
     }
 
     use super::{
-        is_helper_name, is_launchable_entry, is_primary_monitor, is_start_menu_process_path,
-        is_web_app_shortcut, notch_mode_reserves_work_area, pack_cursor, process_exe_name,
-        trim_thumbnail_cache, unpack_cursor, win_number_index,
+        is_helper_name, is_launchable_entry, is_start_menu_process_path, is_web_app_shortcut,
+        notch_mode_reserves_work_area, pack_cursor, process_exe_name, trim_thumbnail_cache,
+        unpack_cursor, win_number_index,
     };
 
     #[test]
@@ -6681,12 +6778,6 @@ mod tests {
             r"C:\Windows\SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe"
         ));
         assert!(!is_start_menu_process_path(r"C:\Windows\explorer.exe"));
-    }
-
-    #[test]
-    fn overlap_detection_is_limited_to_the_primary_monitor() {
-        assert!(is_primary_monitor(1));
-        assert!(!is_primary_monitor(0));
     }
 
     #[test]

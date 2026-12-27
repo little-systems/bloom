@@ -8,7 +8,7 @@
 //! for input at all. Each webview reports the rectangles it needs, in its own
 //! CSS pixels, whenever they change.
 
-use tauri::Window;
+use tauri::{Manager, Window};
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Gdi::{
     CombineRgn, CreateRectRgn, DeleteObject, SetWindowRgn, RGN_OR,
@@ -42,11 +42,15 @@ pub fn set_window_region(window: Window, rects: Vec<IntRect>, scale: Option<f64>
     let Ok(hwnd) = window.hwnd() else {
         return;
     };
-    store_webview_scale(window.label(), scale);
+    let label = window.label().to_string();
+    let changed = store_webview_scale(&label, scale);
+    if changed {
+        crate::monitors::notify_webview_scale_changed(window.app_handle(), &label);
+    }
     let monitor_scale = window.scale_factor().unwrap_or(1.0);
     let scale = scale
         .filter(|s| s.is_finite() && *s > 0.0)
-        .map(|s| s.clamp(0.5, 4.0))
+        .map(|s| s.clamp(0.5, 8.0))
         .unwrap_or_else(|| webview_scale(window.label(), monitor_scale));
     // A region on a window that isn't layered turns its transparent pixels
     // opaque (see set_click_through). Make sure it's layered before the region

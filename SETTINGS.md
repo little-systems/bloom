@@ -63,6 +63,21 @@ Edit `settings.json` with any text editor while Bloom is running. Changes are ap
 | `bloom-notch-mode`       | `"fixed"` / `"smart"` / `"peek"` | `"fixed"` | Notch (top bar) visibility behavior. Same modes as dock. **peek** shows the notch briefly on media events and notifications.   |
 | `bloom-notch-edge-delay` | milliseconds `"0"`–`"2000"`      | `"200"`   | In smart/peek mode, how long the cursor must rest against the top screen edge before the notch peeks. `"0"` reveals instantly. |
 
+### Displays
+
+Bloom keeps a separate notch window per selected display, a dock window per selected display and an overlay window for each connected display. Displays are identified by their Windows device name (`\\.\DISPLAY1`, `\\.\DISPLAY2`, …), so selections survive restarts and display-id numbering changes. A selected display that is disconnected is kept in the setting and falls back to the primary display until it returns. Each notch, dock and overlay targets its own display's origin, resolution, DPI and WebView scaling; `bloom-scale`, Windows display scaling and Windows text scaling apply per window.
+
+| Key                             | Type                                | Default | Description                                                                                                      |
+| ------------------------------- | ----------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------- |
+| `bloom-notch-monitors`          | `"all"` / `"primary"` / `"selected"` | `"all"` | Displays that show the notch.                                                                                    |
+| `bloom-notch-monitor-ids`       | JSON array of display ids           | `"[]"`  | Displays used when `bloom-notch-monitors` is `"selected"`.                                                       |
+| `bloom-dock-monitors`           | `"all"` / `"primary"` / `"selected"` | `"all"` | Displays that show the dock while the dock is enabled.                                                           |
+| `bloom-dock-monitor-ids`        | JSON array of display ids           | `"[]"`  | Displays used when `bloom-dock-monitors` is `"selected"`.                                                        |
+| `bloom-dock-per-monitor-apps`   | `"true"` / `"false"`                | `"true"` | Limit unpinned running apps and window dots to windows on that dock's display. Pinned apps stay on every dock; background/tray-only apps stay on the primary dock. When `"false"`, every dock shows every running app. |
+| `bloom-notch-media-all-displays` | `"true"` / `"false"`               | `"true"` | Show the media widget and media peeks on every notch. When `"false"`, only the primary display's notch shows media and media peeks. |
+
+A fixed notch reserves a 40px top AppBar strip on each display showing it; a fixed dock reserves the bottom AppBar strip on each display showing a dock. Smart/peek notches and non-fixed docks do not reserve work area. Explorer's native taskbar is hidden only on displays where Bloom's dock is active and restored on displays without a dock. Volume and brightness HUDs open on the display under the pointer; splash, updater and onboarding always use the primary display's overlay.
+
 ### Weather
 
 | Key                              | Type                         | Default     | Description                                                                        |
@@ -120,7 +135,7 @@ Edit `settings.json` with any text editor while Bloom is running. Changes are ap
 | `bloom-brightness-overlay-position` | `"left"` / `"right"` | `"right"` | Screen edge the vertical brightness HUD sits on. Any other value means `"right"`. |
 | `bloom-brightness-edge-enabled`     | `"true"` / `"false"` | `"true"`  | Trigger brightness HUD by hovering the screen edge it sits on.                    |
 
-Both HUDs stay vertical; the position only chooses the screen edge, and both can share one. Change them with **Overlays → Position**; they apply immediately. A HUD can be opened from its edge only while both its overlay and its edge hover are on, and an opened HUD stays while the pointer is on its card. When both HUDs sit on the same edge, they stack as a centred pair, volume above brightness, and hovering that edge opens every HUD that can be opened from it. If the pair doesn't fit the screen's height at the current scale, both stay centred and only one shows at a time: hovering the edge opens the volume HUD, or the brightness HUD while the volume HUD can't be opened from it, and either HUD's keys replace the other. The other edge then opens neither. Edge hover only counts at the edges of the primary monitor, not on a neighbouring monitor.
+Both HUDs stay vertical; the position only chooses the screen edge, and both can share one. Change them with **Overlays → Position**; they apply immediately. A HUD can be opened from its edge only while both its overlay and its edge hover are on, and an opened HUD stays while the pointer is on its card. When both HUDs sit on the same edge, they stack as a centred pair, volume above brightness, and hovering that edge opens every HUD that can be opened from it. If the pair doesn't fit the screen's height at the current scale, both stay centred and only one shows at a time: hovering the edge opens the volume HUD, or the brightness HUD while the volume HUD can't be opened from it, and either HUD's keys replace the other. The other edge then opens neither. Edge hover is evaluated per display: an edge counts only at the edge of the monitor whose overlay owns that HUD, and each display uses its own DPI and scale.
 
 ### Appearance
 

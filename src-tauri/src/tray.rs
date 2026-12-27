@@ -328,7 +328,8 @@ impl TrayExposure {
             taskbar: hwnd,
             rect,
             style: GetWindowLongW(hwnd, GWL_EXSTYLE),
-            was_hidden: crate::state::NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed),
+            was_hidden: crate::state::NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed)
+                && !IsWindowVisible(hwnd).as_bool(),
             overflow: None,
         };
         if guard.was_hidden {
@@ -815,12 +816,15 @@ fn is_same_app_family(process_path: &str, app_path: &str) -> bool {
 }
 
 fn dock_bar_top() -> Option<i32> {
-    use tauri::Manager;
     let app = crate::state::DISPLAY_MONITOR_HANDLE.get()?;
-    let dock = app.get_webview_window("dock")?;
-    let scale = crate::state::webview_scale("dock", dock.scale_factor().ok()?);
-    let (position, _) = (*crate::state::DOCK_WINDOW_RECT.lock().ok()?)?;
-    let bar = (*crate::state::DOCK_RECT.lock().ok()?)?;
+    let label = crate::monitors::active_dock_label(app)
+        .or_else(|| crate::monitors::primary_role_label(app, crate::monitors::WindowRole::Dock))?;
+    let state = crate::state::window_state(&label);
+    let monitor = crate::monitors::monitor_for_label(app, &label)?;
+    let scale =
+        crate::monitors::dock_effective_scale(&label, &monitor, crate::utils::get_bloom_scale(app));
+    let (position, _) = state.dock_window_rect?;
+    let bar = state.dock_rect?;
     Some(position.y + (bar.y as f64 * scale) as i32)
 }
 

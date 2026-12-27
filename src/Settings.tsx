@@ -277,6 +277,12 @@ function SettingsApp() {
 							setNotchModeValue={settings.setNotchModeValue}
 							notchEdgeDelay={settings.notchEdgeDelay}
 							handleNotchEdgeDelayChange={settings.handleNotchEdgeDelayChange}
+							notchMonitors={settings.notchMonitors}
+							setNotchMonitorsValue={settings.setNotchMonitorsValue}
+							notchMonitorIds={settings.notchMonitorIds}
+							toggleNotchMonitorId={settings.toggleNotchMonitorId}
+							notchMediaAllDisplays={settings.notchMediaAllDisplays}
+							toggleNotchMediaAllDisplays={settings.toggleNotchMediaAllDisplays}
 							calendarMondayFirst={settings.calendarMondayFirst}
 							toggleCalendarMondayFirst={settings.toggleCalendarMondayFirst}
 							calendarEnabled={settings.calendarEnabled}
@@ -334,6 +340,12 @@ function SettingsApp() {
 							dockPreviewEnabled={settings.dockPreviewEnabled}
 							toggleDockPreview={settings.toggleDockPreview}
 							dockShowBackgroundApps={settings.dockShowBackgroundApps}
+							dockMonitors={settings.dockMonitors}
+							setDockMonitorsValue={settings.setDockMonitorsValue}
+							dockMonitorIds={settings.dockMonitorIds}
+							toggleDockMonitorId={settings.toggleDockMonitorId}
+							dockPerMonitorApps={settings.dockPerMonitorApps}
+							toggleDockPerMonitorApps={settings.toggleDockPerMonitorApps}
 							dockShowHiddenIcons={settings.dockShowHiddenIcons}
 							toggleDockShowHiddenIcons={settings.toggleDockShowHiddenIcons}
 							toggleDockShowBackgroundApps={settings.toggleDockShowBackgroundApps}

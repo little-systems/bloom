@@ -56,7 +56,7 @@ pub fn get_onboarding_completed(app: AppHandle) -> Result<bool, String> {
 
 #[tauri::command(async)]
 pub fn complete_onboarding(app: AppHandle, window: Window) -> Result<(), String> {
-    if window.label() != "overlay" {
+    if !crate::monitors::is_overlay_label(window.label()) {
         return Err("Only the overlay can complete setup".into());
     }
     let _guard = STATE_LOCK.lock().map_err(|e| e.to_string())?;
@@ -68,17 +68,19 @@ pub fn open_onboarding(app: AppHandle) -> Result<(), String> {
     if crate::state::OVERLAY_IN_SPLASH.load(Ordering::Relaxed) {
         return Err("Please wait for Bloom's startup or update to finish.".into());
     }
-    app.emit_to("overlay", "open-onboarding", ())
+    let target = crate::monitors::primary_role_label(&app, crate::monitors::WindowRole::Overlay)
+        .unwrap_or_else(|| "overlay".to_string());
+    app.emit_to(target, "open-onboarding", ())
         .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub fn set_onboarding_active(app: AppHandle, window: Window, active: bool) -> Result<(), String> {
-    if window.label() != "overlay" {
+    if !crate::monitors::is_overlay_label(window.label()) {
         return Err("Only the overlay can change setup interaction".into());
     }
     let overlay = app
-        .get_webview_window("overlay")
+        .get_webview_window(window.label())
         .ok_or("Overlay is unavailable")?;
     let hwnd = overlay.hwnd().map_err(|e| e.to_string())?;
     use windows::Win32::Foundation::HWND;
