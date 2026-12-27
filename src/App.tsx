@@ -6,7 +6,13 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { getVersion } from "@tauri-apps/api/app";
 import type { UpdateCheckResult } from "./updater";
 import { batteryTooltip, type BatteryDetails } from "./batteryTooltip";
-import { createRegionSender, measureElements, notchPillBox, type RegionRect } from "./windowRegion";
+import {
+	createRegionSender,
+	measureElements,
+	measureLayoutElements,
+	notchPillBox,
+	type RegionRect
+} from "./windowRegion";
 import "./App.css";
 import { useOnboardingReveal } from "./hooks/useOnboardingReveal";
 import { initTheme } from "./theme";
@@ -618,6 +624,29 @@ const TitleMarquee = ({ title }: { title: string }) => {
 	);
 };
 
+/**
+ * Reveals a floating bubble only once the window region that includes it has
+ * been applied. Regions travel over async IPC, so a bubble that animates in
+ * immediately is clipped by the old region for the first frames. While hidden
+ * it stays at its initial pose in the DOM, so the region measured on that
+ * render already covers its settled box.
+ */
+function useRegionGatedReveal(
+	visible: boolean,
+	appliedRegionSeq: number,
+	latestRegionSeq: { current: number }
+): boolean {
+	const [armed, setArmed] = useState(false);
+	useEffect(() => {
+		if (!visible) {
+			if (armed) setArmed(false);
+			return;
+		}
+		if (!armed && appliedRegionSeq >= latestRegionSeq.current) setArmed(true);
+	}, [visible, armed, appliedRegionSeq, latestRegionSeq]);
+	return visible && armed;
+}
+
 function App() {
 	useTranslation();
 
@@ -908,10 +937,17 @@ function App() {
 	// The pill's target box in window CSS px, and the sender that applies the
 	// notch window's region (holding earlier regions while it shrinks).
 	const pillTargetRef = useRef<RegionRect | null>(null);
+	// Each region sent gets a sequence number; floating bubbles hold their
+	// entrance until the region sent after they mounted has been applied.
+	const sentRegionSeq = useRef(0);
+	const [appliedRegionSeq, setAppliedRegionSeq] = useState(0);
 	const sendNotchRegion = useMemo(
 		() =>
 			createRegionSender((rects) => {
-				invoke("set_window_region", { rects, scale: window.devicePixelRatio }).catch(() => {});
+				const seq = ++sentRegionSeq.current;
+				invoke("set_window_region", { rects, scale: window.devicePixelRatio })
+					.catch(() => {})
+					.finally(() => setAppliedRegionSeq((applied) => Math.max(applied, seq)));
 			}),
 		[]
 	);
@@ -924,10 +960,13 @@ function App() {
 		if (pillTargetRef.current) wanted.push(pillTargetRef.current);
 		// Each floating part, padded to cover what it paints outside its box: a
 		// tooltip card's shadow reaches 20px out plus a 6px drop, a bubble's
-		// glow less, and the screen corners nothing.
+		// glow less, and the screen corners nothing. Bubbles animate in from a
+		// scaled/slid first frame, so measure their settled layout box —
+		// otherwise the region keeps only that small initial box and clips the
+		// bubble as it grows out beside the pill.
 		wanted.push(
+			...measureLayoutElements([[".activity-bubble", 16]]),
 			...measureElements([
-				[".activity-bubble", 16],
 				[".status-tooltip", 28],
 				[".screen-corner", 0]
 			])
@@ -2246,6 +2285,15 @@ function App() {
 		musicActivity && (timerActive || !!agentAlert) && !isOpen && isVisible && !isHidden;
 	const showShelfBubble =
 		shelfItems.length > 0 && !isOpen && isVisible && !isHidden && bloomMode !== "announcement";
+	const agentBubbleVisible =
+		visibleUnread.length > 0 && !agentSessionsExpanded && !isOpen && isVisible && !isHidden;
+	const musicBubbleRevealed = useRegionGatedReveal(showMusicBubble, appliedRegionSeq, sentRegionSeq);
+	const shelfBubbleRevealed = useRegionGatedReveal(showShelfBubble, appliedRegionSeq, sentRegionSeq);
+	const agentBubbleRevealed = useRegionGatedReveal(
+		agentBubbleVisible,
+		appliedRegionSeq,
+		sentRegionSeq
+	);
 	restingModeRef.current = collapsedMode;
 	bloomModeRef.current = bloomMode;
 
@@ -3918,8 +3966,9 @@ function App() {
 
 	// Clip the notch window to what it draws (see window_region.rs): outside
 	// these rectangles the window takes no clicks, whatever its click-through
-	// state. Sent after every render, but only when the region changes.
-	useEffect(() => {
+	// state. Sent before paint after every render, but only when the region
+	// changes.
+	useLayoutEffect(() => {
 		if (windowLabel === "main") updateNotchRegion();
 	});
 
@@ -5159,10 +5208,10 @@ function App() {
 					</AnimatePresence>
 				</motion.div>
 				<AnimatePresence onExitComplete={() => reportNotchRect.current()}>
-					{visibleUnread.length > 0 && !agentSessionsExpanded && !isOpen && isVisible && !isHidden && (
+					{agentBubbleVisible && (
 						<motion.button ref={agentBubbleRef} type="button" className={`activity-bubble agent-bubble kind-${visibleUnread[0].kind}`}
 							style={{ right: "50%", marginRight: getDynamicWidth() / 2 + (showShelfBubble ? 62 : 8) }}
-							initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+							initial={{ opacity: 0 }} animate={{ opacity: agentBubbleRevealed ? 1 : 0 }} exit={{ opacity: 0 }}
 							onAnimationComplete={() => reportNotchRect.current()}
 							aria-label={tCount("agentActivity.unreadBadge", visibleUnread.length)}
 							title={tCount("agentActivity.unreadBadge", visibleUnread.length)}
@@ -5186,7 +5235,11 @@ function App() {
 							// Anchored at the pill's centre, offset past its left edge.
 							style={{ right: "50%" }}
 							initial={{ opacity: 0, scale: 0.4, x: 28, marginRight: getDynamicWidth() / 2 + 8 }}
-							animate={{ opacity: 1, scale: 1, x: 0, marginRight: getDynamicWidth() / 2 + 8 }}
+							animate={
+								shelfBubbleRevealed
+									? { opacity: 1, scale: 1, x: 0, marginRight: getDynamicWidth() / 2 + 8 }
+									: { opacity: 0, scale: 0.4, x: 28, marginRight: getDynamicWidth() / 2 + 8 }
+							}
 							exit={{ opacity: 0, scale: 0.4, x: 28 }}
 							transition={{
 								type: "spring",
@@ -5222,7 +5275,11 @@ function App() {
 							// Anchored at the pill's centre, offset past its right edge.
 							style={{ left: "50%" }}
 							initial={{ opacity: 0, scale: 0.4, x: -28, marginLeft: getDynamicWidth() / 2 + 8 }}
-							animate={{ opacity: 1, scale: 1, x: 0, marginLeft: getDynamicWidth() / 2 + 8 }}
+							animate={
+								musicBubbleRevealed
+									? { opacity: 1, scale: 1, x: 0, marginLeft: getDynamicWidth() / 2 + 8 }
+									: { opacity: 0, scale: 0.4, x: -28, marginLeft: getDynamicWidth() / 2 + 8 }
+							}
 							exit={{ opacity: 0, scale: 0.4, x: -28 }}
 							transition={{
 								type: "spring",

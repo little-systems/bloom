@@ -94,6 +94,27 @@ export function measureElements(selectors: [string, number][]): RegionRect[] {
 }
 
 /**
+ * Boxes for elements matching each selector at their layout position, padded
+ * per selector. Unlike [`measureElements`], this ignores an inline transform:
+ * an element that animates in by scaling or sliding (an activity bubble) sits
+ * at a smaller, offset box until its animation settles, and a window region
+ * measured from that box clips the rest of it as it grows into place. Clearing
+ * the transform only for the read measures where the element lands, and the
+ * transform is restored before the browser can paint the cleared state.
+ */
+export function measureLayoutElements(selectors: [string, number][]): RegionRect[] {
+	return selectors.flatMap(([selector, pad]) =>
+		Array.from(document.querySelectorAll<HTMLElement>(selector)).map((el) => {
+			const transform = el.style.transform;
+			if (transform) el.style.transform = "none";
+			const r = el.getBoundingClientRect();
+			if (transform) el.style.transform = transform;
+			return padRect({ x: r.left, y: r.top, width: r.width, height: r.height }, pad);
+		})
+	);
+}
+
+/**
  * Feeds the rectangles a window needs into `nextRegion` and calls `send` with
  * the region whenever it changes, recomputing on its own when a held region
  * expires or the display scale changes. Rectangles are clipped to the window

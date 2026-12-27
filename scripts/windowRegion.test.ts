@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
 	clipToWindow,
 	createRegionSender,
+	measureLayoutElements,
 	nextRegion,
 	notchPillBox,
 	padRect,
@@ -103,6 +104,40 @@ describe("window region", () => {
 		fakeWindow.devicePixelRatio = 1.5;
 		scaleChanged();
 		expect(sent).toEqual([clipped, clipped]);
+	});
+
+	test("measures animated elements at their settled layout box", () => {
+		const bubble = {
+			style: { transform: "translateX(-28px) scale(0.4)" },
+			getBoundingClientRect: () => {
+				// Reading must happen with the transform lifted...
+				expect(bubble.style.transform).toBe("none");
+				return { left: 700, top: 3, width: 30, height: 30 };
+			}
+		};
+		const plain = {
+			style: { transform: "" },
+			getBoundingClientRect: () => ({ left: 10, top: 0, width: 5, height: 5 })
+		};
+		const scope = globalThis as { document?: unknown };
+		const previous = Object.getOwnPropertyDescriptor(scope, "document");
+		Object.defineProperty(scope, "document", {
+			value: { querySelectorAll: () => [bubble, plain] },
+			configurable: true,
+			writable: true
+		});
+		try {
+			expect(measureLayoutElements([[".activity-bubble", 16]])).toEqual([
+				{ x: 684, y: -13, width: 62, height: 62 },
+				{ x: -6, y: -16, width: 37, height: 37 }
+			]);
+			// ...and restored before the browser can paint the cleared frame.
+			expect(bubble.style.transform).toBe("translateX(-28px) scale(0.4)");
+			expect(plain.style.transform).toBe("");
+		} finally {
+			if (previous) Object.defineProperty(scope, "document", previous);
+			else delete scope.document;
+		}
 	});
 
 	test("reports no change when nothing moved", () => {
