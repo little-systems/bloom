@@ -16,9 +16,10 @@ use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::gfx::Gfx;
 use crate::layout::WidgetSize;
-use crate::media::{MediaAction, MediaData};
+use crate::media::MediaData;
 use crate::paint::{
-    fill_circle, fill_round, fill_rounded_polygon, stroke_round, text, text_fade, Align,
+    fill_circle, fill_round, fill_rounded_polygon, line, stroke_round, text, text_fade, text_width,
+    Align,
 };
 use crate::photo::ImageFrame;
 use crate::settings::WidgetSettings;
@@ -134,8 +135,45 @@ fn layout_for(size: WidgetSize) -> Layout {
     }
 }
 
-/// Hit test in widget-local DIPs for the transport buttons.
-pub fn hit_media(size: WidgetSize, x: f32, y: f32) -> Option<MediaAction> {
+/// Interactive regions of the classic player, used for hover animations, press feedback and
+/// click/drag routing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MediaPart {
+    Previous,
+    PlayPause,
+    Next,
+    Art,
+    Track,
+    Volume,
+}
+
+/// Per-frame interaction state for the classic player: hover/press spring scales for the
+/// transport buttons and album art, title underline amount and volume-track hover amount.
+#[derive(Clone, Copy, Debug)]
+pub struct MediaInteraction {
+    pub prev_scale: f32,
+    pub play_scale: f32,
+    pub next_scale: f32,
+    pub art_scale: f32,
+    pub title_hover: f32,
+    pub volume_hover: f32,
+}
+
+impl Default for MediaInteraction {
+    fn default() -> Self {
+        Self {
+            prev_scale: 1.0,
+            play_scale: 1.0,
+            next_scale: 1.0,
+            art_scale: 1.0,
+            title_hover: 0.0,
+            volume_hover: 0.0,
+        }
+    }
+}
+
+/// Hit test in widget-local DIPs for transport buttons, album art, track text and volume track.
+pub fn hit_media_part(size: WidgetSize, x: f32, y: f32) -> Option<MediaPart> {
     let l = layout_for(size);
     let r2 = l.hit_radius * l.hit_radius;
     let hit = |cx: f32| {
@@ -144,14 +182,42 @@ pub fn hit_media(size: WidgetSize, x: f32, y: f32) -> Option<MediaAction> {
         dx * dx + dy * dy <= r2
     };
     if hit(l.play_cx) {
-        Some(MediaAction::PlayPause)
-    } else if hit(l.prev_cx) {
-        Some(MediaAction::Previous)
-    } else if hit(l.next_cx) {
-        Some(MediaAction::Next)
-    } else {
-        None
+        return Some(MediaPart::PlayPause);
     }
+    if hit(l.prev_cx) {
+        return Some(MediaPart::Previous);
+    }
+    if hit(l.next_cx) {
+        return Some(MediaPart::Next);
+    }
+    let inside = |rect: (f32, f32, f32, f32)| {
+        x >= rect.0 && x <= rect.0 + rect.2 && y >= rect.1 && y <= rect.1 + rect.3
+    };
+    if inside(l.art) {
+        return Some(MediaPart::Art);
+    }
+    let (tx, ty, tw, th) = l.volume.track;
+    if x >= tx - 6.0 && x <= tx + tw + 6.0 && y >= ty - 9.0 && y <= ty + th + 9.0 {
+        return Some(MediaPart::Volume);
+    }
+    let track_left = l.title.0.min(l.artist.0);
+    let track_right = (l.title.0 + l.title.2).max(l.artist.0 + l.artist.2);
+    let track_top = l.title.1.min(l.artist.1);
+    let track_bottom = (l.title.1 + l.title.3).max(l.artist.1 + l.artist.3);
+    if x >= track_left && x <= track_right && y >= track_top && y <= track_bottom {
+        return Some(MediaPart::Track);
+    }
+    None
+}
+
+/// Maps a local cursor x coordinate to the volume fraction on the volume track.
+pub fn volume_from_x(size: WidgetSize, x: f32) -> f32 {
+    let l = layout_for(size);
+    let (tx, _, tw, _) = l.volume.track;
+    if tw <= 0.0 {
+        return 0.5;
+    }
+    ((x - tx) / tw).clamp(0.0, 1.0)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -494,9 +560,8 @@ fn paint_volume_icon(
     cy: f32,
     size: f32,
     waves: u8,
-    palette: Palette,
+    ink: crate::paint::Color,
 ) {
-    let ink = palette.ink(0.5);
     let s = size;
     fill_round(
         dc,
@@ -542,17 +607,29 @@ fn paint_volume_icon(
     }
 }
 
-fn paint_volume_row(dc: &ID2D1DeviceContext, gfx: &Gfx, l: &Layout, palette: Palette, volume: f32) {
+fn paint_volume_row(
+    dc: &ID2D1DeviceContext,
+    gfx: &Gfx,
+    l: &Layout,
+    palette: Palette,
+    volume: f32,
+    hover: f32,
+) {
+    let hover = hover.clamp(0.0, 1.0);
     let (lx, ly, ls) = l.volume.low;
     let (hx, hy, hs) = l.volume.high;
     let (tx, ty, tw, th) = l.volume.track;
-    paint_volume_icon(dc, gfx, lx, ly, ls, 1, palette);
-    fill_round(dc, tx, ty, tw, th, th / 2.0, palette.ink(0.15));
+    let icon_color = palette.ink(0.5 + 0.25 * hover);
+    paint_volume_icon(dc, gfx, lx, ly, ls, 1, icon_color);
+    // Bloom's volume track thickens and brightens on hover (5px → 6px).
+    let h = th + 1.2 * hover;
+    let y = ty - (h - th) / 2.0;
+    fill_round(dc, tx, y, tw, h, h / 2.0, palette.ink(0.15 + 0.06 * hover));
     let filled = tw * volume.clamp(0.0, 1.0);
     if filled > 0.0 {
-        fill_round(dc, tx, ty, filled, th, th / 2.0, palette.ink(0.94));
+        fill_round(dc, tx, y, filled, h, h / 2.0, palette.ink(0.94));
     }
-    paint_volume_icon(dc, gfx, hx, hy, hs, 3, palette);
+    paint_volume_icon(dc, gfx, hx, hy, hs, 3, icon_color);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -567,6 +644,7 @@ pub fn paint_media(
     image_cover: bool,
     bands: &[f32; 5],
     volume: f32,
+    interaction: &MediaInteraction,
 ) {
     let palette = Palette::from_settings(settings);
     let l = layout_for(size);
@@ -622,14 +700,19 @@ pub fn paint_media(
         return;
     }
 
+    let art_scale = interaction.art_scale.clamp(0.8, 1.2);
+    let (ax, ay, aw, ah) = l.art;
+    let art_cx = ax + aw / 2.0;
+    let art_cy = ay + ah / 2.0;
+    let (aw, ah) = (aw * art_scale, ah * art_scale);
     paint_album_box(
         dc,
         gfx,
-        l.art.0,
-        l.art.1,
-        l.art.2,
-        l.art.3,
-        l.art_radius,
+        art_cx - aw / 2.0,
+        art_cy - ah / 2.0,
+        aw,
+        ah,
+        l.art_radius * art_scale,
         image,
         palette,
         true,
@@ -647,6 +730,25 @@ pub fn paint_media(
         palette.ink(0.96),
         l.title_fade,
     );
+    let title_hover = interaction.title_hover.clamp(0.0, 1.0);
+    if title_hover > 0.01 {
+        // Classic expanded player underlines the track title when its hover target is active.
+        let measured = text_width(dw, title, l.title_size, 600);
+        let width = measured.min(l.title.2);
+        if width > 2.0 {
+            let y = l.title.1 + l.title.3 - 4.0;
+            line(
+                dc,
+                gfx,
+                l.title.0,
+                y,
+                l.title.0 + width,
+                y,
+                (l.title_size * 0.075).max(1.0),
+                palette.ink(0.92 * title_hover),
+            );
+        }
+    }
     if !artist.is_empty() {
         text(
             dc,
@@ -665,24 +767,38 @@ pub fn paint_media(
     paint_equalizer(dc, l.eq, palette, media.playing, bands);
 
     // Classic transport row: skip back / play-pause / skip forward, centred in the right column.
+    // Bloom's classic player scales each button up on hover and down while pressed.
+    let prev_hover = (interaction.prev_scale - 1.0).max(0.0);
+    let next_hover = (interaction.next_scale - 1.0).max(0.0);
+    let prev_scale = interaction.prev_scale.clamp(0.7, 1.4);
+    let play_scale = interaction.play_scale.clamp(0.7, 1.4);
+    let next_scale = interaction.next_scale.clamp(0.7, 1.4);
+    let prev_color = palette.ink((0.90 + prev_hover * 0.5).min(1.0));
+    let next_color = palette.ink((0.90 + next_hover * 0.5).min(1.0));
     paint_skip_icon(
         dc,
         gfx,
         l.prev_cx,
         l.controls_y,
-        l.skip_w,
+        l.skip_w * prev_scale,
         -1.0,
-        palette.ink(0.90),
+        prev_color,
     );
     if media.playing {
-        paint_pause_icon(dc, l.play_cx, l.controls_y, l.play_h, palette.ink(0.98));
+        paint_pause_icon(
+            dc,
+            l.play_cx,
+            l.controls_y,
+            l.play_h * play_scale,
+            palette.ink(0.98),
+        );
     } else {
         paint_play_icon(
             dc,
             gfx,
             l.play_cx,
             l.controls_y,
-            l.play_h,
+            l.play_h * play_scale,
             palette.ink(0.98),
         );
     }
@@ -691,10 +807,10 @@ pub fn paint_media(
         gfx,
         l.next_cx,
         l.controls_y,
-        l.skip_w,
+        l.skip_w * next_scale,
         1.0,
-        palette.ink(0.90),
+        next_color,
     );
 
-    paint_volume_row(dc, gfx, &l, palette, volume);
+    paint_volume_row(dc, gfx, &l, palette, volume, interaction.volume_hover);
 }

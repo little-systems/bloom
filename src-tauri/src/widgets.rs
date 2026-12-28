@@ -415,7 +415,13 @@ fn handle_host_event(app: &AppHandle, event: WidgetEvent) {
             MediaAction::Previous => crate::commands::media_previous(),
             MediaAction::PlayPause => crate::commands::media_play_pause(),
             MediaAction::Next => crate::commands::media_next(),
+            MediaAction::OpenSource => {
+                tauri::async_runtime::spawn(async {
+                    let _ = crate::commands::open_media_source_app().await;
+                });
+            }
         },
+        WidgetEvent::SetVolume { volume } => crate::commands::set_volume(volume),
         WidgetEvent::Started { .. } | WidgetEvent::Stopped => emit_widgets_changed(app),
         WidgetEvent::Error { message } => {
             crate::diagnostics::record("widgets_error", &message);

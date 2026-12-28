@@ -27,6 +27,8 @@ pub enum MediaAction {
     Previous,
     PlayPause,
     Next,
+    /// Bring the app behind the selected media session to the front (album art / title click).
+    OpenSource,
 }
 
 impl MediaData {

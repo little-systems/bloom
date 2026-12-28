@@ -6,7 +6,7 @@
 
 use std::collections::VecDeque;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
@@ -34,10 +34,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, DispatchMessageW, GetMessageW, KillTimer, LoadCursorW,
     PeekMessageW, PostMessageW, SetCursor, SetLayeredWindowAttributes, SetTimer, ShowWindow,
-    TranslateMessage, EVENT_SYSTEM_FOREGROUND, HWND_TOP, IDC_ARROW, IDC_SIZEALL, LWA_ALPHA,
-    MA_NOACTIVATE, MSG, PM_NOREMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    SW_SHOWNOACTIVATE, WINDOWPOS, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP,
-    WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN,
+    TranslateMessage, EVENT_SYSTEM_FOREGROUND, HWND_TOP, IDC_ARROW, IDC_HAND, IDC_SIZEALL,
+    LWA_ALPHA, MA_NOACTIVATE, MSG, PM_NOREMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, SW_SHOWNOACTIVATE, WINDOWPOS, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+    WM_APP, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN,
     WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_RBUTTONUP,
     WM_SETCURSOR, WM_SETTINGCHANGE, WM_TIMER, WM_WINDOWPOSCHANGING, WS_EX_LAYERED,
     WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
@@ -64,9 +64,9 @@ use crate::geometry::{
 use crate::gfx::{Gfx, Layer};
 use crate::glass::{Glass, Shape};
 use crate::layout::{Placement, WidgetInstance, WidgetKind, WidgetLayout, WidgetSize};
-use crate::media::MediaData;
-use crate::media_view;
-use crate::motion::Spring;
+use crate::media::{MediaAction, MediaData};
+use crate::media_view::{self, MediaInteraction, MediaPart};
+use crate::motion::{Animated, Spring};
 use crate::photo::{self, ImageFrame};
 use crate::photo_view;
 use crate::service::{Command, StartConfig, WidgetEvent};
@@ -80,6 +80,7 @@ const TIMER_ID: usize = 1;
 const REASSERT_TIMER_ID: usize = 2;
 const MORPH_TIMER_ID: usize = 3;
 const GALLERY_TOP_TIMER_ID: usize = 4;
+const MEDIA_ANIM_TIMER_ID: usize = 5;
 /// Remove badge centre offset from the card's top-right rounded corner (DIPs), and its hit radius.
 const REMOVE_BADGE_OFFSET_DIP: f32 = 24.0;
 const REMOVE_BADGE_HIT_DIP: f32 = 15.0;
@@ -133,6 +134,8 @@ enum InputEvent {
     CleanupMorph,
     /// Keep the gallery host above the always-on-top dock/notch windows while editing.
     KeepGalleryTop,
+    /// Advance hover/press spring animations on the classic media player.
+    MediaAnimTick,
     /// Put the host back in the desktop layer, then run `followups` short delayed passes so the
     /// shell's Win+D / Show Desktop animation cannot finish by raising itself above the widgets.
     Reassert {
@@ -143,8 +146,8 @@ enum InputEvent {
 pub(crate) struct HostShared {
     queue: Mutex<VecDeque<InputEvent>>,
     gallery_open: Arc<AtomicBool>,
-    /// True while the pointer is over a Photos card that supports drag-to-pan / scroll-to-zoom.
-    pan_cursor: AtomicBool,
+    /// Cursor shown by WM_SETCURSOR: 0 = arrow, 1 = four-way pan, 2 = hand (clickable/draggable).
+    cursor: AtomicU8,
 }
 
 fn shared_from_hwnd(hwnd: HWND) -> Option<&'static HostShared> {
@@ -195,9 +198,13 @@ unsafe extern "system" fn wnd_proc(
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_SETCURSOR => {
             // A null class cursor makes Windows show the busy/app-starting arrow over the widget
-            // host. Show the four-way pan cursor over a loaded Photos card, the arrow elsewhere.
-            let pan = shared.is_some_and(|shared| shared.pan_cursor.load(Ordering::Relaxed));
-            let cursor = if pan { IDC_SIZEALL } else { IDC_ARROW };
+            // host. Show the hand over interactive media controls, four-way cursor in pan mode.
+            let mode = shared.map_or(0, |shared| shared.cursor.load(Ordering::Relaxed));
+            let cursor = match mode {
+                1 => IDC_SIZEALL,
+                2 => IDC_HAND,
+                _ => IDC_ARROW,
+            };
             if let Ok(cursor) = unsafe { LoadCursorW(None, cursor) } {
                 unsafe {
                     SetCursor(Some(cursor));
@@ -280,6 +287,8 @@ unsafe extern "system" fn wnd_proc(
                 push_event(hwnd, InputEvent::CleanupMorph);
             } else if wparam.0 == GALLERY_TOP_TIMER_ID {
                 push_event(hwnd, InputEvent::KeepGalleryTop);
+            } else if wparam.0 == MEDIA_ANIM_TIMER_ID {
+                push_event(hwnd, InputEvent::MediaAnimTick);
             }
             LRESULT(0)
         }
@@ -460,6 +469,19 @@ pub(crate) struct Host {
     visualizer_at: Option<Instant>,
     /// System output volume (`0.0..=1.0`, muted = 0) shown by the classic volume row.
     volume: f32,
+    /// Interactive Now Playing hover/press/drag state.
+    media_hover: Option<(String, MediaPart)>,
+    media_pressed: Option<(String, MediaPart)>,
+    media_volume_drag: Option<String>,
+    /// Widget whose Now Playing hover/press spring animations are currently being painted.
+    media_anim_id: Option<String>,
+    media_anim_running: bool,
+    media_prev_scale: Animated,
+    media_play_scale: Animated,
+    media_next_scale: Animated,
+    media_art_scale: Animated,
+    media_title_hover: Animated,
+    media_volume_hover: Animated,
     /// Decoded artwork/source icon for Now Playing and the URL key it was decoded from.
     media_image: Option<ImageFrame>,
     media_image_key: Option<(String, bool)>,
@@ -477,20 +499,222 @@ impl Host {
         (self.on_event)(event);
     }
 
-    fn set_pan_cursor(&self, on: bool) {
-        self.shared.pan_cursor.store(on, Ordering::Relaxed);
+    fn set_cursor_mode(&self, mode: u8) {
+        self.shared.cursor.store(mode, Ordering::Relaxed);
     }
 
-    /// True when the pointer is over a loaded Photos card in normal (non-edit) mode, where dragging
-    /// pans the crop and the wheel zooms.
+    /// True when the pointer is over a loaded Photos card in edit mode (widget library open),
+    /// where dragging pans the crop and the wheel zooms — excluding the edit-mode badges.
     fn photo_pan_affordance_at(&self, x: f32, y: f32) -> bool {
-        if self.gallery.open {
+        if !self.gallery.open {
             return false;
         }
-        self.view_at(x, y).is_some_and(|index| {
-            let view = &self.views[index];
-            view.kind == WidgetKind::Photos && view.photo.is_some()
-        })
+        let Some(index) = self.view_at(x, y) else {
+            return false;
+        };
+        let view = &self.views[index];
+        if view.kind != WidgetKind::Photos || view.photo.is_none() {
+            return false;
+        }
+        let scale = self.display.scale;
+        let lx = (x - view.rect.x) / scale;
+        let ly = (y - view.rect.y) / scale;
+        let (w, _) = widget_size_dip(view.kind, view.size);
+        let r2 = REMOVE_BADGE_HIT_DIP * REMOVE_BADGE_HIT_DIP;
+        let near = |cx: f32, cy: f32| (lx - cx) * (lx - cx) + (ly - cy) * (ly - cy) <= r2;
+        !(near(REMOVE_BADGE_OFFSET_DIP, REMOVE_BADGE_OFFSET_DIP)
+            || near(w - REMOVE_BADGE_OFFSET_DIP, REMOVE_BADGE_OFFSET_DIP)
+            || near(
+                w - REMOVE_BADGE_OFFSET_DIP - PHOTO_BADGE_SPACING_DIP,
+                REMOVE_BADGE_OFFSET_DIP,
+            ))
+    }
+
+    /// The Now Playing interactive part under a host-client point, if any.
+    fn media_hover_target_at(&self, x: f32, y: f32) -> Option<(String, MediaPart)> {
+        if self.gallery.open || !self.media.has_media {
+            return None;
+        }
+        let index = self.view_at(x, y)?;
+        let view = &self.views[index];
+        if view.kind != WidgetKind::NowPlaying {
+            return None;
+        }
+        let scale = self.display.scale;
+        let lx = (x - view.rect.x) / scale;
+        let ly = (y - view.rect.y) / scale;
+        media_view::hit_media_part(view.size, lx, ly).map(|part| (view.id.clone(), part))
+    }
+
+    fn media_interaction_for(&self, id: &str, now: Instant) -> MediaInteraction {
+        let active = self.media_anim_id.as_deref() == Some(id)
+            || self.media_hover.as_ref().is_some_and(|(hid, _)| hid == id)
+            || self
+                .media_pressed
+                .as_ref()
+                .is_some_and(|(pid, _)| pid == id);
+        if !active {
+            return MediaInteraction::default();
+        }
+        MediaInteraction {
+            prev_scale: self.media_prev_scale.value(now),
+            play_scale: self.media_play_scale.value(now),
+            next_scale: self.media_next_scale.value(now),
+            art_scale: self.media_art_scale.value(now),
+            title_hover: self.media_title_hover.value(now).clamp(0.0, 1.0),
+            volume_hover: self.media_volume_hover.value(now).clamp(0.0, 1.0),
+        }
+    }
+
+    fn media_anim_active(&self, now: Instant) -> bool {
+        [
+            &self.media_prev_scale,
+            &self.media_play_scale,
+            &self.media_next_scale,
+            &self.media_art_scale,
+            &self.media_title_hover,
+            &self.media_volume_hover,
+        ]
+        .iter()
+        .any(|anim| !anim.settled(now))
+    }
+
+    /// Retargets the hover/press springs with Bloom's Framer spring parameters (stiffness 400,
+    /// damping 25 for buttons/art; a slightly quicker spring for the title/volume hovers).
+    fn retarget_media_animation(&mut self) {
+        let now = Instant::now();
+        let hover = self.media_hover.as_ref().map(|(_, part)| *part);
+        let pressed = self.media_pressed.as_ref().map(|(_, part)| *part);
+        let hovered = |part: MediaPart| hover == Some(part);
+        let is_pressed = |part: MediaPart| pressed == Some(part);
+        let button_spring = Spring::from_framer(400.0, 25.0, 1.0);
+        let soft_spring = Spring::from_framer(500.0, 35.0, 1.0);
+        let retarget = |anim: &mut Animated, target: f32, spring: Spring| {
+            if (anim.target() - target).abs() > 0.001 {
+                let _ = anim.go(now, target, Some(spring));
+            }
+        };
+        let prev_target = if is_pressed(MediaPart::Previous) {
+            0.90
+        } else if hovered(MediaPart::Previous) {
+            1.20
+        } else {
+            1.0
+        };
+        let play_target = if is_pressed(MediaPart::PlayPause) {
+            0.95
+        } else if hovered(MediaPart::PlayPause) {
+            1.20
+        } else {
+            1.0
+        };
+        let next_target = if is_pressed(MediaPart::Next) {
+            0.90
+        } else if hovered(MediaPart::Next) {
+            1.20
+        } else {
+            1.0
+        };
+        let art_hover = hovered(MediaPart::Art) || hovered(MediaPart::Track);
+        let art_press = is_pressed(MediaPart::Art) || is_pressed(MediaPart::Track);
+        let art_target = if art_press {
+            0.95
+        } else if art_hover {
+            1.05
+        } else {
+            1.0
+        };
+        let title_target = if hovered(MediaPart::Track) { 1.0 } else { 0.0 };
+        let volume_target = if hovered(MediaPart::Volume) || self.media_volume_drag.is_some() {
+            1.0
+        } else {
+            0.0
+        };
+        retarget(&mut self.media_prev_scale, prev_target, button_spring);
+        retarget(&mut self.media_play_scale, play_target, button_spring);
+        retarget(&mut self.media_next_scale, next_target, button_spring);
+        retarget(&mut self.media_art_scale, art_target, button_spring);
+        retarget(&mut self.media_title_hover, title_target, soft_spring);
+        retarget(&mut self.media_volume_hover, volume_target, soft_spring);
+    }
+
+    fn schedule_media_animation(&mut self) {
+        let now = Instant::now();
+        let active = self.media_anim_active(now);
+        if active && !self.media_anim_running {
+            self.media_anim_running = true;
+            unsafe {
+                let _ = SetTimer(Some(self.input), MEDIA_ANIM_TIMER_ID, 15, None);
+            }
+        }
+    }
+
+    fn repaint_now_playing(&self) -> Result<(), String> {
+        for index in 0..self.views.len() {
+            if self.views[index].kind == WidgetKind::NowPlaying {
+                let view = &self.views[index];
+                self.paint_view(view)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn update_media_hover_at(&mut self, x: f32, y: f32) -> Result<(), String> {
+        let target = self.media_hover_target_at(x, y);
+        if self.media_hover == target {
+            return Ok(());
+        }
+        if let Some((id, _)) = &target {
+            self.media_anim_id = Some(id.clone());
+        }
+        self.media_hover = target;
+        self.retarget_media_animation();
+        self.schedule_media_animation();
+        self.repaint_now_playing()
+    }
+
+    fn clear_media_interaction(&mut self) {
+        let had_hover = self.media_hover.take().is_some();
+        let had_press = self.media_pressed.take().is_some();
+        let had_drag = self.media_volume_drag.take().is_some();
+        if had_hover || had_press || had_drag {
+            self.retarget_media_animation();
+            self.schedule_media_animation();
+        }
+    }
+
+    /// Clears all hover/press state and snaps the media interaction springs to rest.
+    fn reset_media_interaction(&mut self) {
+        self.media_hover = None;
+        self.media_pressed = None;
+        self.media_volume_drag = None;
+        self.media_anim_id = None;
+        self.media_prev_scale.set(1.0);
+        self.media_play_scale.set(1.0);
+        self.media_next_scale.set(1.0);
+        self.media_art_scale.set(1.0);
+        self.media_title_hover.set(0.0);
+        self.media_volume_hover.set(0.0);
+        if self.media_anim_running {
+            self.media_anim_running = false;
+            unsafe {
+                let _ = KillTimer(Some(self.input), MEDIA_ANIM_TIMER_ID);
+            }
+        }
+    }
+
+    fn apply_volume_from_x(&mut self, id: &str, lx: f32) -> Result<(), String> {
+        let Some(index) = self.view_index(id) else {
+            return Ok(());
+        };
+        let size = self.views[index].size;
+        let volume = media_view::volume_from_x(size, lx);
+        if (volume - self.volume).abs() > 0.002 {
+            self.volume = volume;
+            self.emit(WidgetEvent::SetVolume { volume });
+            self.repaint_now_playing()?;
+        }
+        Ok(())
     }
 
     fn overlay_size(&self) -> (f32, f32) {
@@ -561,6 +785,11 @@ impl Host {
         let media_image_cover = self.media_image_cover;
         let visualizer = &self.visualizer;
         let volume = self.volume;
+        let media_interaction = if kind == WidgetKind::NowPlaying {
+            self.media_interaction_for(&view.id, Instant::now())
+        } else {
+            MediaInteraction::default()
+        };
         let battery_devices = &self.battery_devices;
         let photo = view.photo.as_ref();
         let photo_focus = view.photo_focus;
@@ -611,6 +840,7 @@ impl Host {
                     media_image_cover,
                     visualizer,
                     volume,
+                    &media_interaction,
                 ),
                 WidgetKind::Photos => photo_view::paint_photos(
                     dc,
@@ -626,6 +856,15 @@ impl Host {
             if show_remove {
                 let palette = Palette::from_settings(settings);
                 if show_photo_badge {
+                    crate::paint::move_badge(
+                        dc,
+                        gfx,
+                        REMOVE_BADGE_OFFSET_DIP,
+                        REMOVE_BADGE_OFFSET_DIP,
+                        12.0,
+                        palette.ink(0.92),
+                        palette.bg,
+                    );
                     crate::paint::photo_badge(
                         dc,
                         gfx,
@@ -942,7 +1181,7 @@ impl Host {
         if self.gallery.open {
             return Ok(());
         }
-        if self.drag.take().is_some() {
+        if self.drag.take().is_some() || self.photo_pan.take().is_some() {
             unsafe {
                 let _ = ReleaseCapture();
             }
@@ -950,7 +1189,8 @@ impl Host {
         self.hover = None;
         self.edit_hover = None;
         self.gallery_press = None;
-        self.set_pan_cursor(false);
+        self.reset_media_interaction();
+        self.set_cursor_mode(0);
         self.gallery.open = true;
         self.gallery.hovered = None;
         self.gallery.close_hover = false;
@@ -998,7 +1238,8 @@ impl Host {
         let _ = self.gallery.glass.set_visible(false);
         self.gallery.open = false;
         self.gallery_press = None;
-        self.set_pan_cursor(false);
+        self.reset_media_interaction();
+        self.set_cursor_mode(0);
         unsafe {
             let _ = ReleaseCapture();
         }
@@ -1299,9 +1540,9 @@ impl Host {
         Ok(())
     }
 
-    /// Mouse wheel over a loaded Photos card zooms the crop (`1.0` fill .. `4.0` close-up).
+    /// Mouse wheel over a loaded Photos card in edit mode zooms the crop (`1.0` fill .. `4.0`).
     fn on_wheel(&mut self, x: f32, y: f32, delta: i32) -> Result<(), String> {
-        if self.gallery.open || self.drag.is_some() || self.photo_pan.is_some() {
+        if !self.gallery.open || self.drag.is_some() || self.photo_pan.is_some() {
             return Ok(());
         }
         let Some(index) = self.view_at(x, y) else {
@@ -1325,88 +1566,8 @@ impl Host {
         Ok(())
     }
 
-    fn on_widget_down(&mut self, x: f32, y: f32) -> Result<(), String> {
-        if self.drag.is_some() || self.photo_pan.is_some() {
-            return Ok(());
-        }
-        let Some(index) = self.view_at(x, y) else {
-            return Ok(());
-        };
-        let scale = self.display.scale;
-        let view = &self.views[index];
-        if self.gallery.open {
-            // In edit mode the top-right badge removes the widget; Photos also gets a change-photo
-            // badge just to its left. Anywhere else on the card starts a move.
-            let (w, _) = widget_size_dip(view.kind, view.size);
-            let lx = (x - view.rect.x) / scale;
-            let ly = (y - view.rect.y) / scale;
-            let hit_radius = REMOVE_BADGE_HIT_DIP * REMOVE_BADGE_HIT_DIP;
-            if view.kind == WidgetKind::Photos {
-                let px = lx - (w - REMOVE_BADGE_OFFSET_DIP - PHOTO_BADGE_SPACING_DIP);
-                let py = ly - REMOVE_BADGE_OFFSET_DIP;
-                if px * px + py * py <= hit_radius {
-                    let id = view.id.clone();
-                    self.gallery_press = None;
-                    if let Some(path) = photo::pick_photo_file(self.input.0 as isize) {
-                        self.layout.set_photo(&id, Some(path));
-                        if let Some(index) = self.view_index(&id) {
-                            // Force `sync_views` to decode the newly picked file even when it is
-                            // the same path as before.
-                            self.views[index].photo_path = None;
-                            self.views[index].photo = None;
-                        }
-                        self.sync_views()?;
-                        self.commit_layout();
-                        return self.set_edit_hover(self.edit_hover_at(x, y));
-                    }
-                    return Ok(());
-                }
-            }
-            let dx = lx - (w - REMOVE_BADGE_OFFSET_DIP);
-            let dy = ly - REMOVE_BADGE_OFFSET_DIP;
-            if dx * dx + dy * dy <= hit_radius {
-                let id = view.id.clone();
-                return self.remove_widget(&id);
-            }
-        } else {
-            let lx = (x - view.rect.x) / scale;
-            let ly = (y - view.rect.y) / scale;
-            if view.kind == WidgetKind::NowPlaying && self.media.has_media {
-                if let Some(action) = media_view::hit_media(view.size, lx, ly) {
-                    self.emit(WidgetEvent::MediaCommand { action });
-                    return Ok(());
-                }
-            }
-            if view.kind == WidgetKind::Calendar {
-                if let CalendarHit::Action(action) = calendar_view::hit_calendar(view.size, lx, ly)
-                {
-                    return self.apply_calendar_action(index, action);
-                }
-            }
-            if view.kind == WidgetKind::Photos {
-                // Normal desktop mode: dragging a Photos widget pans its image instead of moving
-                // the card (moving is done in edit mode, where every widget drags by its body).
-                let (id, focus, loaded) = (view.id.clone(), view.photo_focus, view.photo.is_some());
-                self.hover = None;
-                self.gallery.hovered = None;
-                if !loaded {
-                    return Ok(());
-                }
-                self.photo_pan = Some(PhotoPanDrag {
-                    id,
-                    start_x: x,
-                    start_y: y,
-                    start_focus: focus,
-                    moved: false,
-                });
-                self.set_pan_cursor(true);
-                unsafe {
-                    let _ = SetCapture(self.input);
-                }
-                return Ok(());
-            }
-        }
-        let (id, rect) = (view.id.clone(), view.rect);
+    fn start_widget_drag(&mut self, id: &str, x: f32, y: f32, rect: Rect) -> Result<(), String> {
+        let id = id.to_string();
         let original = self
             .layout
             .get(&id)
@@ -1428,6 +1589,187 @@ impl Host {
             let _ = SetCapture(self.input);
         }
         Ok(())
+    }
+
+    fn on_widget_down(&mut self, x: f32, y: f32) -> Result<(), String> {
+        if self.drag.is_some() || self.photo_pan.is_some() {
+            return Ok(());
+        }
+        let Some(index) = self.view_at(x, y) else {
+            return Ok(());
+        };
+        let scale = self.display.scale;
+        let (id, kind, size, rect, photo_focus, has_photo) = {
+            let view = &self.views[index];
+            (
+                view.id.clone(),
+                view.kind,
+                view.size,
+                view.rect,
+                view.photo_focus,
+                view.photo.is_some(),
+            )
+        };
+        let lx = (x - rect.x) / scale;
+        let ly = (y - rect.y) / scale;
+        if self.gallery.open {
+            // In edit mode the top-right badge removes the widget; Photos also gets a change-photo
+            // badge to its left and a move badge at the top-left so dragging the photo can pan its
+            // crop instead of moving the card.
+            let (w, _) = widget_size_dip(kind, size);
+            let hit_radius = REMOVE_BADGE_HIT_DIP * REMOVE_BADGE_HIT_DIP;
+            if kind == WidgetKind::Photos {
+                let mx = lx - REMOVE_BADGE_OFFSET_DIP;
+                let my = ly - REMOVE_BADGE_OFFSET_DIP;
+                if mx * mx + my * my <= hit_radius {
+                    self.gallery_press = None;
+                    return self.start_widget_drag(&id, x, y, rect);
+                }
+                let px = lx - (w - REMOVE_BADGE_OFFSET_DIP - PHOTO_BADGE_SPACING_DIP);
+                let py = ly - REMOVE_BADGE_OFFSET_DIP;
+                if px * px + py * py <= hit_radius {
+                    self.gallery_press = None;
+                    if let Some(path) = photo::pick_photo_file(self.input.0 as isize) {
+                        self.layout.set_photo(&id, Some(path));
+                        if let Some(index) = self.view_index(&id) {
+                            // Force `sync_views` to decode the newly picked file even when it is
+                            // the same path as before.
+                            self.views[index].photo_path = None;
+                            self.views[index].photo = None;
+                        }
+                        self.sync_views()?;
+                        self.commit_layout();
+                        return self.set_edit_hover(self.edit_hover_at(x, y));
+                    }
+                    return Ok(());
+                }
+            }
+            let dx = lx - (w - REMOVE_BADGE_OFFSET_DIP);
+            let dy = ly - REMOVE_BADGE_OFFSET_DIP;
+            if dx * dx + dy * dy <= hit_radius {
+                return self.remove_widget(&id);
+            }
+            if kind == WidgetKind::Photos && has_photo {
+                // Crop dragging lives in edit mode (widget library open); the move badge repositions
+                // the card instead.
+                self.hover = None;
+                self.gallery.hovered = None;
+                self.photo_pan = Some(PhotoPanDrag {
+                    id,
+                    start_x: x,
+                    start_y: y,
+                    start_focus: photo_focus,
+                    moved: false,
+                });
+                self.set_cursor_mode(1);
+                unsafe {
+                    let _ = SetCapture(self.input);
+                }
+                return Ok(());
+            }
+            return self.start_widget_drag(&id, x, y, rect);
+        }
+
+        // Normal desktop mode: widgets cannot be picked up; only interactive controls respond.
+        if kind == WidgetKind::NowPlaying && self.media.has_media {
+            if let Some(part) = media_view::hit_media_part(size, lx, ly) {
+                self.on_media_down(&id, part, x, y, lx)?;
+                return Ok(());
+            }
+        }
+        if kind == WidgetKind::Calendar {
+            if let CalendarHit::Action(action) = calendar_view::hit_calendar(size, lx, ly) {
+                return self.apply_calendar_action(index, action);
+            }
+        }
+        Ok(())
+    }
+
+    fn on_media_down(
+        &mut self,
+        id: &str,
+        part: MediaPart,
+        _x: f32,
+        _y: f32,
+        lx: f32,
+    ) -> Result<(), String> {
+        self.media_hover = Some((id.to_string(), part));
+        self.media_anim_id = Some(id.to_string());
+        match part {
+            MediaPart::Volume => {
+                self.media_pressed = None;
+                self.media_volume_drag = Some(id.to_string());
+                self.retarget_media_animation();
+                self.schedule_media_animation();
+                self.apply_volume_from_x(id, lx)?;
+                unsafe {
+                    let _ = SetCapture(self.input);
+                }
+            }
+            _ => {
+                self.media_volume_drag = None;
+                self.media_pressed = Some((id.to_string(), part));
+                self.retarget_media_animation();
+                self.schedule_media_animation();
+                self.repaint_now_playing()?;
+                unsafe {
+                    let _ = SetCapture(self.input);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn on_media_volume_move(&mut self, x: f32, y: f32) -> Result<(), String> {
+        let Some(id) = self.media_volume_drag.clone() else {
+            return Ok(());
+        };
+        let Some(index) = self.view_index(&id) else {
+            self.media_volume_drag = None;
+            return Ok(());
+        };
+        let scale = self.display.scale;
+        let rect = self.views[index].rect;
+        let lx = (x - rect.x) / scale;
+        let ly = (y - rect.y) / scale;
+        self.media_hover = Some((id.clone(), MediaPart::Volume));
+        self.apply_volume_from_x(&id, lx)?;
+        let _ = (ly, y);
+        Ok(())
+    }
+
+    fn on_media_up(&mut self, x: f32, y: f32) -> Result<(), String> {
+        if self.media_volume_drag.take().is_some() {
+            self.media_pressed = None;
+            self.retarget_media_animation();
+            self.schedule_media_animation();
+            return self.repaint_now_playing();
+        }
+        let Some((id, part)) = self.media_pressed.take() else {
+            return Ok(());
+        };
+        let released = self.media_hover_target_at(x, y);
+        let activate = released.is_some_and(|(rid, rpart)| rid == id && rpart == part);
+        self.retarget_media_animation();
+        self.schedule_media_animation();
+        if activate {
+            match part {
+                MediaPart::Previous => self.emit(WidgetEvent::MediaCommand {
+                    action: MediaAction::Previous,
+                }),
+                MediaPart::PlayPause => self.emit(WidgetEvent::MediaCommand {
+                    action: MediaAction::PlayPause,
+                }),
+                MediaPart::Next => self.emit(WidgetEvent::MediaCommand {
+                    action: MediaAction::Next,
+                }),
+                MediaPart::Art | MediaPart::Track => self.emit(WidgetEvent::MediaCommand {
+                    action: MediaAction::OpenSource,
+                }),
+                MediaPart::Volume => {}
+            }
+        }
+        self.repaint_now_playing()
     }
 
     fn on_widget_up(&mut self, x: f32, y: f32) -> Result<(), String> {
@@ -1616,6 +1958,27 @@ impl Host {
                 self.cleanup_morphs();
                 Ok(())
             }
+            InputEvent::MediaAnimTick => {
+                let now = Instant::now();
+                if self.media_anim_active(now) {
+                    self.repaint_now_playing()?;
+                } else {
+                    if self.media_anim_running {
+                        self.media_anim_running = false;
+                        unsafe {
+                            let _ = KillTimer(Some(self.input), MEDIA_ANIM_TIMER_ID);
+                        }
+                    }
+                    self.repaint_now_playing()?;
+                    if self.media_hover.is_none()
+                        && self.media_pressed.is_none()
+                        && self.media_volume_drag.is_none()
+                    {
+                        self.media_anim_id = None;
+                    }
+                }
+                Ok(())
+            }
             InputEvent::KeepGalleryTop => {
                 if self.gallery.open {
                     raise_for_gallery(self.show);
@@ -1645,7 +2008,10 @@ impl Host {
             }
             InputEvent::Leave => {
                 if self.photo_pan.is_none() {
-                    self.set_pan_cursor(false);
+                    self.set_cursor_mode(0);
+                }
+                if self.media_pressed.is_none() && self.media_volume_drag.is_none() {
+                    self.clear_media_interaction();
                 }
                 if self.drag.is_none() && self.gallery.drag.is_none() && self.photo_pan.is_none() {
                     if self.gallery.open {
@@ -1659,32 +2025,48 @@ impl Host {
             }
             InputEvent::Move(x, y) => {
                 let (fx, fy) = (x as f32, y as f32);
-                let pan_cursor = self.photo_pan.is_some() || self.photo_pan_affordance_at(fx, fy);
-                self.set_pan_cursor(pan_cursor);
                 if self.photo_pan.is_some() {
-                    self.on_photo_pan_move(fx, fy)
-                } else if self.gallery.drag.is_some() || self.drag.is_some() {
+                    self.set_cursor_mode(1);
+                    return self.on_photo_pan_move(fx, fy);
+                }
+                if self.media_volume_drag.is_some() {
+                    self.set_cursor_mode(2);
+                    return self.on_media_volume_move(fx, fy);
+                }
+                if self.gallery.drag.is_some() || self.drag.is_some() {
+                    self.set_cursor_mode(0);
                     if self.gallery.drag.is_some() {
-                        self.on_gallery_move(fx, fy)
-                    } else {
-                        self.on_widget_move(fx, fy)
+                        return self.on_gallery_move(fx, fy);
                     }
-                } else if self.gallery.open {
+                    return self.on_widget_move(fx, fy);
+                }
+                if self.gallery.open {
                     if self.in_gallery_panel(fx, fy) {
+                        self.set_cursor_mode(0);
                         self.set_edit_hover(None)?;
                         self.on_gallery_move(fx, fy)
                     } else {
                         self.set_gallery_hover(None, false)?;
+                        self.set_cursor_mode(if self.photo_pan_affordance_at(fx, fy) {
+                            1
+                        } else {
+                            0
+                        });
                         let next = self.edit_hover_at(fx, fy);
                         self.set_edit_hover(next)
                     }
                 } else {
+                    self.update_media_hover_at(fx, fy)?;
+                    self.set_cursor_mode(if self.media_hover.is_some() { 2 } else { 0 });
                     self.on_widget_move(fx, fy)
                 }
             }
             InputEvent::LDown(x, y) => {
                 let (fx, fy) = (x as f32, y as f32);
                 if self.drag.is_some() || self.gallery.drag.is_some() || self.photo_pan.is_some() {
+                    return Ok(());
+                }
+                if self.media_pressed.is_some() || self.media_volume_drag.is_some() {
                     return Ok(());
                 }
                 self.gallery_press = None;
@@ -1708,6 +2090,9 @@ impl Host {
             InputEvent::LUp(x, y) => {
                 let (fx, fy) = (x as f32, y as f32);
                 let press = self.gallery_press.take();
+                if self.media_pressed.is_some() || self.media_volume_drag.is_some() {
+                    return self.on_media_up(fx, fy);
+                }
                 if self.photo_pan.is_some() {
                     self.on_photo_pan_up()
                 } else if self.gallery.drag.is_some() {
@@ -1861,6 +2246,7 @@ impl Host {
                     }
                 }
                 self.gallery_press = None;
+                self.reset_media_interaction();
                 self.layout = sanitized;
                 self.resolve_layout_overlaps();
                 self.sync_views()?;
@@ -1881,6 +2267,9 @@ impl Host {
                         self.visualizer_target = [0.18; 5];
                         self.visualizer_velocity = [0.0; 5];
                         self.visualizer_at = None;
+                    }
+                    if !self.media.has_media {
+                        self.reset_media_interaction();
                     }
                     let source_key = self
                         .media
@@ -2049,7 +2438,7 @@ fn run_inner(
     let shared = Arc::new(HostShared {
         queue: Mutex::new(VecDeque::new()),
         gallery_open: gallery_shared.clone(),
-        pan_cursor: AtomicBool::new(false),
+        cursor: AtomicU8::new(0),
     });
     // Keep the Arc alive for the whole function; windows hold a raw pointer to it.
     let shared_ptr = Arc::as_ptr(&shared) as *const c_void;
@@ -2188,6 +2577,17 @@ fn run_inner(
         visualizer_velocity: [0.0; 5],
         visualizer_at: None,
         volume: 0.5,
+        media_hover: None,
+        media_pressed: None,
+        media_volume_drag: None,
+        media_anim_id: None,
+        media_anim_running: false,
+        media_prev_scale: Animated::new(1.0),
+        media_play_scale: Animated::new(1.0),
+        media_next_scale: Animated::new(1.0),
+        media_art_scale: Animated::new(1.0),
+        media_title_hover: Animated::new(0.0),
+        media_volume_hover: Animated::new(0.0),
         media_image: None,
         media_image_key: None,
         media_image_cover: false,

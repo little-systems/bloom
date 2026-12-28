@@ -97,6 +97,10 @@ pub enum WidgetEvent {
     MediaCommand {
         action: MediaAction,
     },
+    /// The classic player's volume slider was dragged; the shell applies the new system volume.
+    SetVolume {
+        volume: f32,
+    },
     Stopped,
     Error {
         message: String,

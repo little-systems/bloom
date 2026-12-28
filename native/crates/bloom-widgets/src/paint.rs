@@ -290,6 +290,28 @@ pub fn text_fade(
     }
 }
 
+/// Measured advance width of a single text line at `size`/`weight` (unbounded).
+pub fn text_width(dw: &IDWriteFactory, s: &str, size: f32, weight: u16) -> f32 {
+    if s.is_empty() {
+        return 0.0;
+    }
+    unsafe {
+        let Ok(fmt) = make_format(dw, size, weight, Align::Left) else {
+            return 0.0;
+        };
+        let utf: Vec<u16> = s.encode_utf16().collect();
+        let Ok(layout) = dw.CreateTextLayout(&utf, &fmt, 10_000.0, 200.0) else {
+            return 0.0;
+        };
+        let mut metrics = DWRITE_TEXT_METRICS::default();
+        if layout.GetMetrics(&mut metrics).is_ok() {
+            metrics.width
+        } else {
+            0.0
+        }
+    }
+}
+
 /// Fills a convex polygon with softened outer corners (SF-style media icons).
 pub fn fill_rounded_polygon(
     dc: &ID2D1DeviceContext,
@@ -453,6 +475,76 @@ pub fn photo_badge(
         1.2,
         glyph,
     );
+}
+
+/// Neutral move badge shown on Photos while edit mode is open: a filled circle with a four-way
+/// arrow, so the card can still be repositioned while dragging the photo pans its crop.
+pub fn move_badge(
+    dc: &ID2D1DeviceContext,
+    gfx: &Gfx,
+    cx: f32,
+    cy: f32,
+    radius: f32,
+    fill: Color,
+    glyph: Color,
+) {
+    fill_circle(dc, cx, cy, radius, fill);
+    let arm = radius * 0.40;
+    let head = radius * 0.20;
+    let stroke = (radius * 0.13).max(1.3);
+    line(dc, gfx, cx - arm, cy, cx + arm, cy, stroke, glyph);
+    line(dc, gfx, cx, cy - arm, cx, cy + arm, stroke, glyph);
+    let tip = arm + head * 0.9;
+    let back = arm - head * 0.15;
+    let half = head * 0.78;
+    let right = [
+        Vector2 { X: cx + tip, Y: cy },
+        Vector2 {
+            X: cx + back,
+            Y: cy - half,
+        },
+        Vector2 {
+            X: cx + back,
+            Y: cy + half,
+        },
+    ];
+    let left = [
+        Vector2 { X: cx - tip, Y: cy },
+        Vector2 {
+            X: cx - back,
+            Y: cy - half,
+        },
+        Vector2 {
+            X: cx - back,
+            Y: cy + half,
+        },
+    ];
+    let up = [
+        Vector2 { X: cx, Y: cy - tip },
+        Vector2 {
+            X: cx - half,
+            Y: cy - back,
+        },
+        Vector2 {
+            X: cx + half,
+            Y: cy - back,
+        },
+    ];
+    let down = [
+        Vector2 { X: cx, Y: cy + tip },
+        Vector2 {
+            X: cx - half,
+            Y: cy + back,
+        },
+        Vector2 {
+            X: cx + half,
+            Y: cy + back,
+        },
+    ];
+    let round = (radius * 0.06).max(0.6);
+    for arrow in [right, left, up, down] {
+        fill_rounded_polygon(dc, gfx, &arrow, glyph, round);
+    }
 }
 
 /// Neutral remove badge shown on a widget while edit mode is open: a filled circle with an ×.
