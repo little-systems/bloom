@@ -51,7 +51,6 @@ impl Color {
 pub enum Align {
     Left,
     Center,
-    Right,
 }
 
 fn brush(dc: &ID2D1DeviceContext, c: Color) -> Option<ID2D1SolidColorBrush> {
@@ -164,7 +163,6 @@ fn make_format(
         let _ = f.SetTextAlignment(match align {
             Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
             Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
-            Align::Right => DWRITE_TEXT_ALIGNMENT_TRAILING,
         });
         let _ = f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
@@ -215,6 +213,78 @@ pub fn text(
             Vector2 { X: x, Y: y },
             &layout,
             &b,
+            D2D1_DRAW_TEXT_OPTIONS_CLIP,
+        );
+    }
+}
+
+/// One line with a soft fade-out at the right edge instead of an ellipsis (Bloom's classic
+/// media-player title mask). Text past the box width is clipped, then masked to transparent over
+/// the last `fade_width` DIPs.
+#[allow(clippy::too_many_arguments)]
+pub fn text_fade(
+    dc: &ID2D1DeviceContext,
+    dw: &IDWriteFactory,
+    s: &str,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    size: f32,
+    weight: u16,
+    c: Color,
+    fade_width: f32,
+) {
+    if s.is_empty() || c.a <= 0.0 || w <= 0.0 || h <= 0.0 {
+        return;
+    }
+    if fade_width <= 0.0 || fade_width >= w {
+        text(dc, dw, s, x, y, w, h, size, weight, c, Align::Left);
+        return;
+    }
+    unsafe {
+        let Ok(fmt) = make_format(dw, size, weight, Align::Left) else {
+            return;
+        };
+        let utf: Vec<u16> = s.encode_utf16().collect();
+        let Ok(layout) = dw.CreateTextLayout(&utf, &fmt, w, h) else {
+            return;
+        };
+        let transparent = Color { a: 0.0, ..c };
+        let stops = [
+            D2D1_GRADIENT_STOP {
+                position: 0.0,
+                color: c.d2d(),
+            },
+            D2D1_GRADIENT_STOP {
+                position: 1.0,
+                color: transparent.d2d(),
+            },
+        ];
+        let Ok(collection) = dc.CreateGradientStopCollection(
+            &stops,
+            D2D1_COLOR_SPACE_SRGB,
+            D2D1_COLOR_SPACE_SRGB,
+            D2D1_BUFFER_PRECISION_8BPC_UNORM,
+            D2D1_EXTEND_MODE_CLAMP,
+            D2D1_COLOR_INTERPOLATION_MODE_STRAIGHT,
+        ) else {
+            text(dc, dw, s, x, y, w, h, size, weight, c, Align::Left);
+            return;
+        };
+        let start_x = x + w - fade_width;
+        let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+            startPoint: Vector2 { X: start_x, Y: y },
+            endPoint: Vector2 { X: x + w, Y: y },
+        };
+        let Ok(brush) = dc.CreateLinearGradientBrush(&props, None, &collection) else {
+            text(dc, dw, s, x, y, w, h, size, weight, c, Align::Left);
+            return;
+        };
+        dc.DrawTextLayout(
+            Vector2 { X: x, Y: y },
+            &layout,
+            &brush,
             D2D1_DRAW_TEXT_OPTIONS_CLIP,
         );
     }

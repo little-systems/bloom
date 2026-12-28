@@ -9,12 +9,12 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::core::{w, Interface, PCWSTR};
-use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_EXCLUDED_FROM_PEEK};
-use windows::Win32::Graphics::Gdi::UpdateWindow;
+use windows::Win32::Graphics::Gdi::{ScreenToClient, UpdateWindow};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::System::SystemInformation::GetLocalTime;
@@ -34,13 +34,13 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, DispatchMessageW, GetMessageW, KillTimer, LoadCursorW,
     PeekMessageW, PostMessageW, SetCursor, SetLayeredWindowAttributes, SetTimer, ShowWindow,
-    TranslateMessage, EVENT_SYSTEM_FOREGROUND, HWND_TOP, IDC_ARROW, LWA_ALPHA, MA_NOACTIVATE, MSG,
-    PM_NOREMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOWNOACTIVATE,
-    WINDOWPOS, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_DESTROY,
-    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCHITTEST, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE,
-    WM_TIMER, WM_WINDOWPOSCHANGING, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
-    WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
+    TranslateMessage, EVENT_SYSTEM_FOREGROUND, HWND_TOP, IDC_ARROW, IDC_SIZEALL, LWA_ALPHA,
+    MA_NOACTIVATE, MSG, PM_NOREMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SW_SHOWNOACTIVATE, WINDOWPOS, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP,
+    WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_RBUTTONUP,
+    WM_SETCURSOR, WM_SETTINGCHANGE, WM_TIMER, WM_WINDOWPOSCHANGING, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::UI::Composition::{ContainerVisual, Visual};
 use windows_numerics::Vector3;
@@ -127,6 +127,7 @@ enum InputEvent {
     LDown(i32, i32),
     LUp(i32, i32),
     RUp(i32, i32),
+    Wheel(i32, i32, i32),
     Timer,
     /// Retire finished square/tile morph snapshots.
     CleanupMorph,
@@ -142,6 +143,8 @@ enum InputEvent {
 pub(crate) struct HostShared {
     queue: Mutex<VecDeque<InputEvent>>,
     gallery_open: Arc<AtomicBool>,
+    /// True while the pointer is over a Photos card that supports drag-to-pan / scroll-to-zoom.
+    pan_cursor: AtomicBool,
 }
 
 fn shared_from_hwnd(hwnd: HWND) -> Option<&'static HostShared> {
@@ -192,8 +195,10 @@ unsafe extern "system" fn wnd_proc(
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_SETCURSOR => {
             // A null class cursor makes Windows show the busy/app-starting arrow over the widget
-            // host. Always set the normal arrow explicitly.
-            if let Ok(cursor) = unsafe { LoadCursorW(None, IDC_ARROW) } {
+            // host. Show the four-way pan cursor over a loaded Photos card, the arrow elsewhere.
+            let pan = shared.is_some_and(|shared| shared.pan_cursor.load(Ordering::Relaxed));
+            let cursor = if pan { IDC_SIZEALL } else { IDC_ARROW };
+            if let Ok(cursor) = unsafe { LoadCursorW(None, cursor) } {
                 unsafe {
                     SetCursor(Some(cursor));
                 }
@@ -253,6 +258,17 @@ unsafe extern "system" fn wnd_proc(
         }
         WM_RBUTTONUP => {
             push_event(hwnd, InputEvent::RUp(loword_x(lparam), hiword_y(lparam)));
+            LRESULT(0)
+        }
+        WM_MOUSEWHEEL => {
+            let delta = ((wparam.0 >> 16) & 0xffff) as u16 as i16 as i32;
+            // WM_MOUSEWHEEL carries screen coordinates; convert them to host-client coordinates.
+            let mut point = POINT {
+                x: loword_x(lparam),
+                y: hiword_y(lparam),
+            };
+            let _ = ScreenToClient(hwnd, &mut point);
+            push_event(hwnd, InputEvent::Wheel(point.x, point.y, delta));
             LRESULT(0)
         }
         WM_TIMER => {
@@ -338,30 +354,28 @@ struct WidgetView {
     month: u32,
     /// Committed/target rectangle in host-window physical pixels (used for hit-testing and region).
     rect: Rect,
-    /// Photos: custom path (None = today's auto photo), decoded image, day it was loaded, and
-    /// visible crop position (`0.5` = centre).
+    /// Photos: loaded image path (`None` = empty placeholder), decoded image, and visible crop
+    /// centre (`0.5` = centre) plus zoom (`1.0` = fill the card).
     photo_path: Option<String>,
     photo: Option<ImageFrame>,
-    photo_day: Option<(i32, u32, u32)>,
     photo_focus: [f32; 2],
+    photo_zoom: f32,
 }
 
-fn refresh_view_photo(view: &mut WidgetView, custom: &Option<String>, now: LocalTime) {
+/// Decodes the configured photo when its path changes. `create_view` starts with `photo_path: None`
+/// so a persisted custom photo is decoded on the first sync after the host starts or refreshes.
+fn refresh_view_photo(view: &mut WidgetView, custom: &Option<String>) {
     if view.kind != WidgetKind::Photos {
         return;
     }
-    let day = (now.year, now.month, now.day);
-    let path_changed = view.photo_path != *custom;
-    let day_changed = custom.is_none() && view.photo_day != Some(day);
-    if !path_changed && !day_changed {
+    if view.photo_path == *custom {
         return;
     }
     view.photo_path = custom.clone();
-    view.photo_day = custom.is_none().then_some(day);
-    view.photo = match custom {
-        Some(path) => photo::decode_file(std::path::Path::new(path), 1024),
-        None => photo::todays_photo(&now),
-    };
+    view.photo = custom
+        .as_deref()
+        .filter(|path| !path.trim().is_empty())
+        .and_then(|path| photo::decode_file(std::path::Path::new(path), 1024));
 }
 
 struct PhotoPanDrag {
@@ -405,6 +419,16 @@ struct GalleryState {
     minimized_windows: Vec<isize>,
 }
 
+/// Where the current gallery mouse press started, so releasing a badge click on a widget never
+/// counts as an "outside the panel" click that leaves edit mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GalleryPress {
+    /// Press started on the library panel (a release on Done closes edit mode).
+    Panel,
+    /// Press started on empty desktop (a release on empty desktop closes edit mode).
+    Outside,
+}
+
 pub(crate) struct Host {
     gfx: std::rc::Rc<Gfx>,
     root: ContainerVisual,
@@ -416,6 +440,7 @@ pub(crate) struct Host {
     layout: WidgetLayout,
     views: Vec<WidgetView>,
     gallery: GalleryState,
+    gallery_press: Option<GalleryPress>,
     /// Widget hovered in edit mode; paints the remove badge on top of that card.
     edit_hover: Option<String>,
     hover: Option<(String, CalAction)>,
@@ -426,6 +451,15 @@ pub(crate) struct Host {
     /// Connected-device battery list fed by the shell's Bluetooth worker.
     battery_devices: Vec<DeviceBattery>,
     media: MediaData,
+    /// Smoothed five-bar visualizer values (`0.10..=1.15`) for the classic Now Playing player,
+    /// plus the spring target/velocity/time state matching Bloom's Framer spring
+    /// (stiffness 600, damping 30, mass 0.5).
+    visualizer: [f32; 5],
+    visualizer_target: [f32; 5],
+    visualizer_velocity: [f32; 5],
+    visualizer_at: Option<Instant>,
+    /// System output volume (`0.0..=1.0`, muted = 0) shown by the classic volume row.
+    volume: f32,
     /// Decoded artwork/source icon for Now Playing and the URL key it was decoded from.
     media_image: Option<ImageFrame>,
     media_image_key: Option<(String, bool)>,
@@ -441,6 +475,22 @@ pub(crate) struct Host {
 impl Host {
     fn emit(&self, event: WidgetEvent) {
         (self.on_event)(event);
+    }
+
+    fn set_pan_cursor(&self, on: bool) {
+        self.shared.pan_cursor.store(on, Ordering::Relaxed);
+    }
+
+    /// True when the pointer is over a loaded Photos card in normal (non-edit) mode, where dragging
+    /// pans the crop and the wheel zooms.
+    fn photo_pan_affordance_at(&self, x: f32, y: f32) -> bool {
+        if self.gallery.open {
+            return false;
+        }
+        self.view_at(x, y).is_some_and(|index| {
+            let view = &self.views[index];
+            view.kind == WidgetKind::Photos && view.photo.is_some()
+        })
     }
 
     fn overlay_size(&self) -> (f32, f32) {
@@ -509,9 +559,12 @@ impl Host {
         let media = &self.media;
         let media_image = self.media_image.as_ref();
         let media_image_cover = self.media_image_cover;
+        let visualizer = &self.visualizer;
+        let volume = self.volume;
         let battery_devices = &self.battery_devices;
         let photo = view.photo.as_ref();
         let photo_focus = view.photo_focus;
+        let photo_zoom = view.photo_zoom;
         let show_remove = self.gallery.open && self.edit_hover.as_deref() == Some(view.id.as_str());
         let show_photo_badge = show_remove && kind == WidgetKind::Photos;
         err(view.content.paint(w, h, scale, |dc| {
@@ -556,6 +609,8 @@ impl Host {
                     media,
                     media_image,
                     media_image_cover,
+                    visualizer,
+                    volume,
                 ),
                 WidgetKind::Photos => photo_view::paint_photos(
                     dc,
@@ -565,6 +620,7 @@ impl Host {
                     settings,
                     photo,
                     photo_focus,
+                    photo_zoom,
                 ),
             }
             if show_remove {
@@ -645,10 +701,11 @@ impl Host {
             year: self.now.year,
             month: self.now.month,
             rect: Rect::default(),
-            photo_path: instance.photo.clone(),
+            // Start unloaded so the first sync decodes a persisted custom photo.
+            photo_path: None,
             photo: None,
-            photo_day: None,
             photo_focus: instance.photo_focus.unwrap_or([0.5, 0.5]),
+            photo_zoom: instance.photo_zoom.unwrap_or(1.0).clamp(1.0, 4.0),
         })
     }
 
@@ -724,7 +781,8 @@ impl Host {
             view.rect = rect;
             view.size = instance.size;
             view.photo_focus = instance.photo_focus.unwrap_or([0.5, 0.5]);
-            refresh_view_photo(&mut view, &instance.photo, self.now);
+            view.photo_zoom = instance.photo_zoom.unwrap_or(1.0).clamp(1.0, 4.0);
+            refresh_view_photo(&mut view, &instance.photo);
             view.glass
                 .apply_theme(&self.palette())
                 .map_err(|e| e.to_string())?;
@@ -891,6 +949,8 @@ impl Host {
         }
         self.hover = None;
         self.edit_hover = None;
+        self.gallery_press = None;
+        self.set_pan_cursor(false);
         self.gallery.open = true;
         self.gallery.hovered = None;
         self.gallery.close_hover = false;
@@ -937,6 +997,11 @@ impl Host {
         let _ = self.gallery.ghost.visual.SetIsVisible(false);
         let _ = self.gallery.glass.set_visible(false);
         self.gallery.open = false;
+        self.gallery_press = None;
+        self.set_pan_cursor(false);
+        unsafe {
+            let _ = ReleaseCapture();
+        }
         self.edit_hover = None;
         self.gallery.hovered = None;
         self.gallery.close_hover = false;
@@ -1065,7 +1130,9 @@ impl Host {
         let lx = (x - panel.x) / scale;
         let ly = (y - panel.y) / scale;
         match gallery_view::hit_gallery(lx, ly) {
-            GalleryHit::Close | GalleryHit::Outside => self.close_gallery(),
+            // Close on mouse-up instead of mouse-down so the release can never fall through to a
+            // window underneath after the host returns to the desktop layer.
+            GalleryHit::Close | GalleryHit::Outside => Ok(()),
             GalleryHit::Card(kind) => {
                 self.gallery.hovered = Some(kind);
                 self.gallery.close_hover = false;
@@ -1174,7 +1241,7 @@ impl Host {
         let Some(index) = self.view_index(&id) else {
             return Ok(());
         };
-        let (kind, size, frame_dims, focus) = {
+        let (kind, size, frame_dims, zoom) = {
             let view = &self.views[index];
             let Some(frame) = view.photo.as_ref() else {
                 return Ok(());
@@ -1183,10 +1250,9 @@ impl Host {
                 view.kind,
                 view.size,
                 (frame.width as f32, frame.height as f32),
-                view.photo_focus,
+                view.photo_zoom.clamp(1.0, 4.0),
             )
         };
-        let _ = focus;
         let (w, h) = widget_size_dip(kind, size);
         let (iw, ih) = frame_dims;
         let dest_aspect = w / h;
@@ -1195,6 +1261,8 @@ impl Host {
         } else {
             (iw, iw / dest_aspect)
         };
+        let sw = (sw / zoom).max(1.0);
+        let sh = (sh / zoom).max(1.0);
         let dx_dip = dx / scale;
         let dy_dip = dy / scale;
         let x_range = (iw - sw).max(0.0);
@@ -1231,6 +1299,32 @@ impl Host {
         Ok(())
     }
 
+    /// Mouse wheel over a loaded Photos card zooms the crop (`1.0` fill .. `4.0` close-up).
+    fn on_wheel(&mut self, x: f32, y: f32, delta: i32) -> Result<(), String> {
+        if self.gallery.open || self.drag.is_some() || self.photo_pan.is_some() {
+            return Ok(());
+        }
+        let Some(index) = self.view_at(x, y) else {
+            return Ok(());
+        };
+        let view = &self.views[index];
+        if view.kind != WidgetKind::Photos || view.photo.is_none() {
+            return Ok(());
+        }
+        let id = view.id.clone();
+        let old = view.photo_zoom.clamp(1.0, 4.0);
+        let steps = delta as f32 / 120.0;
+        let next = (old * 1.12_f32.powf(steps)).clamp(1.0, 4.0);
+        if (next - old).abs() < 0.001 {
+            return Ok(());
+        }
+        self.layout.set_photo_zoom(&id, next);
+        self.views[index].photo_zoom = next;
+        self.repaint_view_by_id(&id)?;
+        self.commit_layout();
+        Ok(())
+    }
+
     fn on_widget_down(&mut self, x: f32, y: f32) -> Result<(), String> {
         if self.drag.is_some() || self.photo_pan.is_some() {
             return Ok(());
@@ -1252,8 +1346,15 @@ impl Host {
                 let py = ly - REMOVE_BADGE_OFFSET_DIP;
                 if px * px + py * py <= hit_radius {
                     let id = view.id.clone();
+                    self.gallery_press = None;
                     if let Some(path) = photo::pick_photo_file(self.input.0 as isize) {
                         self.layout.set_photo(&id, Some(path));
+                        if let Some(index) = self.view_index(&id) {
+                            // Force `sync_views` to decode the newly picked file even when it is
+                            // the same path as before.
+                            self.views[index].photo_path = None;
+                            self.views[index].photo = None;
+                        }
                         self.sync_views()?;
                         self.commit_layout();
                         return self.set_edit_hover(self.edit_hover_at(x, y));
@@ -1285,9 +1386,12 @@ impl Host {
             if view.kind == WidgetKind::Photos {
                 // Normal desktop mode: dragging a Photos widget pans its image instead of moving
                 // the card (moving is done in edit mode, where every widget drags by its body).
-                let (id, focus) = (view.id.clone(), view.photo_focus);
+                let (id, focus, loaded) = (view.id.clone(), view.photo_focus, view.photo.is_some());
                 self.hover = None;
                 self.gallery.hovered = None;
+                if !loaded {
+                    return Ok(());
+                }
                 self.photo_pan = Some(PhotoPanDrag {
                     id,
                     start_x: x,
@@ -1295,6 +1399,7 @@ impl Host {
                     start_focus: focus,
                     moved: false,
                 });
+                self.set_pan_cursor(true);
                 unsafe {
                     let _ = SetCapture(self.input);
                 }
@@ -1539,6 +1644,9 @@ impl Host {
                 Ok(())
             }
             InputEvent::Leave => {
+                if self.photo_pan.is_none() {
+                    self.set_pan_cursor(false);
+                }
                 if self.drag.is_none() && self.gallery.drag.is_none() && self.photo_pan.is_none() {
                     if self.gallery.open {
                         self.set_gallery_hover(None, false)?;
@@ -1551,6 +1659,8 @@ impl Host {
             }
             InputEvent::Move(x, y) => {
                 let (fx, fy) = (x as f32, y as f32);
+                let pan_cursor = self.photo_pan.is_some() || self.photo_pan_affordance_at(fx, fy);
+                self.set_pan_cursor(pan_cursor);
                 if self.photo_pan.is_some() {
                     self.on_photo_pan_move(fx, fy)
                 } else if self.gallery.drag.is_some() || self.drag.is_some() {
@@ -1577,27 +1687,49 @@ impl Host {
                 if self.drag.is_some() || self.gallery.drag.is_some() || self.photo_pan.is_some() {
                     return Ok(());
                 }
+                self.gallery_press = None;
                 if self.gallery.open {
                     if self.in_gallery_panel(fx, fy) {
+                        self.gallery_press = Some(GalleryPress::Panel);
                         return self.on_gallery_down(fx, fy);
                     }
                     if self.view_at(fx, fy).is_some() {
-                        // Existing widgets can be rearranged while the library is open.
+                        // Existing widgets can be rearranged while the library is open. Badge
+                        // clicks on a widget never count as outside clicks.
                         return self.on_widget_down(fx, fy);
                     }
-                    // Clicking empty desktop leaves edit mode.
-                    return self.on_gallery_down(fx, fy);
+                    // Clicking empty desktop leaves edit mode on release, only when the press also
+                    // started on empty desktop.
+                    self.gallery_press = Some(GalleryPress::Outside);
+                    return Ok(());
                 }
                 self.on_widget_down(fx, fy)
             }
             InputEvent::LUp(x, y) => {
                 let (fx, fy) = (x as f32, y as f32);
+                let press = self.gallery_press.take();
                 if self.photo_pan.is_some() {
                     self.on_photo_pan_up()
                 } else if self.gallery.drag.is_some() {
                     self.on_gallery_up(fx, fy)
                 } else if self.drag.is_some() {
                     self.on_widget_up(fx, fy)
+                } else if self.gallery.open {
+                    let panel = self.gallery.panel_rect;
+                    let scale = self.display.scale;
+                    let lx = (fx - panel.x) / scale;
+                    let ly = (fy - panel.y) / scale;
+                    let hit = gallery_view::hit_gallery(lx, ly);
+                    let close = match press {
+                        Some(GalleryPress::Panel) => matches!(hit, GalleryHit::Close),
+                        Some(GalleryPress::Outside) => matches!(hit, GalleryHit::Outside),
+                        None => false,
+                    };
+                    if close {
+                        self.close_gallery()
+                    } else {
+                        Ok(())
+                    }
                 } else {
                     Ok(())
                 }
@@ -1611,6 +1743,7 @@ impl Host {
                     Ok(())
                 }
             }
+            InputEvent::Wheel(x, y, delta) => self.on_wheel(x as f32, y as f32, delta),
         }
     }
 
@@ -1628,21 +1761,12 @@ impl Host {
         if !minute_changed && !battery_changed {
             return Ok(());
         }
-        if day_changed {
-            let now = self.now;
-            for view in &mut self.views {
-                if view.kind == WidgetKind::Photos && view.photo_path.is_none() {
-                    refresh_view_photo(view, &None, now);
-                }
-            }
-        }
         for view in &self.views {
             let repaint = match view.kind {
                 WidgetKind::Clock => minute_changed,
                 WidgetKind::Calendar => minute_changed && day_changed,
                 WidgetKind::Battery => battery_changed,
-                WidgetKind::Photos => day_changed,
-                WidgetKind::Weather | WidgetKind::NowPlaying => false,
+                WidgetKind::Weather | WidgetKind::NowPlaying | WidgetKind::Photos => false,
             };
             if repaint {
                 self.paint_view(view)?;
@@ -1672,6 +1796,54 @@ impl Host {
         Ok(())
     }
 
+    /// Advances the classic player's visualizer spring toward a new live band snapshot, matching
+    /// Bloom's Framer spring (stiffness 600, damping 30, mass 0.5) so bars feel fluid rather than
+    /// jumping with every audio frame.
+    fn advance_visualizer(&mut self, target: [f32; 5]) -> Result<(), String> {
+        let clamped = target.map(|value| {
+            if value.is_finite() {
+                value.clamp(0.18, 1.0)
+            } else {
+                0.18
+            }
+        });
+        let now = Instant::now();
+        let dt = self
+            .visualizer_at
+            .map(|last| (now - last).as_secs_f32().clamp(0.0, 0.05))
+            .unwrap_or(0.0);
+        self.visualizer_at = Some(now);
+        self.visualizer_target = clamped;
+        let (stiffness, damping, mass) = (600.0_f32, 30.0_f32, 0.5_f32);
+        let steps = ((dt / (1.0 / 240.0)).ceil() as usize).clamp(1, 24);
+        let h = dt / steps as f32;
+        let before = self.visualizer;
+        for (index, goal) in clamped.into_iter().enumerate() {
+            let mut x = self.visualizer[index];
+            let mut v = self.visualizer_velocity[index];
+            for _ in 0..steps {
+                let accel = (-stiffness * (x - goal) - damping * v) / mass;
+                v += accel * h;
+                x += v * h;
+            }
+            self.visualizer[index] = x.clamp(0.10, 1.15);
+            self.visualizer_velocity[index] = v;
+        }
+        let changed = before
+            .iter()
+            .zip(self.visualizer.iter())
+            .any(|(old, new)| (old - new).abs() > 0.0005);
+        if changed && self.media.has_media && self.media.playing {
+            for index in 0..self.views.len() {
+                if self.views[index].kind == WidgetKind::NowPlaying {
+                    let view = &self.views[index];
+                    self.paint_view(view)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Handles one queued command. Returns `Ok(true)` when the host should exit.
     fn apply_command(&mut self, command: Command) -> Result<bool, String> {
         match command {
@@ -1688,6 +1860,7 @@ impl Host {
                         let _ = ReleaseCapture();
                     }
                 }
+                self.gallery_press = None;
                 self.layout = sanitized;
                 self.resolve_layout_overlaps();
                 self.sync_views()?;
@@ -1702,6 +1875,13 @@ impl Host {
             Command::SetMedia(media) => {
                 if self.media != media {
                     self.media = media;
+                    if !self.media.has_media || !self.media.playing {
+                        // Pause/stop collapses the bars; restart the spring cleanly on resume.
+                        self.visualizer = [0.18; 5];
+                        self.visualizer_target = [0.18; 5];
+                        self.visualizer_velocity = [0.0; 5];
+                        self.visualizer_at = None;
+                    }
                     let source_key = self
                         .media
                         .image_source()
@@ -1727,6 +1907,27 @@ impl Host {
                         self.media_image_cover = cover;
                         self.media_image_key = source_key;
                     }
+                    for index in 0..self.views.len() {
+                        if self.views[index].kind == WidgetKind::NowPlaying {
+                            let view = &self.views[index];
+                            self.paint_view(view)?;
+                        }
+                    }
+                }
+                Ok(false)
+            }
+            Command::SetVisualizer(bands) => {
+                self.advance_visualizer(bands)?;
+                Ok(false)
+            }
+            Command::SetVolume(volume) => {
+                let volume = if volume.is_finite() {
+                    volume.clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                if (self.volume - volume).abs() > 0.001 {
+                    self.volume = volume;
                     for index in 0..self.views.len() {
                         if self.views[index].kind == WidgetKind::NowPlaying {
                             let view = &self.views[index];
@@ -1848,6 +2049,7 @@ fn run_inner(
     let shared = Arc::new(HostShared {
         queue: Mutex::new(VecDeque::new()),
         gallery_open: gallery_shared.clone(),
+        pan_cursor: AtomicBool::new(false),
     });
     // Keep the Arc alive for the whole function; windows hold a raw pointer to it.
     let shared_ptr = Arc::as_ptr(&shared) as *const c_void;
@@ -1972,6 +2174,7 @@ fn run_inner(
             panel_rect: Rect::default(),
             minimized_windows: Vec::new(),
         },
+        gallery_press: None,
         hover: None,
         edit_hover: None,
         drag: None,
@@ -1980,6 +2183,11 @@ fn run_inner(
         battery,
         battery_devices: Vec::new(),
         media: MediaData::default(),
+        visualizer: [0.18; 5],
+        visualizer_target: [0.18; 5],
+        visualizer_velocity: [0.0; 5],
+        visualizer_at: None,
+        volume: 0.5,
         media_image: None,
         media_image_key: None,
         media_image_cover: false,

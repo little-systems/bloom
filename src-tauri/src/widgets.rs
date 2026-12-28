@@ -13,13 +13,13 @@
 //! The future all-Rust shell links `bloom-widgets` directly and deletes this module.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Mutex, OnceLock};
 
 use bloom_widgets::{
-    BudsLevels, DeviceBattery, MediaAction, MediaData, WidgetEvent, WidgetLayout, WidgetSettings,
-    WidgetsHandle, WidgetsStatus, ENABLED_KEY, LAYOUT_KEY,
+    BudsLevels, DeviceBattery, MediaAction, MediaData, WidgetEvent, WidgetKind, WidgetLayout,
+    WidgetSettings, WidgetsHandle, WidgetsStatus, ENABLED_KEY, LAYOUT_KEY,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -29,6 +29,8 @@ static SYNC_LOCK: Mutex<()> = Mutex::new(());
 static HOST: OnceLock<Mutex<Option<WidgetsHandle>>> = OnceLock::new();
 static PERSIST_TX: OnceLock<Sender<WidgetLayout>> = OnceLock::new();
 static LATEST_MEDIA: OnceLock<Mutex<MediaData>> = OnceLock::new();
+static LATEST_VOLUME: OnceLock<Mutex<f32>> = OnceLock::new();
+static VOLUME_SEEN: AtomicBool = AtomicBool::new(false);
 static LATEST_DEVICES: OnceLock<Mutex<Vec<DeviceBattery>>> = OnceLock::new();
 static MEDIA_ICONS: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
 static MEDIA_ICONS_PENDING: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
@@ -65,10 +67,56 @@ fn latest_media() -> MediaData {
         .unwrap_or_default()
 }
 
+/// Reads only the playback flag without cloning the (potentially large) artwork data URLs.
+fn media_is_playing() -> bool {
+    latest_media_slot()
+        .lock()
+        .map(|media| media.playing)
+        .unwrap_or(false)
+}
+
 fn send_media_to_host(media: &MediaData) {
     if let Ok(slot) = host_slot().lock() {
         if let Some(handle) = slot.as_ref().filter(|handle| handle.is_running()) {
             let _ = handle.send(bloom_widgets::Command::SetMedia(media.clone()));
+        }
+    }
+}
+
+fn latest_volume_slot() -> &'static Mutex<f32> {
+    LATEST_VOLUME.get_or_init(|| Mutex::new(0.5))
+}
+
+fn latest_volume() -> f32 {
+    if !VOLUME_SEEN.load(Ordering::Relaxed) {
+        return crate::state::CURRENT_VOLUME.load(Ordering::Relaxed) as f32 / 100.0;
+    }
+    latest_volume_slot().lock().map(|v| *v).unwrap_or(0.5)
+}
+
+fn send_volume_to_host(volume: f32) {
+    if let Ok(slot) = host_slot().lock() {
+        if let Some(handle) = slot.as_ref().filter(|handle| handle.is_running()) {
+            let _ = handle.send(bloom_widgets::Command::SetVolume(volume));
+        }
+    }
+}
+
+/// Forwards live audio band energies to a visible Now Playing widget while media is playing.
+fn send_visualizer_to_host(bands: [f32; 5]) {
+    if !media_is_playing() {
+        return;
+    }
+    if let Ok(slot) = host_slot().lock() {
+        if let Some(handle) = slot.as_ref().filter(|handle| handle.is_running()) {
+            let has_player = handle
+                .layout()
+                .widgets
+                .iter()
+                .any(|widget| widget.kind == WidgetKind::NowPlaying);
+            if has_player {
+                let _ = handle.send(bloom_widgets::Command::SetVisualizer(bands));
+            }
         }
     }
 }
@@ -149,6 +197,71 @@ fn ensure_media_source_icon(app: &AppHandle, aumid: &str) {
     });
 }
 
+/// Mirrors `src/devices/deviceArtFor.ts`: Bloom's existing device art key for a Bluetooth device
+/// so the Battery widget uses the same visuals as the Connected devices panel.
+fn device_art_key(kind: &str, form: Option<&str>, name: &str) -> &'static str {
+    let lower = name.to_ascii_lowercase();
+    let has = |needle: &str| lower.contains(needle);
+    match kind {
+        "audio" => {
+            if has("airpods max") {
+                return "headphones";
+            }
+            if has("airpods") || has("earpods") || has("freebuds") || has("stem") {
+                return "stem-buds";
+            }
+            let neckband = form == Some("neckband")
+                || has("neckband")
+                || has("neck band")
+                || has("bullets wireless")
+                || has("buds wireless")
+                || has("tone ")
+                || has("rockerz")
+                || has("wi-")
+                || has("hbs-")
+                || has("level u");
+            if neckband {
+                return "headphones";
+            }
+            let earbuds = form == Some("earbuds")
+                || has("buds")
+                || has("pods")
+                || has("earbuds")
+                || has("earphones")
+                || has("tws")
+                || has("in-ear")
+                || has("in ear")
+                || has("tone free");
+            if earbuds {
+                return "round-buds";
+            }
+            let speaker = form == Some("speaker")
+                || has("speaker")
+                || has("soundlink")
+                || has("flip")
+                || has("charge")
+                || has("clip")
+                || has("boom")
+                || has("soundcore")
+                || has("sound bar")
+                || has("soundbar")
+                || has("homepod")
+                || has("echo")
+                || has("nest");
+            if speaker {
+                return "speaker";
+            }
+            "headphones"
+        }
+        "phone" => "phone",
+        "gamepad" => "controller",
+        "mouse" => "mouse",
+        "keyboard" => "keyboard",
+        "wearable" => "watch",
+        _ => "device",
+    }
+}
+
 /// Refreshes the connected-device battery snapshot from Bloom's Bluetooth worker and pushes it to
 /// the native widget host when it changes.
 fn refresh_device_batteries(app: &AppHandle) {
@@ -170,23 +283,10 @@ fn refresh_device_batteries(app: &AppHandle) {
             if device.battery.is_none() && !has_buds {
                 continue;
             }
-            let kind = match device.kind {
-                "audio" => match device.form.unwrap_or("headphones") {
-                    "earbuds" => "earbuds",
-                    "speaker" => "speaker",
-                    _ => "headphones",
-                },
-                "mouse" => "mouse",
-                "keyboard" => "keyboard",
-                "gamepad" => "gamepad",
-                "phone" => "phone",
-                "wearable" => "watch",
-                "computer" => "computer",
-                _ => "other",
-            };
+            let art = device_art_key(device.kind, device.form, &device.name);
             entries.push(DeviceBattery {
                 name: device.name.clone(),
-                kind: kind.to_string(),
+                kind: art.to_string(),
                 level: device.battery,
                 charging: false,
                 buds: device_buds,
@@ -378,6 +478,7 @@ fn sync_from_settings(app: &AppHandle) {
                 }) {
                     Ok(handle) => {
                         let _ = handle.send(bloom_widgets::Command::SetMedia(latest_media()));
+                        let _ = handle.send(bloom_widgets::Command::SetVolume(latest_volume()));
                         let _ = handle
                             .send(bloom_widgets::Command::SetBatteryDevices(latest_devices()));
                         let saved_layout = handle.layout();
@@ -550,6 +651,57 @@ pub fn init(app: &AppHandle) {
                 .and_then(|value| value.get("key").and_then(Value::as_str).map(str::to_string));
             if key.as_deref().is_some_and(is_relevant_setting) {
                 sync_from_settings(&app_handle);
+            }
+        });
+    }
+    {
+        #[derive(Deserialize)]
+        struct VisualizerUpdate {
+            #[serde(default)]
+            frequencies: Vec<f32>,
+        }
+        let app_handle = app.clone();
+        let _ = app_handle.listen("audio-visualization", move |event| {
+            let Ok(update) = serde_json::from_str::<VisualizerUpdate>(event.payload()) else {
+                return;
+            };
+            let mut bands = [0.18_f32; 5];
+            for (slot, value) in bands.iter_mut().zip(update.frequencies.iter()) {
+                if value.is_finite() {
+                    *slot = value.clamp(0.18, 1.0);
+                }
+            }
+            send_visualizer_to_host(bands);
+        });
+    }
+    {
+        #[derive(Deserialize)]
+        struct VolumeUpdate {
+            #[serde(default)]
+            volume: f32,
+            #[serde(default)]
+            is_muted: bool,
+        }
+        let app_handle = app.clone();
+        let _ = app_handle.listen("volume-change", move |event| {
+            let Ok(update) = serde_json::from_str::<VolumeUpdate>(event.payload()) else {
+                return;
+            };
+            let volume = if update.is_muted {
+                0.0
+            } else if update.volume.is_finite() {
+                update.volume.clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let mut changed = false;
+            if let Ok(mut latest) = latest_volume_slot().lock() {
+                changed = (*latest - volume).abs() > 0.001;
+                *latest = volume;
+            }
+            VOLUME_SEEN.store(true, Ordering::Relaxed);
+            if changed {
+                send_volume_to_host(volume);
             }
         });
     }

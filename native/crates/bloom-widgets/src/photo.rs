@@ -1,8 +1,9 @@
-//! Image decoding for widgets: WIC decoding from files, memory and data URLs, the daily photo
-//! selection for the Photos widget, and the native file picker for choosing a custom photo.
+//! Image decoding for widgets: WIC decoding from files, memory and data URLs, embedded device-art
+//! renders for the Battery widget, and the native file picker for choosing a Photos image.
 
 use std::os::windows::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::sync::OnceLock;
 
 use base64::Engine as _;
 use windows::core::{w, PCWSTR};
@@ -16,8 +17,6 @@ use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH};
 
-use crate::calendar::LocalTime;
-
 /// Decoded premultiplied BGRA image, capped to a sensible widget size.
 #[derive(Clone)]
 pub struct ImageFrame {
@@ -25,51 +24,6 @@ pub struct ImageFrame {
     pub height: u32,
     /// Premultiplied BGRA pixels, `width * 4` bytes per row.
     pub pixels: Vec<u8>,
-}
-
-fn picture_dirs() -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    if let Some(profile) = std::env::var_os("USERPROFILE") {
-        let profile = PathBuf::from(profile);
-        dirs.push(profile.join("Pictures"));
-        dirs.push(profile.join("OneDrive").join("Pictures"));
-    }
-    if let Some(public) = std::env::var_os("PUBLIC") {
-        dirs.push(PathBuf::from(public).join("Pictures"));
-    }
-    dirs
-}
-
-fn is_image(path: &Path) -> bool {
-    let Some(ext) = path.extension().and_then(|ext| ext.to_str()) else {
-        return false;
-    };
-    matches!(
-        ext.to_ascii_lowercase().as_str(),
-        "jpg" | "jpeg" | "png" | "bmp"
-    )
-}
-
-fn collect_images(dir: &Path, depth: u8, out: &mut Vec<PathBuf>) {
-    if out.len() >= 300 {
-        return;
-    }
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        if out.len() >= 300 {
-            return;
-        }
-        let path = entry.path();
-        if path.is_dir() {
-            if depth > 0 {
-                collect_images(&path, depth - 1, out);
-            }
-        } else if is_image(&path) {
-            out.push(path);
-        }
-    }
 }
 
 unsafe fn frame_from_converter(
@@ -172,29 +126,50 @@ pub fn decode_data_url(url: &str, max_side: u32) -> Option<ImageFrame> {
     decode_bytes(&bytes, max_side)
 }
 
-/// Loads the photo for today's date from the user's Pictures folders; returns `None` when there
-/// are no readable images. Selection is deterministic per day, so no polling is required.
-pub fn todays_photo(now: &LocalTime) -> Option<ImageFrame> {
-    let mut files = Vec::new();
-    for dir in picture_dirs() {
-        collect_images(&dir, 1, &mut files);
+/// Decoded renders of Bloom's existing device art (pre-rendered from `src/devices/art.ts` and the
+/// earbud case geometry), embedded so the Battery widget can show the same device visuals as the
+/// notch/dock Connected devices panel without a WebView.
+pub fn device_art(kind: &str) -> Option<&'static ImageFrame> {
+    static STEM_BUDS: OnceLock<Option<ImageFrame>> = OnceLock::new();
+    static ROUND_BUDS: OnceLock<Option<ImageFrame>> = OnceLock::new();
+    static HEADPHONES: OnceLock<Option<ImageFrame>> = OnceLock::new();
+    static SPEAKER: OnceLock<Option<ImageFrame>> = OnceLock::new();
+    static PHONE: OnceLock<Option<ImageFrame>> = OnceLock::new();
+    static CONTROLLER: OnceLock<Option<ImageFrame>> = OnceLock::new();
+    static WATCH: OnceLock<Option<ImageFrame>> = OnceLock::new();
+    static MOUSE: OnceLock<Option<ImageFrame>> = OnceLock::new();
+    static KEYBOARD: OnceLock<Option<ImageFrame>> = OnceLock::new();
+    static DEVICE: OnceLock<Option<ImageFrame>> = OnceLock::new();
+    fn load(
+        bytes: &'static [u8],
+        slot: &'static OnceLock<Option<ImageFrame>>,
+    ) -> Option<&'static ImageFrame> {
+        slot.get_or_init(|| decode_bytes(bytes, 128)).as_ref()
     }
-    files.sort();
-    files.dedup();
-    if files.is_empty() {
-        return None;
+    match kind {
+        "stem-buds" => load(
+            include_bytes!("../assets/devices/stem-buds.png"),
+            &STEM_BUDS,
+        ),
+        "round-buds" => load(
+            include_bytes!("../assets/devices/round-buds.png"),
+            &ROUND_BUDS,
+        ),
+        "headphones" => load(
+            include_bytes!("../assets/devices/headphones.png"),
+            &HEADPHONES,
+        ),
+        "speaker" => load(include_bytes!("../assets/devices/speaker.png"), &SPEAKER),
+        "phone" => load(include_bytes!("../assets/devices/phone.png"), &PHONE),
+        "controller" => load(
+            include_bytes!("../assets/devices/controller.png"),
+            &CONTROLLER,
+        ),
+        "watch" | "wearable" => load(include_bytes!("../assets/devices/watch.png"), &WATCH),
+        "mouse" => load(include_bytes!("../assets/devices/mouse.png"), &MOUSE),
+        "keyboard" => load(include_bytes!("../assets/devices/keyboard.png"), &KEYBOARD),
+        _ => load(include_bytes!("../assets/devices/device.png"), &DEVICE),
     }
-    let ordinal = (now.year.max(0) as usize)
-        .wrapping_mul(372)
-        .wrapping_add(now.month as usize * 31)
-        .wrapping_add(now.day as usize);
-    let start = ordinal % files.len();
-    for offset in 0..files.len().min(6) {
-        if let Some(frame) = decode_file(&files[(start + offset) % files.len()], 1024) {
-            return Some(frame);
-        }
-    }
-    None
 }
 
 /// Native file picker for choosing a Photos widget image. Returns the absolute path, or `None`

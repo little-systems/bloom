@@ -48,6 +48,10 @@ pub enum Command {
     SetSettings(WidgetSettings),
     /// Update the Now Playing snapshot from the shell's media worker.
     SetMedia(MediaData),
+    /// Update the five live visualizer bands (`0.18..=1.0`) from the shell's audio worker.
+    SetVisualizer([f32; 5]),
+    /// Update the system output volume (`0.0..=1.0`, muted = 0) shown in the classic player.
+    SetVolume(f32),
     /// Update the list of connected devices' battery levels from the shell's Bluetooth worker.
     SetBatteryDevices(Vec<DeviceBattery>),
     /// Raise the native gallery so the user can drag a widget onto the desktop.

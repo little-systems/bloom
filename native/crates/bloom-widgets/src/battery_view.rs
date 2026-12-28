@@ -2,13 +2,21 @@
 //! macOS's Batteries widget: circular gauges with a device glyph in the centre (2×2 on the square,
 //! a row of four on the tile), green rings (red when low) and quiet empty slots.
 
-use windows::Win32::Graphics::Direct2D::ID2D1DeviceContext;
+use windows::Win32::Graphics::Direct2D::Common::{
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U,
+};
+use windows::Win32::Graphics::Direct2D::{
+    ID2D1DeviceContext, D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1,
+    D2D1_INTERPOLATION_MODE_LINEAR,
+};
 use windows::Win32::Graphics::DirectWrite::IDWriteFactory;
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 
 use crate::devices::DeviceBattery;
 use crate::gfx::Gfx;
 use crate::layout::WidgetSize;
 use crate::paint::{fill_circle, fill_round, line, stroke_arc, stroke_ring, stroke_round, Color};
+use crate::photo::{self, ImageFrame};
 use crate::settings::WidgetSettings;
 use crate::theme::Palette;
 
@@ -113,7 +121,17 @@ fn paint_device_glyph(
     match kind {
         "pc" => {
             // Laptop: screen + base.
-            stroke_round(dc, cx - s * 0.50, cy - s * 0.42, s, s * 0.66, 2.4, 1.9, ink);
+            let stroke = (s * 0.085).max(1.5);
+            stroke_round(
+                dc,
+                cx - s * 0.50,
+                cy - s * 0.40,
+                s,
+                s * 0.64,
+                s * 0.11,
+                stroke,
+                ink,
+            );
             line(
                 dc,
                 gfx,
@@ -121,7 +139,7 @@ fn paint_device_glyph(
                 cy + s * 0.42,
                 cx + s * 0.66,
                 cy + s * 0.42,
-                2.0,
+                stroke,
                 ink,
             );
         }
@@ -291,8 +309,8 @@ fn paint_device_glyph(
             );
         }
         _ => {
-            stroke_ring(dc, gfx, cx, cy, s * 0.34, 2.0, ink);
-            fill_circle(dc, cx, cy, s * 0.10, ink);
+            stroke_ring(dc, gfx, cx, cy, s * 0.46, 2.0, ink);
+            fill_circle(dc, cx, cy, s * 0.14, ink);
         }
     }
 }
@@ -310,6 +328,61 @@ fn slot_from_device(device: &DeviceBattery) -> Option<Slot> {
         level,
         charging: device.charging,
     })
+}
+
+/// Draws one of Bloom's embedded device-art renders centred in a `box` square.
+fn paint_device_art(
+    dc: &ID2D1DeviceContext,
+    frame: &ImageFrame,
+    cx: f32,
+    cy: f32,
+    box_size: f32,
+) -> bool {
+    let props = D2D1_BITMAP_PROPERTIES1 {
+        pixelFormat: D2D1_PIXEL_FORMAT {
+            format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+        },
+        dpiX: 96.0,
+        dpiY: 96.0,
+        bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
+        colorContext: core::mem::ManuallyDrop::new(None),
+    };
+    unsafe {
+        let Ok(bitmap) = dc.CreateBitmap(
+            D2D_SIZE_U {
+                width: frame.width,
+                height: frame.height,
+            },
+            Some(frame.pixels.as_ptr() as *const core::ffi::c_void),
+            frame.width * 4,
+            &props,
+        ) else {
+            return false;
+        };
+        let half = box_size / 2.0;
+        let dest = D2D_RECT_F {
+            left: cx - half,
+            top: cy - half,
+            right: cx + half,
+            bottom: cy + half,
+        };
+        let src = D2D_RECT_F {
+            left: 0.0,
+            top: 0.0,
+            right: frame.width as f32,
+            bottom: frame.height as f32,
+        };
+        dc.DrawBitmap(
+            &bitmap,
+            Some(&dest),
+            1.0,
+            D2D1_INTERPOLATION_MODE_LINEAR,
+            Some(&src),
+            None,
+        );
+    }
+    true
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -338,6 +411,18 @@ fn paint_slot(
                 track,
                 ring_color(slot.level, slot.charging),
             );
+            let inner_diameter = (r - stroke / 2.0) * 2.0;
+            let outer_diameter = inner_diameter + stroke * 2.0;
+            if slot.kind != "pc" && slot.kind != "device" {
+                if let Some(frame) = photo::device_art(&slot.kind) {
+                    // Bloom's connected-device art has different built-in bounds per device; a
+                    // box just over half the ring keeps every visual at a similar weight inside
+                    // the circle instead of filling it or looking tiny.
+                    if paint_device_art(dc, frame, cx, cy, outer_diameter * 0.55) {
+                        return;
+                    }
+                }
+            }
             paint_device_glyph(dc, gfx, &slot.kind, cx, cy, glyph_size, palette);
         }
         None => {
@@ -372,20 +457,26 @@ pub fn paint_battery(
     }
     match size {
         WidgetSize::Square => {
-            let centers = [(62.0, 62.0), (138.0, 62.0), (62.0, 138.0), (138.0, 138.0)];
+            // 2×2 macOS-style ring grid: ~31% of the card per ring, with matching ring strokes.
+            let centers = [(59.0, 59.0), (141.0, 59.0), (59.0, 141.0), (141.0, 141.0)];
+            let (r, stroke) = (28.0, 6.0);
+            let glyph = (2.0 * r + stroke) * 0.33;
             for (index, (cx, cy)) in centers.into_iter().enumerate() {
-                paint_slot(dc, gfx, slots.get(index), cx, cy, 29.0, 6.5, 22.0, palette);
+                paint_slot(dc, gfx, slots.get(index), cx, cy, r, stroke, glyph, palette);
             }
         }
         WidgetSize::Tile => {
+            // Four evenly spaced rings across the 412×200 tile (~34% of card height each).
             let centers = [
-                (72.0, 100.0),
-                (161.0, 100.0),
-                (250.0, 100.0),
-                (339.0, 100.0),
+                (62.0, 100.0),
+                (158.0, 100.0),
+                (254.0, 100.0),
+                (350.0, 100.0),
             ];
+            let (r, stroke) = (31.0, 6.5);
+            let glyph = (2.0 * r + stroke) * 0.33;
             for (index, (cx, cy)) in centers.into_iter().enumerate() {
-                paint_slot(dc, gfx, slots.get(index), cx, cy, 34.0, 7.5, 26.0, palette);
+                paint_slot(dc, gfx, slots.get(index), cx, cy, r, stroke, glyph, palette);
             }
         }
     }

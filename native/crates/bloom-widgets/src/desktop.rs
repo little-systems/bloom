@@ -4,6 +4,7 @@ use std::ffi::c_void;
 
 use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Graphics::Gdi::{
     CombineRgn, CreateRectRgn, DeleteObject, GetMonitorInfoW, MonitorFromPoint, SetWindowRgn,
     MONITORINFO, MONITOR_DEFAULTTOPRIMARY, RGN_OR,
@@ -11,11 +12,11 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetShellWindow, GetWindow,
-    GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic,
-    IsWindow, IsWindowVisible, LoadCursorW, RegisterClassExW, SetWindowLongPtrW, SetWindowPos,
-    ShowWindow, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, GWL_EXSTYLE, GW_HWNDPREV, HWND_NOTOPMOST,
-    HWND_TOP, HWND_TOPMOST, IDC_ARROW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
-    SW_MINIMIZE, SW_RESTORE, WNDCLASSEXW, WNDPROC, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, IsIconic, IsWindow, IsWindowVisible,
+    LoadCursorW, RegisterClassExW, SetWindowLongPtrW, SetWindowPos, ShowWindow, CS_HREDRAW,
+    CS_VREDRAW, GWLP_USERDATA, GWL_EXSTYLE, GW_HWNDPREV, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST,
+    IDC_ARROW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SW_MINIMIZE, SW_RESTORE,
+    WNDCLASSEXW, WNDPROC, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 
 use crate::geometry::{DisplayMetrics, Rect};
@@ -216,7 +217,6 @@ pub fn load_window_pointer(hwnd: HWND) -> *const c_void {
 
 struct EditModeScan {
     handles: Vec<isize>,
-    own_pid: u32,
     shell: HWND,
 }
 
@@ -225,9 +225,19 @@ unsafe extern "system" fn minimize_normal_window(hwnd: HWND, lparam: LPARAM) -> 
     if hwnd == scan.shell || !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
         return BOOL(1);
     }
-    let mut pid = 0u32;
-    GetWindowThreadProcessId(hwnd, Some(&mut pid));
-    if pid == scan.own_pid {
+    // Skip DWM-cloaked windows: suspended UWP apps (including Settings after closing its window),
+    // windows on other virtual desktops, and cloaked shell helpers. Minimizing and restoring
+    // those would pop previously closed apps back onto the desktop when edit mode ends.
+    let mut cloaked = 0u32;
+    if DwmGetWindowAttribute(
+        hwnd,
+        DWMWA_CLOAKED,
+        &mut cloaked as *mut u32 as *mut c_void,
+        std::mem::size_of::<u32>() as u32,
+    )
+    .is_ok()
+        && cloaked != 0
+    {
         return BOOL(1);
     }
     let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
@@ -269,7 +279,6 @@ unsafe extern "system" fn minimize_normal_window(hwnd: HWND, lparam: LPARAM) -> 
 pub fn minimize_windows_for_edit_mode() -> Vec<isize> {
     let mut scan = EditModeScan {
         handles: Vec::new(),
-        own_pid: std::process::id(),
         shell: unsafe { GetShellWindow() },
     };
     unsafe {

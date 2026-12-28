@@ -132,12 +132,15 @@ pub struct WidgetInstance {
     pub size: WidgetSize,
     pub display: String,
     pub placement: Placement,
-    /// Custom image path for Photos widgets (`None` = today's photo from Pictures).
+    /// Custom image path for Photos widgets (`None` = empty placeholder until the user picks one).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub photo: Option<String>,
-    /// Visible crop position for Photos widgets in `0.0..=1.0` (0 = left/top, 0.5 = centre).
+    /// Visible crop centre for Photos widgets in `0.0..=1.0` (0 = left/top, 0.5 = centre).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub photo_focus: Option<[f32; 2]>,
+    /// Crop zoom for Photos widgets (`1.0` = fill the card, up to `4.0` = zoomed into a section).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub photo_zoom: Option<f32>,
 }
 
 impl WidgetInstance {
@@ -155,6 +158,7 @@ impl WidgetInstance {
             placement: placement.normalized(),
             photo: None,
             photo_focus: None,
+            photo_zoom: None,
         }
     }
 }
@@ -283,6 +287,12 @@ impl WidgetLayout {
                     (x.is_finite() && y.is_finite())
                         .then_some([x.clamp(0.0, 1.0), y.clamp(0.0, 1.0)])
                 });
+            let photo_zoom = obj
+                .get("photoZoom")
+                .and_then(Value::as_f64)
+                .map(|zoom| zoom as f32)
+                .filter(|zoom| zoom.is_finite())
+                .map(|zoom| zoom.clamp(1.0, 4.0));
             layout.widgets.push(WidgetInstance {
                 id,
                 kind,
@@ -291,6 +301,7 @@ impl WidgetLayout {
                 placement: placement.normalized(),
                 photo,
                 photo_focus,
+                photo_zoom,
             });
         }
         layout
@@ -348,13 +359,14 @@ impl WidgetLayout {
         if let Some(widget) = self.widgets.iter_mut().find(|widget| widget.id == id) {
             widget.photo = photo;
             widget.photo_focus = None;
+            widget.photo_zoom = None;
             true
         } else {
             false
         }
     }
 
-    /// Stores the visible crop focus (`0.0..=1.0` on both axes; 0.5 is centre).
+    /// Stores the visible crop centre (`0.0..=1.0` on both axes; 0.5 is centre).
     pub fn set_photo_focus(&mut self, id: &str, focus: [f32; 2]) -> bool {
         if let Some(widget) = self.widgets.iter_mut().find(|widget| widget.id == id) {
             let clamp = |value: f32| {
@@ -365,6 +377,20 @@ impl WidgetLayout {
                 }
             };
             widget.photo_focus = Some([clamp(focus[0]), clamp(focus[1])]);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Stores the crop zoom (`1.0` cover .. `4.0` zoomed in).
+    pub fn set_photo_zoom(&mut self, id: &str, zoom: f32) -> bool {
+        if let Some(widget) = self.widgets.iter_mut().find(|widget| widget.id == id) {
+            widget.photo_zoom = Some(if zoom.is_finite() {
+                zoom.clamp(1.0, 4.0)
+            } else {
+                1.0
+            });
             true
         } else {
             false
@@ -450,16 +476,31 @@ mod tests {
         );
         assert!(layout.set_photo(&id, Some("C:\\Pictures\\holiday.jpg".into())));
         assert!(layout.set_photo_focus(&id, [0.25, 0.75]));
+        assert!(layout.set_photo_zoom(&id, 2.5));
         let parsed = WidgetLayout::parse(Some(&layout.to_json()));
         assert_eq!(parsed, layout);
         let widget = &parsed.widgets[0];
         assert_eq!(widget.photo.as_deref(), Some("C:\\Pictures\\holiday.jpg"));
         assert_eq!(widget.photo_focus, Some([0.25, 0.75]));
-        // Clearing the photo returns to the daily auto photo and re-centres the crop.
+        assert_eq!(widget.photo_zoom, Some(2.5));
+        // Clearing the photo returns to the empty placeholder and re-centres the crop.
         let mut cleared = layout.clone();
         assert!(cleared.set_photo(&id, None));
         assert_eq!(cleared.widgets[0].photo, None);
         assert_eq!(cleared.widgets[0].photo_focus, None);
+        assert_eq!(cleared.widgets[0].photo_zoom, None);
+    }
+
+    #[test]
+    fn photo_zoom_is_clamped_when_parsed() {
+        let raw = r#"{"version":1,"widgets":[{"id":"p","kind":"photos","size":"square","placement":{"mode":"floating","x":0.1,"y":0.2},"photoZoom":9.0}]}"#;
+        let parsed = WidgetLayout::parse(Some(raw));
+        assert_eq!(parsed.widgets[0].photo_zoom, Some(4.0));
+        let raw = r#"{"version":1,"widgets":[{"id":"p","kind":"photos","size":"square","placement":{"mode":"floating","x":0.1,"y":0.2},"photoZoom":0.2}]}"#;
+        assert_eq!(
+            WidgetLayout::parse(Some(raw)).widgets[0].photo_zoom,
+            Some(1.0)
+        );
     }
 
     #[test]

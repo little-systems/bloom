@@ -18,8 +18,15 @@ use crate::photo::ImageFrame;
 use crate::settings::WidgetSettings;
 use crate::theme::Palette;
 
-/// Source crop rectangle `(x, y, w, h)` in image pixels for a cover-fit at `focus` (0..=1).
-pub fn cover_crop(frame: &ImageFrame, w: f32, h: f32, focus: [f32; 2]) -> (f32, f32, f32, f32) {
+/// Source crop rectangle `(x, y, w, h)` in image pixels for a cover-fit at `focus` (0..=1) and
+/// `zoom` (1 = cover the card, higher values crop a smaller section around the focus).
+pub fn cover_crop(
+    frame: &ImageFrame,
+    w: f32,
+    h: f32,
+    focus: [f32; 2],
+    zoom: f32,
+) -> (f32, f32, f32, f32) {
     let iw = frame.width as f32;
     let ih = frame.height as f32;
     let dest_aspect = w / h;
@@ -29,6 +36,9 @@ pub fn cover_crop(frame: &ImageFrame, w: f32, h: f32, focus: [f32; 2]) -> (f32, 
     } else {
         (iw, iw / dest_aspect)
     };
+    let zoom = zoom.clamp(1.0, 4.0);
+    let sw = (sw / zoom).max(1.0);
+    let sh = (sh / zoom).max(1.0);
     let x_range = (iw - sw).max(0.0);
     let y_range = (ih - sh).max(0.0);
     let sx = focus[0].clamp(0.0, 1.0) * x_range;
@@ -113,12 +123,12 @@ fn paint_placeholder(
     text(
         dc,
         dw,
-        "Add photos to your Pictures folder",
+        "Pick a photo in Widget Library",
         20.0,
         hint_y,
         box_w,
         20.0,
-        10.5,
+        9.5,
         400,
         palette.muted(),
         Align::Center,
@@ -134,6 +144,7 @@ pub fn paint_photos(
     settings: &WidgetSettings,
     photo: Option<&ImageFrame>,
     focus: [f32; 2],
+    zoom: f32,
 ) {
     let palette = Palette::from_settings(settings);
     let (w, h) = match size {
@@ -167,7 +178,7 @@ pub fn paint_photos(
             paint_placeholder(dc, dw, gfx, size, palette);
             return;
         };
-        let (sx, sy, sw, sh) = cover_crop(photo, w, h, focus);
+        let (sx, sy, sw, sh) = cover_crop(photo, w, h, focus, zoom);
         let dest = D2D_RECT_F {
             left: 0.0,
             top: 0.0,

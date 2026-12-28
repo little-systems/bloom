@@ -1,5 +1,5 @@
-//! Now Playing widget painter: a compact version of Bloom's media player — album art (or source app
-//! icon fallback), title/artist, equalizer bars, SF-style transport controls and a progress row.
+//! Now Playing widget painter: Bloom's classic expanded media player — album art at left, track
+//! title/artist with a live five-bar visualizer, transport controls and the system-volume row.
 
 use windows::core::Interface;
 use windows::Win32::Graphics::Direct2D::Common::{
@@ -16,73 +16,120 @@ use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::gfx::Gfx;
 use crate::layout::WidgetSize;
-use crate::media::{format_time_ms, MediaAction, MediaData};
+use crate::media::{MediaAction, MediaData};
 use crate::paint::{
-    fill_circle, fill_round, fill_rounded_polygon, stroke_ring, stroke_round, text, Align,
+    fill_circle, fill_round, fill_rounded_polygon, stroke_round, text, text_fade, Align,
 };
 use crate::photo::ImageFrame;
 use crate::settings::WidgetSettings;
 use crate::theme::Palette;
 
-struct MediaLayout {
+struct VolumeRow {
+    low: (f32, f32, f32),
+    high: (f32, f32, f32),
+    track: (f32, f32, f32, f32),
+}
+
+struct EmptyText {
     art: (f32, f32, f32, f32),
     art_radius: f32,
     title: (f32, f32, f32, f32),
     title_size: f32,
     artist: (f32, f32, f32, f32),
     artist_size: f32,
-    eq: Option<(f32, f32)>,
+    centered: bool,
+}
+
+struct Layout {
+    art: (f32, f32, f32, f32),
+    art_radius: f32,
+    title: (f32, f32, f32, f32),
+    title_size: f32,
+    title_fade: f32,
+    artist: (f32, f32, f32, f32),
+    artist_size: f32,
+    /// `(x, cy, height, bar scale)` for the five-bar visualizer.
+    eq: (f32, f32, f32, f32),
     controls_y: f32,
     prev_cx: f32,
     play_cx: f32,
     next_cx: f32,
     skip_w: f32,
     play_h: f32,
-    progress: Option<(f32, f32, f32)>, // x, y, w
-    time_y: f32,
-    time_size: f32,
-    empty_centered: bool,
+    volume: VolumeRow,
+    hit_radius: f32,
+    empty: EmptyText,
 }
 
-fn layout_for(size: WidgetSize) -> MediaLayout {
+fn layout_for(size: WidgetSize) -> Layout {
     match size {
-        WidgetSize::Square => MediaLayout {
-            art: (16.0, 16.0, 66.0, 66.0),
-            art_radius: 14.0,
-            title: (94.0, 14.0, 90.0, 32.0),
+        WidgetSize::Tile => {
+            // Bloom's classic expanded player is a 316×120 content box (96px art, 22px gap,
+            // 198px controls column, ~10px vertical padding). The 412×200 widget is taller than
+            // that aspect, so the art and column fill the card height (24px top/bottom padding)
+            // while keeping the classic column/control/volume proportions.
+            Layout {
+                art: (22.0, 24.0, 152.0, 152.0),
+                art_radius: 19.0,
+                title: (196.0, 22.0, 160.0, 26.0),
+                title_size: 16.0,
+                title_fade: 12.0,
+                artist: (196.0, 49.0, 160.0, 18.0),
+                artist_size: 13.0,
+                eq: (365.0, 35.0, 18.0, 1.0),
+                controls_y: 114.0,
+                prev_cx: 223.0,
+                play_cx: 293.0,
+                next_cx: 363.0,
+                skip_w: 36.0,
+                play_h: 30.0,
+                volume: VolumeRow {
+                    low: (203.0, 165.0, 14.0),
+                    high: (381.5, 165.0, 15.0),
+                    track: (215.0, 162.25, 153.0, 5.5),
+                },
+                hit_radius: 22.0,
+                empty: EmptyText {
+                    art: (22.0, 24.0, 152.0, 152.0),
+                    art_radius: 19.0,
+                    title: (196.0, 78.0, 194.0, 28.0),
+                    title_size: 17.0,
+                    artist: (196.0, 108.0, 194.0, 22.0),
+                    artist_size: 13.5,
+                    centered: false,
+                },
+            }
+        }
+        WidgetSize::Square => Layout {
+            art: (14.0, 16.0, 84.0, 84.0),
+            art_radius: 12.0,
+            title: (108.0, 16.0, 78.0, 22.0),
             title_size: 13.0,
-            artist: (94.0, 44.0, 90.0, 18.0),
+            title_fade: 8.0,
+            artist: (108.0, 38.0, 78.0, 16.0),
             artist_size: 10.5,
-            eq: None,
-            controls_y: 110.0,
-            prev_cx: 66.0,
+            eq: (108.0, 66.0, 15.0, 0.82),
+            controls_y: 128.0,
+            prev_cx: 64.0,
             play_cx: 100.0,
-            next_cx: 134.0,
-            skip_w: 22.0,
-            play_h: 18.0,
-            progress: Some((16.0, 142.0, 168.0)),
-            time_y: 149.0,
-            time_size: 9.0,
-            empty_centered: true,
-        },
-        WidgetSize::Tile => MediaLayout {
-            art: (24.0, 46.0, 108.0, 108.0),
-            art_radius: 18.0,
-            title: (152.0, 26.0, 196.0, 34.0),
-            title_size: 20.0,
-            artist: (152.0, 60.0, 196.0, 20.0),
-            artist_size: 12.5,
-            eq: Some((355.0, 28.0)),
-            controls_y: 108.0,
-            prev_cx: 232.0,
-            play_cx: 270.0,
-            next_cx: 308.0,
-            skip_w: 27.0,
-            play_h: 22.0,
-            progress: Some((152.0, 146.0, 234.0)),
-            time_y: 153.0,
-            time_size: 9.5,
-            empty_centered: false,
+            next_cx: 136.0,
+            skip_w: 28.0,
+            play_h: 24.0,
+            volume: VolumeRow {
+                low: (22.0, 170.0, 12.0),
+                high: (177.0, 170.0, 13.0),
+                track: (33.0, 167.75, 131.0, 4.5),
+            },
+            hit_radius: 18.0,
+            empty: EmptyText {
+                art: (58.0, 26.0, 84.0, 84.0),
+                art_radius: 12.0,
+                title: (20.0, 120.0, 160.0, 24.0),
+                title_size: 14.5,
+                artist: (20.0, 145.0, 160.0, 20.0),
+                artist_size: 11.0,
+                centered: true,
+            },
         },
     }
 }
@@ -90,10 +137,11 @@ fn layout_for(size: WidgetSize) -> MediaLayout {
 /// Hit test in widget-local DIPs for the transport buttons.
 pub fn hit_media(size: WidgetSize, x: f32, y: f32) -> Option<MediaAction> {
     let l = layout_for(size);
+    let r2 = l.hit_radius * l.hit_radius;
     let hit = |cx: f32| {
         let dx = x - cx;
         let dy = y - l.controls_y;
-        dx * dx + dy * dy <= 16.0 * 16.0
+        dx * dx + dy * dy <= r2
     };
     if hit(l.play_cx) {
         Some(MediaAction::PlayPause)
@@ -184,6 +232,47 @@ unsafe fn draw_bitmap_in_rounded_box(
     dc.PopLayer();
 }
 
+/// SF Symbols `music.note` used by Bloom's classic album-art placeholder.
+fn paint_music_note(
+    dc: &ID2D1DeviceContext,
+    gfx: &Gfx,
+    cx: f32,
+    cy: f32,
+    size: f32,
+    color: crate::paint::Color,
+) {
+    let s = size;
+    fill_circle(dc, cx - s * 0.18, cy + s * 0.34, s * 0.25, color);
+    fill_round(
+        dc,
+        cx + s * 0.02,
+        cy - s * 0.46,
+        s * 0.14,
+        s * 0.82,
+        s * 0.07,
+        color,
+    );
+    let flag = [
+        Vector2 {
+            X: cx + s * 0.16,
+            Y: cy - s * 0.46,
+        },
+        Vector2 {
+            X: cx + s * 0.52,
+            Y: cy - s * 0.26,
+        },
+        Vector2 {
+            X: cx + s * 0.52,
+            Y: cy + s * 0.06,
+        },
+        Vector2 {
+            X: cx + s * 0.16,
+            Y: cy - s * 0.14,
+        },
+    ];
+    fill_rounded_polygon(dc, gfx, &flag, color, s * 0.04);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn paint_album_box(
     dc: &ID2D1DeviceContext,
@@ -197,12 +286,12 @@ fn paint_album_box(
     palette: Palette,
     active: bool,
 ) {
-    fill_round(dc, x, y, w, h, radius, palette.ink(0.065));
+    fill_round(dc, x, y, w, h, radius, palette.ink(0.06));
     if let Some((frame, cover)) = image {
         let iw = frame.width as f32;
         let ih = frame.height as f32;
         if cover {
-            let (sx, sy, sw, sh) = crate::photo_view::cover_crop(frame, w, h, [0.5, 0.5]);
+            let (sx, sy, sw, sh) = crate::photo_view::cover_crop(frame, w, h, [0.5, 0.5], 1.0);
             let dest = D2D_RECT_F {
                 left: x,
                 top: y,
@@ -242,29 +331,47 @@ fn paint_album_box(
             }
         }
     } else {
-        let (cx, cy) = (x + w / 2.0, y + h / 2.0);
-        let r = w.min(h) * 0.24;
-        let alpha = if active { 0.55 } else { 0.28 };
-        stroke_ring(dc, gfx, cx, cy, r, (r * 0.17).max(1.5), palette.ink(alpha));
-        stroke_ring(dc, gfx, cx, cy, r * 0.60, 1.2, palette.ink(alpha * 0.4));
-        fill_circle(dc, cx, cy, r * 0.17, palette.ink(alpha));
+        let alpha = if active { 0.55 } else { 0.34 };
+        paint_music_note(
+            dc,
+            gfx,
+            x + w / 2.0,
+            y + h / 2.0,
+            w.min(h) * 0.34,
+            palette.ink(alpha),
+        );
     }
     stroke_round(dc, x, y, w, h, radius, 1.0, palette.ink(0.10));
 }
 
-fn paint_equalizer(dc: &ID2D1DeviceContext, x: f32, y: f32, palette: Palette, playing: bool) {
-    // Five bars matching Bloom's compact media player visualizer silhouette.
-    let heights = [6.0, 12.0, 8.0, 16.0, 9.5];
-    let alpha = if playing { 0.82 } else { 0.26 };
-    for (index, height) in heights.into_iter().enumerate() {
-        let bx = x + index as f32 * 6.5;
+/// Bloom's `Visualizer`: five vertical bars (3×20 base, 2.5 gap) centre-aligned. While playing the
+/// shell forwards live `audio-visualization` band energies; paused bars collapse like Bloom's.
+fn paint_equalizer(
+    dc: &ID2D1DeviceContext,
+    eq: (f32, f32, f32, f32),
+    palette: Palette,
+    playing: bool,
+    bands: &[f32; 5],
+) {
+    let (x, cy, height, scale) = eq;
+    let bar_w = 3.0 * scale;
+    let gap = 2.5 * scale;
+    let values = if playing {
+        bands.map(|value| value.clamp(0.12, 1.15))
+    } else {
+        [0.10; 5]
+    };
+    let alpha = if playing { 0.95 } else { 0.5 };
+    for (index, value) in values.into_iter().enumerate() {
+        let h = (height * value).clamp(2.0 * scale, height * 1.15);
+        let bx = x + index as f32 * (bar_w + gap);
         fill_round(
             dc,
             bx,
-            y + (16.0 - height),
-            3.0,
-            height,
-            1.5,
+            cy - h / 2.0,
+            bar_w,
+            h,
+            bar_w / 2.0,
             palette.ink(alpha),
         );
     }
@@ -278,13 +385,13 @@ fn paint_skip_icon(
     cy: f32,
     width: f32,
     direction: f32,
-    palette: Palette,
+    color: crate::paint::Color,
 ) {
-    let color = palette.ink(0.92);
     let h = width * 0.52;
     let x = cx - width / 2.0;
     let half = width / 2.0;
     let (top, bottom) = (cy - h / 2.0, cy + h / 2.0);
+    let round = (width * 0.045).max(1.0);
     if direction < 0.0 {
         let tri = |x0: f32| {
             [
@@ -299,8 +406,8 @@ fn paint_skip_icon(
                 },
             ]
         };
-        fill_rounded_polygon(dc, gfx, &tri(x), color, 1.3);
-        fill_rounded_polygon(dc, gfx, &tri(x + half), color, 1.3);
+        fill_rounded_polygon(dc, gfx, &tri(x), color, round);
+        fill_rounded_polygon(dc, gfx, &tri(x + half), color, round);
     } else {
         let tri = |x0: f32| {
             [
@@ -312,8 +419,8 @@ fn paint_skip_icon(
                 },
             ]
         };
-        fill_rounded_polygon(dc, gfx, &tri(x), color, 1.3);
-        fill_rounded_polygon(dc, gfx, &tri(x + half), color, 1.3);
+        fill_rounded_polygon(dc, gfx, &tri(x), color, round);
+        fill_rounded_polygon(dc, gfx, &tri(x + half), color, round);
     }
 }
 
@@ -324,10 +431,9 @@ fn paint_play_icon(
     cx: f32,
     cy: f32,
     height: f32,
-    palette: Palette,
+    color: crate::paint::Color,
 ) {
-    let color = palette.ink(0.96);
-    let w = height * 0.98;
+    let w = height * 0.99;
     let left = cx - w * 0.44;
     let pts = [
         Vector2 {
@@ -347,13 +453,18 @@ fn paint_play_icon(
 }
 
 /// SF Symbols `pause.fill`: two rounded vertical bars.
-fn paint_pause_icon(dc: &ID2D1DeviceContext, cx: f32, cy: f32, height: f32, palette: Palette) {
-    let color = palette.ink(0.96);
+fn paint_pause_icon(
+    dc: &ID2D1DeviceContext,
+    cx: f32,
+    cy: f32,
+    height: f32,
+    color: crate::paint::Color,
+) {
     let bar_w = height * 0.29;
     let gap = height * 0.16;
     let total = bar_w * 2.0 + gap;
     let x = cx - total / 2.0;
-    let radius = (height * 0.08).max(1.2);
+    let radius = (height * 0.08).max(1.4);
     fill_round(
         dc,
         x,
@@ -374,6 +485,76 @@ fn paint_pause_icon(dc: &ID2D1DeviceContext, cx: f32, cy: f32, height: f32, pale
     );
 }
 
+/// SF Symbols `speaker.wave.1.fill` / `speaker.wave.3.fill`: speaker cone plus sound-wave arcs.
+#[allow(clippy::too_many_arguments)]
+fn paint_volume_icon(
+    dc: &ID2D1DeviceContext,
+    gfx: &Gfx,
+    cx: f32,
+    cy: f32,
+    size: f32,
+    waves: u8,
+    palette: Palette,
+) {
+    let ink = palette.ink(0.5);
+    let s = size;
+    fill_round(
+        dc,
+        cx - s * 0.46,
+        cy - s * 0.14,
+        s * 0.22,
+        s * 0.28,
+        1.0,
+        ink,
+    );
+    let cone = [
+        Vector2 {
+            X: cx - s * 0.26,
+            Y: cy - s * 0.14,
+        },
+        Vector2 {
+            X: cx - s * 0.02,
+            Y: cy - s * 0.38,
+        },
+        Vector2 {
+            X: cx - s * 0.02,
+            Y: cy + s * 0.38,
+        },
+        Vector2 {
+            X: cx - s * 0.26,
+            Y: cy + s * 0.14,
+        },
+    ];
+    fill_rounded_polygon(dc, gfx, &cone, ink, s * 0.04);
+    for index in 0..waves {
+        let r = s * (0.30 + 0.18 * index as f32);
+        crate::paint::stroke_arc(
+            dc,
+            gfx,
+            cx - s * 0.02,
+            cy,
+            r,
+            -48.0,
+            96.0,
+            (s * 0.10).max(1.2),
+            ink,
+        );
+    }
+}
+
+fn paint_volume_row(dc: &ID2D1DeviceContext, gfx: &Gfx, l: &Layout, palette: Palette, volume: f32) {
+    let (lx, ly, ls) = l.volume.low;
+    let (hx, hy, hs) = l.volume.high;
+    let (tx, ty, tw, th) = l.volume.track;
+    paint_volume_icon(dc, gfx, lx, ly, ls, 1, palette);
+    fill_round(dc, tx, ty, tw, th, th / 2.0, palette.ink(0.15));
+    let filled = tw * volume.clamp(0.0, 1.0);
+    if filled > 0.0 {
+        fill_round(dc, tx, ty, filled, th, th / 2.0, palette.ink(0.94));
+    }
+    paint_volume_icon(dc, gfx, hx, hy, hs, 3, palette);
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn paint_media(
     dc: &ID2D1DeviceContext,
@@ -384,6 +565,8 @@ pub fn paint_media(
     media: &MediaData,
     image: Option<&ImageFrame>,
     image_cover: bool,
+    bands: &[f32; 5],
+    volume: f32,
 ) {
     let palette = Palette::from_settings(settings);
     let l = layout_for(size);
@@ -392,86 +575,50 @@ pub fn paint_media(
     let image = image.map(|frame| (frame, image_cover));
 
     if !media.has_media {
+        let e = &l.empty;
         paint_album_box(
             dc,
             gfx,
-            l.art.0,
-            l.art.1,
-            l.art.2,
-            l.art.3,
-            l.art_radius,
+            e.art.0,
+            e.art.1,
+            e.art.2,
+            e.art.3,
+            e.art_radius,
             None,
             palette,
             false,
         );
-        if l.empty_centered {
-            text(
-                dc,
-                dw,
-                title,
-                16.0,
-                98.0,
-                168.0,
-                28.0,
-                12.5,
-                600,
-                palette.ink(0.72),
-                Align::Center,
-            );
-            text(
-                dc,
-                dw,
-                artist,
-                14.0,
-                122.0,
-                172.0,
-                20.0,
-                10.5,
-                400,
-                palette.muted(),
-                Align::Center,
-            );
+        let align = if e.centered {
+            Align::Center
         } else {
-            text(
-                dc,
-                dw,
-                "Now Playing",
-                l.title.0,
-                l.art.1 + 2.0,
-                l.title.2,
-                18.0,
-                11.0,
-                500,
-                palette.muted(),
-                Align::Left,
-            );
-            text(
-                dc,
-                dw,
-                title,
-                l.title.0 - 2.0,
-                l.art.1 + 22.0,
-                l.title.2 + 40.0,
-                36.0,
-                l.title_size,
-                600,
-                palette.ink(0.72),
-                Align::Left,
-            );
-            text(
-                dc,
-                dw,
-                artist,
-                l.artist.0,
-                l.art.1 + 60.0,
-                l.artist.2 + 40.0,
-                22.0,
-                l.artist_size,
-                400,
-                palette.muted(),
-                Align::Left,
-            );
-        }
+            Align::Left
+        };
+        text(
+            dc,
+            dw,
+            title,
+            e.title.0,
+            e.title.1,
+            e.title.2,
+            e.title.3,
+            e.title_size,
+            600,
+            palette.ink(0.72),
+            align,
+        );
+        text(
+            dc,
+            dw,
+            artist,
+            e.artist.0,
+            e.artist.1,
+            e.artist.2,
+            e.artist.3,
+            e.artist_size,
+            400,
+            palette.muted(),
+            align,
+        );
         return;
     }
 
@@ -487,7 +634,7 @@ pub fn paint_media(
         palette,
         true,
     );
-    text(
+    text_fade(
         dc,
         dw,
         title,
@@ -498,7 +645,7 @@ pub fn paint_media(
         l.title_size,
         600,
         palette.ink(0.96),
-        Align::Left,
+        l.title_fade,
     );
     if !artist.is_empty() {
         text(
@@ -515,56 +662,39 @@ pub fn paint_media(
             Align::Left,
         );
     }
-    if let Some((eq_x, eq_y)) = l.eq {
-        paint_equalizer(dc, eq_x, eq_y, palette, media.playing);
-    }
-    paint_skip_icon(dc, gfx, l.prev_cx, l.controls_y, l.skip_w, -1.0, palette);
-    if media.playing {
-        paint_pause_icon(dc, l.play_cx, l.controls_y, l.play_h, palette);
-    } else {
-        paint_play_icon(dc, gfx, l.play_cx, l.controls_y, l.play_h, palette);
-    }
-    paint_skip_icon(dc, gfx, l.next_cx, l.controls_y, l.skip_w, 1.0, palette);
+    paint_equalizer(dc, l.eq, palette, media.playing, bands);
 
-    if let (Some((bar_x, bar_y, bar_w)), Some(progress)) = (l.progress, media.progress()) {
-        fill_round(dc, bar_x, bar_y, bar_w, 4.0, 2.0, palette.ink(0.14));
-        let filled = (bar_w * progress).max(if progress > 0.0 { 4.0 } else { 0.0 });
-        if filled > 0.0 {
-            fill_round(dc, bar_x, bar_y, filled, 4.0, 2.0, palette.ink(0.88));
-        }
-        let elapsed = format_time_ms(media.position_ms);
-        let remaining = format_time_ms((media.duration_ms - media.position_ms).max(0));
-        let time_w = if l.empty_centered { 52.0 } else { 70.0 };
-        let (left_x, right_x) = if l.empty_centered {
-            (16.0, 184.0 - time_w)
-        } else {
-            (152.0, 386.0 - time_w)
-        };
-        text(
+    // Classic transport row: skip back / play-pause / skip forward, centred in the right column.
+    paint_skip_icon(
+        dc,
+        gfx,
+        l.prev_cx,
+        l.controls_y,
+        l.skip_w,
+        -1.0,
+        palette.ink(0.90),
+    );
+    if media.playing {
+        paint_pause_icon(dc, l.play_cx, l.controls_y, l.play_h, palette.ink(0.98));
+    } else {
+        paint_play_icon(
             dc,
-            dw,
-            &elapsed,
-            left_x,
-            l.time_y,
-            time_w,
-            16.0,
-            l.time_size,
-            500,
-            palette.muted(),
-            Align::Left,
-        );
-        text(
-            dc,
-            dw,
-            &format!("-{remaining}"),
-            right_x,
-            l.time_y,
-            time_w,
-            16.0,
-            l.time_size,
-            500,
-            palette.muted(),
-            Align::Right,
+            gfx,
+            l.play_cx,
+            l.controls_y,
+            l.play_h,
+            palette.ink(0.98),
         );
     }
+    paint_skip_icon(
+        dc,
+        gfx,
+        l.next_cx,
+        l.controls_y,
+        l.skip_w,
+        1.0,
+        palette.ink(0.90),
+    );
+
+    paint_volume_row(dc, gfx, &l, palette, volume);
 }
