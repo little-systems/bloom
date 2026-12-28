@@ -491,6 +491,7 @@ dependencies = [
 name = "bloom-widgets"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "serde",
  "serde_json",
  "windows 0.62.2",

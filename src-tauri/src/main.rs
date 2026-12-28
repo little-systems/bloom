@@ -20,6 +20,7 @@ mod services;
 mod settings_window;
 mod shelf;
 mod shelf_preview;
+mod startup;
 mod state;
 mod system;
 mod system_power;
@@ -286,7 +287,9 @@ fn main() {
             quick_toggles::set_keep_awake,
             widgets::widgets_status,
             widgets::widgets_open_gallery,
-            widgets::widgets_close_gallery
+            widgets::widgets_close_gallery,
+            startup::complete_startup,
+            startup::startup_complete
         ])
         .setup(|app| {
             if let Err(error) = onboarding::initialize(app.handle()) {
@@ -382,6 +385,7 @@ fn main() {
             usb::setup_usb_notifications(app.handle().clone());
             jack::setup_jack_notifications(app.handle().clone());
             widgets::init(app.handle());
+            startup::init(app.handle());
 
             // Listen for second-instance signal to open settings
             if let Some(&h_event) = SINGLE_INSTANCE_EVENT_HANDLE.get() {

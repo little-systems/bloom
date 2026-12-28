@@ -113,15 +113,16 @@ impl DisplayMetrics {
         (EDGE_MARGIN_DIP * self.scale).max(1.0)
     }
 
-    /// Work area inset by the edge margin: the rectangle widgets are placed and clamped inside.
+    /// Full monitor rectangle inset by the edge margin: the rectangle widgets are placed and
+    /// clamped inside. Anchored to the monitor rather than the work area so AppBar/taskbar
+    /// registration order at startup can never change the visible edge gap.
     pub fn placement_rect(self) -> Rect {
-        let work = self.work_rect();
         let margin = self.margin_px();
         Rect::new(
-            work.x + margin,
-            work.y + margin,
-            (work.w - margin * 2.0).max(1.0),
-            (work.h - margin * 2.0).max(1.0),
+            self.origin_x as f32 + margin,
+            self.origin_y as f32 + margin,
+            (self.width as f32 - margin * 2.0).max(1.0),
+            (self.height as f32 - margin * 2.0).max(1.0),
         )
     }
 }
@@ -351,13 +352,15 @@ mod tests {
             &Placement::floating(1.0, 1.0),
         );
         assert_eq!((left.x, left.y), (15.0, 15.0));
-        assert_eq!((right.right(), right.bottom()), (1905.0, 1017.0));
+        // Monitor is 1080 tall: the bottom margin is 12 DIP from the screen edge, not the
+        // AppBar-inset work area.
+        assert_eq!((right.right(), right.bottom()), (1905.0, 1065.0));
         assert_eq!((right.w, right.h), (515.0, 250.0));
         // Edge margin equals the gap kept between two widgets.
         assert_eq!(left.x, d.gap_px());
         assert_eq!(left.y, d.gap_px());
         assert_eq!(1920.0 - right.right(), d.gap_px());
-        assert_eq!(1032.0 - right.bottom(), d.gap_px());
+        assert_eq!(1080.0 - right.bottom(), d.gap_px());
     }
 
     #[test]

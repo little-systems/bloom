@@ -26,6 +26,18 @@ impl ThemeMode {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WeatherData {
+    /// Cached temperature in the user's chosen unit (`bloom-weather-cached-temp`).
+    pub temperature: Option<f32>,
+    /// True when `bloom-temp-unit` is `"fahrenheit"`.
+    pub unit_fahrenheit: bool,
+    /// Weather condition key (`weather.conditions.partlyCloudy`) or legacy English label.
+    pub condition: String,
+    /// City name selected/detected by Bloom (`bloom-weather-city`).
+    pub city: String,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct WidgetSettings {
     pub time24h: bool,
@@ -40,6 +52,8 @@ pub struct WidgetSettings {
     pub saturation: f32,
     /// `bloom-theme-brightness` (0.0..=1.0, default 0.15) for custom/adaptive themes.
     pub brightness: f32,
+    /// Cached weather data written by Bloom's weather hook.
+    pub weather: WeatherData,
 }
 
 impl Default for WidgetSettings {
@@ -52,6 +66,7 @@ impl Default for WidgetSettings {
             opacity: 0.8,
             saturation: 0.5,
             brightness: 0.15,
+            weather: WeatherData::default(),
         }
     }
 }
@@ -77,6 +92,16 @@ impl WidgetSettings {
             .filter(|value| value.is_finite())
             .map(|value| value.clamp(0.1, 1.0))
             .unwrap_or(default.opacity);
+        let weather = WeatherData {
+            temperature: get("bloom-weather-cached-temp")
+                .and_then(|value| value.trim().parse::<f32>().ok())
+                .filter(|value| value.is_finite()),
+            unit_fahrenheit: get("bloom-temp-unit").as_deref() == Some("fahrenheit"),
+            condition: get("bloom-weather-cached-condition").unwrap_or_default(),
+            city: get("bloom-weather-city")
+                .map(|value| value.trim().to_string())
+                .unwrap_or_default(),
+        };
         Self {
             time24h: get("bloom-time-format-24h").as_deref() == Some("true"),
             monday_first: get("bloom-calendar-monday-first").as_deref() == Some("true"),
@@ -85,6 +110,7 @@ impl WidgetSettings {
             opacity,
             saturation: parse_unit(get("bloom-theme-saturation"), default.saturation),
             brightness: parse_unit(get("bloom-theme-brightness"), default.brightness),
+            weather,
         }
     }
 }
@@ -134,6 +160,28 @@ mod tests {
         assert!((settings.opacity - 0.8).abs() < 0.001);
         assert!((settings.saturation - 0.5).abs() < 0.001);
         assert!((settings.brightness - 0.15).abs() < 0.001);
+    }
+
+    #[test]
+    fn reads_weather_cache_and_unit() {
+        let settings = settings_from_pairs(&[
+            ("bloom-weather-cached-temp", "18.4"),
+            (
+                "bloom-weather-cached-condition",
+                "weather.conditions.partlyCloudy",
+            ),
+            ("bloom-weather-city", " Toronto "),
+            ("bloom-temp-unit", "fahrenheit"),
+        ]);
+        assert_eq!(settings.weather.temperature, Some(18.4));
+        assert!(settings.weather.unit_fahrenheit);
+        assert_eq!(
+            settings.weather.condition,
+            "weather.conditions.partlyCloudy"
+        );
+        assert_eq!(settings.weather.city, "Toronto");
+        let missing = settings_from_pairs(&[("bloom-weather-cached-temp", "nan")]);
+        assert_eq!(missing.weather.temperature, None);
     }
 
     #[test]

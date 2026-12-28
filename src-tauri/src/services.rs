@@ -119,6 +119,11 @@ fn emit_volume_change(app: &AppHandle, event: VolumeChangeEvent) {
     }
 }
 
+/// Broadcasts the volume state without popping a HUD (used to seed the first reading/device).
+fn emit_volume_state(app: &AppHandle, event: VolumeChangeEvent) {
+    let _ = app.emit("volume-change", event);
+}
+
 /// Physical Win state straight from the OS. The tracked flag can go stale when
 /// a keyup is never delivered (secure desktop, keyboard unplugged, hook
 /// timeout); without this check a stale flag would swallow digits forever.
@@ -1145,17 +1150,22 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                     {
                         let is_muted: bool = muted.into();
                         if (vol - last_volume).abs() > 0.001 || is_muted != last_muted {
+                            // The first reading (and the first after a device switch) only seeds
+                            // state; it must never pop the volume HUD during startup.
+                            let seed_only = last_volume < 0.0;
                             last_volume = vol;
                             last_muted = is_muted;
                             crate::state::CURRENT_VOLUME
                                 .store((vol * 100.0) as u32, Ordering::Relaxed);
-                            emit_volume_change(
-                                &handle_system,
-                                VolumeChangeEvent {
-                                    volume: vol,
-                                    is_muted,
-                                },
-                            );
+                            let event = VolumeChangeEvent {
+                                volume: vol,
+                                is_muted,
+                            };
+                            if seed_only {
+                                emit_volume_state(&handle_system, event);
+                            } else {
+                                emit_volume_change(&handle_system, event);
+                            }
                             hide_osd("bloom-volume-overlay-enabled");
                         }
                     }

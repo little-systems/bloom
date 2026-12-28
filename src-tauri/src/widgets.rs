@@ -12,23 +12,29 @@
 //!
 //! The future all-Rust shell links `bloom-widgets` directly and deletes this module.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Mutex, OnceLock};
 
 use bloom_widgets::{
-    WidgetEvent, WidgetLayout, WidgetSettings, WidgetsHandle, WidgetsStatus, ENABLED_KEY,
-    LAYOUT_KEY,
+    BudsLevels, DeviceBattery, MediaAction, MediaData, WidgetEvent, WidgetLayout, WidgetSettings,
+    WidgetsHandle, WidgetsStatus, ENABLED_KEY, LAYOUT_KEY,
 };
+use serde::Deserialize;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Listener};
 
 static SYNC_LOCK: Mutex<()> = Mutex::new(());
 static HOST: OnceLock<Mutex<Option<WidgetsHandle>>> = OnceLock::new();
 static PERSIST_TX: OnceLock<Sender<WidgetLayout>> = OnceLock::new();
+static LATEST_MEDIA: OnceLock<Mutex<MediaData>> = OnceLock::new();
+static LATEST_DEVICES: OnceLock<Mutex<Vec<DeviceBattery>>> = OnceLock::new();
+static MEDIA_ICONS: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
+static MEDIA_ICONS_PENDING: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+static BUDS_BY_ID: OnceLock<Mutex<HashMap<String, BudsLevels>>> = OnceLock::new();
 
-const RELEVANT_SETTINGS: [&str; 9] = [
+const RELEVANT_SETTINGS: [&str; 13] = [
     ENABLED_KEY,
     LAYOUT_KEY,
     "bloom-time-format-24h",
@@ -38,10 +44,165 @@ const RELEVANT_SETTINGS: [&str; 9] = [
     "bloom-theme-opacity",
     "bloom-theme-saturation",
     "bloom-theme-brightness",
+    "bloom-weather-cached-temp",
+    "bloom-weather-cached-condition",
+    "bloom-weather-city",
+    "bloom-temp-unit",
 ];
 
 fn host_slot() -> &'static Mutex<Option<WidgetsHandle>> {
     HOST.get_or_init(|| Mutex::new(None))
+}
+
+fn latest_media_slot() -> &'static Mutex<MediaData> {
+    LATEST_MEDIA.get_or_init(|| Mutex::new(MediaData::default()))
+}
+
+fn latest_media() -> MediaData {
+    latest_media_slot()
+        .lock()
+        .map(|media| media.clone())
+        .unwrap_or_default()
+}
+
+fn send_media_to_host(media: &MediaData) {
+    if let Ok(slot) = host_slot().lock() {
+        if let Some(handle) = slot.as_ref().filter(|handle| handle.is_running()) {
+            let _ = handle.send(bloom_widgets::Command::SetMedia(media.clone()));
+        }
+    }
+}
+
+fn latest_devices_slot() -> &'static Mutex<Vec<DeviceBattery>> {
+    LATEST_DEVICES.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn latest_devices() -> Vec<DeviceBattery> {
+    latest_devices_slot()
+        .lock()
+        .map(|devices| devices.clone())
+        .unwrap_or_default()
+}
+
+fn send_devices_to_host(devices: &[DeviceBattery]) {
+    if let Ok(slot) = host_slot().lock() {
+        if let Some(handle) = slot.as_ref().filter(|handle| handle.is_running()) {
+            let _ = handle.send(bloom_widgets::Command::SetBatteryDevices(devices.to_vec()));
+        }
+    }
+}
+
+fn media_icon_cache() -> &'static Mutex<HashMap<String, Option<String>>> {
+    MEDIA_ICONS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn media_icon_pending() -> &'static Mutex<HashSet<String>> {
+    MEDIA_ICONS_PENDING.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn buds_slot() -> &'static Mutex<HashMap<String, BudsLevels>> {
+    BUDS_BY_ID.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Resolves the playing app's icon once per AppUserModelID and republishes media with it when it
+/// arrives (Bloom's album-art fallback rule).
+fn ensure_media_source_icon(app: &AppHandle, aumid: &str) {
+    let key = aumid.trim().to_string();
+    if key.is_empty() {
+        return;
+    }
+    if let Ok(cache) = media_icon_cache().lock() {
+        if cache.contains_key(&key) {
+            return;
+        }
+    }
+    if let Ok(mut pending) = media_icon_pending().lock() {
+        if !pending.insert(key.clone()) {
+            return;
+        }
+    }
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let icon = crate::commands::get_media_source_icon(app_handle, key.clone())
+            .await
+            .ok()
+            .flatten();
+        if let Ok(mut cache) = media_icon_cache().lock() {
+            cache.insert(key.clone(), icon);
+        }
+        if let Ok(mut pending) = media_icon_pending().lock() {
+            pending.remove(&key);
+        }
+        let mut updated = None;
+        if let Ok(mut latest) = latest_media_slot().lock() {
+            if latest.source_app.as_deref() == Some(key.as_str()) {
+                latest.source_icon = media_icon_cache()
+                    .lock()
+                    .ok()
+                    .and_then(|cache| cache.get(&key).cloned().flatten());
+                updated = Some(latest.clone());
+            }
+        }
+        if let Some(media) = updated {
+            send_media_to_host(&media);
+        }
+    });
+}
+
+/// Refreshes the connected-device battery snapshot from Bloom's Bluetooth worker and pushes it to
+/// the native widget host when it changes.
+fn refresh_device_batteries(app: &AppHandle) {
+    let _ = app;
+    tauri::async_runtime::spawn(async move {
+        let devices = crate::bluetooth::bluetooth_list_devices()
+            .await
+            .unwrap_or_default();
+        let buds = buds_slot()
+            .lock()
+            .map(|map| map.clone())
+            .unwrap_or_default();
+        let mut entries = Vec::new();
+        for device in devices.into_iter().filter(|device| device.connected) {
+            let device_buds = buds.get(&device.id).cloned();
+            let has_buds = device_buds.as_ref().is_some_and(|levels| {
+                levels.left.is_some() || levels.right.is_some() || levels.case.is_some()
+            });
+            if device.battery.is_none() && !has_buds {
+                continue;
+            }
+            let kind = match device.kind {
+                "audio" => match device.form.unwrap_or("headphones") {
+                    "earbuds" => "earbuds",
+                    "speaker" => "speaker",
+                    _ => "headphones",
+                },
+                "mouse" => "mouse",
+                "keyboard" => "keyboard",
+                "gamepad" => "gamepad",
+                "phone" => "phone",
+                "wearable" => "watch",
+                "computer" => "computer",
+                _ => "other",
+            };
+            entries.push(DeviceBattery {
+                name: device.name.clone(),
+                kind: kind.to_string(),
+                level: device.battery,
+                charging: false,
+                buds: device_buds,
+            });
+        }
+        let mut slot = match latest_devices_slot().lock() {
+            Ok(slot) => slot,
+            Err(_) => return,
+        };
+        if *slot == entries {
+            return;
+        }
+        *slot = entries.clone();
+        drop(slot);
+        send_devices_to_host(&entries);
+    });
 }
 
 fn lock_slot() -> std::sync::MutexGuard<'static, Option<WidgetsHandle>> {
@@ -61,8 +222,12 @@ fn widget_settings() -> WidgetSettings {
     if let Some(cache) = crate::state::SETTINGS_CACHE.get() {
         if let Ok(settings) = cache.lock() {
             for (key, value) in settings.iter() {
+                // Bloom stores most settings as strings, but cached weather numbers can be JSON
+                // numbers; flatten both to strings for WidgetSettings::from_getter.
                 if let Some(text) = value.as_str() {
                     values.insert(key.clone(), text.to_string());
+                } else if value.is_number() || value.is_boolean() {
+                    values.insert(key.clone(), value.to_string());
                 }
             }
         }
@@ -146,6 +311,11 @@ fn handle_host_event(app: &AppHandle, event: WidgetEvent) {
         WidgetEvent::GalleryChanged { open } => {
             let _ = app.emit("widgets-gallery", open);
         }
+        WidgetEvent::MediaCommand { action } => match action {
+            MediaAction::Previous => crate::commands::media_previous(),
+            MediaAction::PlayPause => crate::commands::media_play_pause(),
+            MediaAction::Next => crate::commands::media_next(),
+        },
         WidgetEvent::Started { .. } | WidgetEvent::Stopped => emit_widgets_changed(app),
         WidgetEvent::Error { message } => {
             crate::diagnostics::record("widgets_error", &message);
@@ -158,6 +328,11 @@ fn handle_host_event(app: &AppHandle, event: WidgetEvent) {
 /// cannot create two hosts. Never calls `save_setting`: persistence is queued to the worker, so a
 /// settings-changed listener cannot deadlock on the command lock held by its emitter.
 fn sync_from_settings(app: &AppHandle) {
+    // Wait for the startup barrier so widgets come up together with the notch/dock instead of
+    // popping in during boot. Startup::complete calls begin_after_startup -> sync_from_settings.
+    if !crate::startup::is_complete() {
+        return;
+    }
     let mut seed_layout: Option<WidgetLayout> = None;
     let mut stop_handle: Option<WidgetsHandle> = None;
     {
@@ -202,6 +377,9 @@ fn sync_from_settings(app: &AppHandle) {
                     handle_host_event(&app_for_events, event);
                 }) {
                     Ok(handle) => {
+                        let _ = handle.send(bloom_widgets::Command::SetMedia(latest_media()));
+                        let _ = handle
+                            .send(bloom_widgets::Command::SetBatteryDevices(latest_devices()));
                         let saved_layout = handle.layout();
                         *lock_slot() = Some(handle);
                         if seed {
@@ -235,8 +413,124 @@ fn with_host(command: impl FnOnce(&WidgetsHandle) -> Result<(), String>) -> Resu
     command(handle)
 }
 
+/// Starts the native widget host once the shell startup barrier opens (or reconciles it if it
+/// already ran).
+pub fn begin_after_startup(app: &AppHandle) {
+    sync_from_settings(app);
+}
+
 pub fn init(app: &AppHandle) {
     init_persistence(app);
+    {
+        #[derive(Deserialize)]
+        struct MediaUpdate {
+            #[serde(default)]
+            title: String,
+            #[serde(default)]
+            artist: String,
+            #[serde(default)]
+            is_playing: bool,
+            #[serde(default)]
+            has_media: bool,
+            #[serde(default)]
+            artwork: Option<Vec<String>>,
+            #[serde(default)]
+            source_app: Option<String>,
+            #[serde(default)]
+            position_ms: i64,
+            #[serde(default)]
+            duration_ms: i64,
+        }
+        let app_handle = app.clone();
+        let listener_app = app_handle.clone();
+        let _ = app_handle.listen("media-update", move |event| {
+            let Ok(update) = serde_json::from_str::<MediaUpdate>(event.payload()) else {
+                return;
+            };
+            let source_app = update
+                .source_app
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty());
+            let source_icon = source_app.as_deref().and_then(|aumid| {
+                let cached = media_icon_cache()
+                    .lock()
+                    .ok()
+                    .and_then(|cache| cache.get(aumid).cloned());
+                match cached {
+                    Some(icon) => icon,
+                    None => {
+                        ensure_media_source_icon(&listener_app, aumid);
+                        None
+                    }
+                }
+            });
+            let media = MediaData {
+                title: update.title,
+                artist: update.artist,
+                playing: update.is_playing,
+                has_media: update.has_media,
+                artwork: update
+                    .artwork
+                    .and_then(|mut list| (!list.is_empty()).then(|| list.remove(0))),
+                source_icon,
+                source_app,
+                position_ms: update.position_ms.max(0),
+                duration_ms: update.duration_ms.max(0),
+            };
+            if let Ok(mut latest) = latest_media_slot().lock() {
+                if *latest == media {
+                    return;
+                }
+                *latest = media.clone();
+            }
+            send_media_to_host(&media);
+        });
+    }
+    {
+        #[derive(Deserialize)]
+        struct BudLevelPayload {
+            #[serde(default)]
+            level: u8,
+        }
+        #[derive(Deserialize)]
+        struct BudsUpdate {
+            #[serde(default)]
+            id: String,
+            #[serde(default)]
+            left: Option<BudLevelPayload>,
+            #[serde(default)]
+            right: Option<BudLevelPayload>,
+            #[serde(default)]
+            case: Option<BudLevelPayload>,
+        }
+        let app_handle = app.clone();
+        let listener_app = app_handle.clone();
+        let _ = app_handle.listen("bluetooth-buds", move |event| {
+            let Ok(update) = serde_json::from_str::<BudsUpdate>(event.payload()) else {
+                return;
+            };
+            if update.id.is_empty() {
+                return;
+            }
+            let levels = BudsLevels {
+                left: update.left.as_ref().map(|level| level.level.min(100)),
+                right: update.right.as_ref().map(|level| level.level.min(100)),
+                case: update.case.as_ref().map(|level| level.level.min(100)),
+            };
+            if let Ok(mut buds) = buds_slot().lock() {
+                buds.insert(update.id, levels);
+            }
+            refresh_device_batteries(&listener_app);
+        });
+    }
+    for event_name in ["bluetooth-changed", "bluetooth-battery"] {
+        let app_handle = app.clone();
+        let listener_app = app_handle.clone();
+        let _ = app_handle.listen(event_name, move |_event| {
+            refresh_device_batteries(&listener_app);
+        });
+    }
+    refresh_device_batteries(app);
     {
         let app_handle = app.clone();
         app.listen("settings-changed", move |event| {
@@ -259,7 +553,7 @@ pub fn init(app: &AppHandle) {
             }
         });
     }
-    sync_from_settings(app);
+    // The host itself starts when startup::complete opens the startup barrier.
 }
 
 /// Stops the native host and joins its thread. Safe to call from every exit/restart path.

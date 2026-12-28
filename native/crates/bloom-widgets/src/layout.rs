@@ -17,24 +17,40 @@ pub enum WidgetKind {
     Clock,
     Calendar,
     Battery,
+    Weather,
+    NowPlaying,
+    Photos,
 }
 
 impl WidgetKind {
-    pub const ALL: [WidgetKind; 3] = [WidgetKind::Clock, WidgetKind::Calendar, WidgetKind::Battery];
+    pub const ALL: [WidgetKind; 6] = [
+        WidgetKind::Clock,
+        WidgetKind::Calendar,
+        WidgetKind::Battery,
+        WidgetKind::Weather,
+        WidgetKind::NowPlaying,
+        WidgetKind::Photos,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
             WidgetKind::Clock => "clock",
             WidgetKind::Calendar => "calendar",
             WidgetKind::Battery => "battery",
+            WidgetKind::Weather => "weather",
+            WidgetKind::NowPlaying => "now-playing",
+            WidgetKind::Photos => "photos",
         }
     }
 
     pub fn parse(value: &str) -> Option<Self> {
-        match value {
+        match value.trim().to_ascii_lowercase().as_str() {
             "clock" => Some(WidgetKind::Clock),
             "calendar" => Some(WidgetKind::Calendar),
             "battery" => Some(WidgetKind::Battery),
+            "weather" => Some(WidgetKind::Weather),
+            "now-playing" | "nowplaying" | "media" | "music" => Some(WidgetKind::NowPlaying),
+            "photos" | "photo" => Some(WidgetKind::Photos),
             _ => None,
         }
     }
@@ -116,6 +132,12 @@ pub struct WidgetInstance {
     pub size: WidgetSize,
     pub display: String,
     pub placement: Placement,
+    /// Custom image path for Photos widgets (`None` = today's photo from Pictures).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub photo: Option<String>,
+    /// Visible crop position for Photos widgets in `0.0..=1.0` (0 = left/top, 0.5 = centre).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub photo_focus: Option<[f32; 2]>,
 }
 
 impl WidgetInstance {
@@ -131,6 +153,8 @@ impl WidgetInstance {
             size,
             display: DEFAULT_DISPLAY.to_string(),
             placement: placement.normalized(),
+            photo: None,
+            photo_focus: None,
         }
     }
 }
@@ -244,12 +268,29 @@ impl WidgetLayout {
                 .filter(|display| !display.is_empty())
                 .unwrap_or(DEFAULT_DISPLAY)
                 .to_string();
+            let photo = obj
+                .get("photo")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|path| !path.is_empty())
+                .map(str::to_string);
+            let photo_focus = obj
+                .get("photoFocus")
+                .and_then(Value::as_array)
+                .and_then(|pair| {
+                    let x = pair.first()?.as_f64()? as f32;
+                    let y = pair.get(1)?.as_f64()? as f32;
+                    (x.is_finite() && y.is_finite())
+                        .then_some([x.clamp(0.0, 1.0), y.clamp(0.0, 1.0)])
+                });
             layout.widgets.push(WidgetInstance {
                 id,
                 kind,
                 size,
                 display,
                 placement: placement.normalized(),
+                photo,
+                photo_focus,
             });
         }
         layout
@@ -301,6 +342,34 @@ impl WidgetLayout {
             false
         }
     }
+
+    /// Sets (or clears, with `None`) the custom photo path and re-centres the crop.
+    pub fn set_photo(&mut self, id: &str, photo: Option<String>) -> bool {
+        if let Some(widget) = self.widgets.iter_mut().find(|widget| widget.id == id) {
+            widget.photo = photo;
+            widget.photo_focus = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Stores the visible crop focus (`0.0..=1.0` on both axes; 0.5 is centre).
+    pub fn set_photo_focus(&mut self, id: &str, focus: [f32; 2]) -> bool {
+        if let Some(widget) = self.widgets.iter_mut().find(|widget| widget.id == id) {
+            let clamp = |value: f32| {
+                if value.is_finite() {
+                    value.clamp(0.0, 1.0)
+                } else {
+                    0.5
+                }
+            };
+            widget.photo_focus = Some([clamp(focus[0]), clamp(focus[1])]);
+            true
+        } else {
+            false
+        }
+    }
 }
 
 #[cfg(test)]
@@ -325,7 +394,7 @@ mod tests {
             "version": 1,
             "widgets": [
                 {"id": "a", "kind": "clock", "size": "square", "display": "primary", "placement": {"mode": "floating", "x": 0.2, "y": 0.3}},
-                {"id": "b", "kind": "weather", "placement": {"mode": "floating", "x": 0.2, "y": 0.3}},
+                {"id": "b", "kind": "stocks", "placement": {"mode": "floating", "x": 0.2, "y": 0.3}},
                 {"id": "c", "kind": "calendar", "placement": {"mode": "edge", "edge": "left", "offset": 0.5}},
                 {"id": "d", "kind": "battery", "placement": {"mode": "floating", "x": 0.4, "y": 0.5}},
                 "nonsense",
@@ -359,6 +428,38 @@ mod tests {
         assert_eq!(WidgetSize::parse("huge"), None);
         assert_eq!(WidgetSize::Tile.toggled(), WidgetSize::Square);
         assert_eq!(WidgetSize::Square.toggled(), WidgetSize::Tile);
+    }
+
+    #[test]
+    fn widget_kinds_round_trip_through_their_stable_ids() {
+        for kind in WidgetKind::ALL {
+            assert_eq!(WidgetKind::parse(kind.as_str()), Some(kind));
+        }
+        assert_eq!(WidgetKind::parse("media"), Some(WidgetKind::NowPlaying));
+        assert_eq!(WidgetKind::parse("photo"), Some(WidgetKind::Photos));
+        assert_eq!(WidgetKind::parse("stocks"), None);
+    }
+
+    #[test]
+    fn photo_path_and_focus_round_trip_through_layout_json() {
+        let mut layout = WidgetLayout::empty();
+        let id = layout.add(
+            WidgetKind::Photos,
+            WidgetSize::Square,
+            Placement::floating(0.2, 0.2),
+        );
+        assert!(layout.set_photo(&id, Some("C:\\Pictures\\holiday.jpg".into())));
+        assert!(layout.set_photo_focus(&id, [0.25, 0.75]));
+        let parsed = WidgetLayout::parse(Some(&layout.to_json()));
+        assert_eq!(parsed, layout);
+        let widget = &parsed.widgets[0];
+        assert_eq!(widget.photo.as_deref(), Some("C:\\Pictures\\holiday.jpg"));
+        assert_eq!(widget.photo_focus, Some([0.25, 0.75]));
+        // Clearing the photo returns to the daily auto photo and re-centres the crop.
+        let mut cleared = layout.clone();
+        assert!(cleared.set_photo(&id, None));
+        assert_eq!(cleared.widgets[0].photo, None);
+        assert_eq!(cleared.widgets[0].photo_focus, None);
     }
 
     #[test]

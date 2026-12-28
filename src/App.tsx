@@ -1566,6 +1566,11 @@ function App() {
 						const wasInitialSync = !initialSystemSyncDone.current;
 						initialSystemSyncDone.current = true;
 						if (wasInitialSync) {
+							// Dock and notch are now placed/visible; let the widget host and overlay
+							// HUDs join the same startup beat.
+							invoke("complete_startup").catch((error) =>
+								console.error("Startup completion failed", error)
+							);
 							settleTimer = window.setTimeout(() => {
 								if (!cancelled) {
 									systemSyncQueue.current = systemSyncQueue.current

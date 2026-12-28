@@ -8,11 +8,13 @@ use crate::calendar::{format_clock, LocalTime, MONTHS, WEEKDAYS_SHORT_SUN0};
 use crate::geometry::Rect;
 use crate::gfx::Gfx;
 use crate::layout::WidgetKind;
-use crate::paint::{calendar_icon, chevron, fill_round, line, stroke_round, text, Align};
+use crate::paint::{
+    calendar_icon, chevron, fill_circle, fill_round, line, stroke_ring, stroke_round, text, Align,
+};
 use crate::settings::WidgetSettings;
 use crate::theme::Palette;
 
-pub const WIDTH: f32 = 492.0;
+pub const WIDTH: f32 = 960.0;
 pub const HEIGHT: f32 = 218.0;
 pub const CARD_W: f32 = 144.0;
 pub const CARD_H: f32 = 134.0;
@@ -38,6 +40,9 @@ pub fn card_rect(kind: WidgetKind) -> Rect {
         WidgetKind::Clock => 0.0,
         WidgetKind::Calendar => 1.0,
         WidgetKind::Battery => 2.0,
+        WidgetKind::Weather => 3.0,
+        WidgetKind::NowPlaying => 4.0,
+        WidgetKind::Photos => 5.0,
     };
     Rect::new(PAD + index * (CARD_W + CARD_GAP), CARD_Y, CARD_W, CARD_H)
 }
@@ -66,7 +71,85 @@ fn kind_label(kind: WidgetKind) -> &'static str {
         WidgetKind::Clock => "Clock",
         WidgetKind::Calendar => "Calendar",
         WidgetKind::Battery => "Battery",
+        WidgetKind::Weather => "Weather",
+        WidgetKind::NowPlaying => "Now Playing",
+        WidgetKind::Photos => "Photos",
     }
+}
+
+fn paint_disc_icon(dc: &ID2D1DeviceContext, gfx: &Gfx, cx: f32, cy: f32, r: f32, palette: Palette) {
+    stroke_ring(dc, gfx, cx, cy, r, (r * 0.11).max(1.6), palette.ink(0.62));
+    stroke_ring(
+        dc,
+        gfx,
+        cx,
+        cy,
+        r * 0.60,
+        (r * 0.07).max(1.0),
+        palette.ink(0.28),
+    );
+    fill_circle(dc, cx, cy, r * 0.17, palette.ink(0.78));
+}
+
+fn paint_photo_icon(
+    dc: &ID2D1DeviceContext,
+    gfx: &Gfx,
+    cx: f32,
+    cy: f32,
+    w: f32,
+    h: f32,
+    palette: Palette,
+) {
+    let x = cx - w / 2.0;
+    let y = cy - h / 2.0;
+    stroke_round(dc, x, y, w, h, 6.0, 1.8, palette.ink(0.62));
+    fill_circle(
+        dc,
+        x + w * 0.70,
+        y + h * 0.30,
+        (w * 0.07).max(2.4),
+        palette.ink(0.70),
+    );
+    line(
+        dc,
+        gfx,
+        x + w * 0.14,
+        y + h * 0.82,
+        x + w * 0.40,
+        y + h * 0.48,
+        1.8,
+        palette.ink(0.62),
+    );
+    line(
+        dc,
+        gfx,
+        x + w * 0.40,
+        y + h * 0.48,
+        x + w * 0.58,
+        y + h * 0.68,
+        1.8,
+        palette.ink(0.62),
+    );
+    line(
+        dc,
+        gfx,
+        x + w * 0.58,
+        y + h * 0.68,
+        x + w * 0.72,
+        y + h * 0.55,
+        1.8,
+        palette.ink(0.62),
+    );
+    line(
+        dc,
+        gfx,
+        x + w * 0.72,
+        y + h * 0.55,
+        x + w * 0.86,
+        y + h * 0.82,
+        1.8,
+        palette.ink(0.62),
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -268,6 +351,71 @@ pub fn paint_gallery(
                     Align::Center,
                 );
             }
+            WidgetKind::Weather => {
+                text(
+                    dc,
+                    dw,
+                    "18°",
+                    r.x + 12.0,
+                    r.y + 14.0,
+                    r.w - 24.0,
+                    48.0,
+                    28.0,
+                    600,
+                    palette.ink(0.95),
+                    Align::Center,
+                );
+                text(
+                    dc,
+                    dw,
+                    "Partly Cloudy",
+                    r.x + 8.0,
+                    r.y + 62.0,
+                    r.w - 16.0,
+                    20.0,
+                    9.5,
+                    500,
+                    palette.muted(),
+                    Align::Center,
+                );
+            }
+            WidgetKind::NowPlaying => {
+                paint_disc_icon(dc, gfx, r.x + r.w / 2.0, r.y + 40.0, 21.0, palette);
+                fill_round(
+                    dc,
+                    r.x + 38.0,
+                    r.y + 68.0,
+                    68.0,
+                    6.0,
+                    3.0,
+                    palette.ink(0.22),
+                );
+                fill_round(
+                    dc,
+                    r.x + 50.0,
+                    r.y + 79.0,
+                    44.0,
+                    5.0,
+                    2.5,
+                    palette.ink(0.11),
+                );
+            }
+            WidgetKind::Photos => {
+                paint_photo_icon(dc, gfx, r.x + r.w / 2.0, r.y + 42.0, 54.0, 42.0, palette);
+                text(
+                    dc,
+                    dw,
+                    "Your Pictures",
+                    r.x + 8.0,
+                    r.y + 68.0,
+                    r.w - 16.0,
+                    16.0,
+                    9.0,
+                    500,
+                    palette.muted(),
+                    Align::Center,
+                );
+            }
         }
     }
 }
@@ -342,6 +490,27 @@ pub fn paint_ghost(
                 Align::Left,
             );
         }
+        WidgetKind::Weather => {
+            text(
+                dc,
+                dw,
+                "18°",
+                14.0,
+                14.0,
+                GHOST_W - 28.0,
+                42.0,
+                26.0,
+                600,
+                palette.ink(0.95),
+                Align::Left,
+            );
+        }
+        WidgetKind::NowPlaying => {
+            paint_disc_icon(dc, gfx, 30.0, 32.0, 16.0, palette);
+        }
+        WidgetKind::Photos => {
+            paint_photo_icon(dc, gfx, 34.0, 32.0, 38.0, 30.0, palette);
+        }
     }
 }
 
@@ -350,8 +519,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn gallery_fits_three_cards_and_hits_them() {
-        assert_eq!(card_rect(WidgetKind::Battery).right() + PAD, WIDTH);
+    fn gallery_fits_six_cards_and_hits_them() {
+        assert_eq!(card_rect(WidgetKind::Photos).right() + PAD, WIDTH);
         for kind in WidgetKind::ALL {
             let r = card_rect(kind);
             assert_eq!(hit_gallery(r.x + 10.0, r.y + 10.0), GalleryHit::Card(kind));

@@ -12,8 +12,10 @@ use serde::Serialize;
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{PostThreadMessageW, WM_APP};
 
+use crate::devices::DeviceBattery;
 use crate::host;
 use crate::layout::{WidgetKind, WidgetLayout, WidgetSize};
+use crate::media::{MediaAction, MediaData};
 use crate::settings::WidgetSettings;
 
 /// Thread message used to wake the host UI thread after a command is queued.
@@ -42,8 +44,12 @@ impl StartConfig {
 pub enum Command {
     /// Replace the persisted layout (from settings sync/import/reset).
     SetLayout(WidgetLayout),
-    /// Apply theme and clock/calendar settings.
+    /// Apply theme and clock/calendar/weather settings.
     SetSettings(WidgetSettings),
+    /// Update the Now Playing snapshot from the shell's media worker.
+    SetMedia(MediaData),
+    /// Update the list of connected devices' battery levels from the shell's Bluetooth worker.
+    SetBatteryDevices(Vec<DeviceBattery>),
     /// Raise the native gallery so the user can drag a widget onto the desktop.
     OpenGallery,
     CloseGallery,
@@ -82,6 +88,10 @@ pub enum WidgetEvent {
     },
     GalleryChanged {
         open: bool,
+    },
+    /// A Now Playing control was clicked; the embedding shell forwards it to its media worker.
+    MediaCommand {
+        action: MediaAction,
     },
     Stopped,
     Error {

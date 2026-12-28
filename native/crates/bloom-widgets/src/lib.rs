@@ -12,8 +12,10 @@
 //! links this crate directly and wires its own settings store and native settings page.
 
 pub mod calendar;
+pub mod devices;
 pub mod geometry;
 pub mod layout;
+pub mod media;
 pub mod service;
 pub mod settings;
 
@@ -36,13 +38,23 @@ mod glass;
 #[cfg(windows)]
 mod host;
 #[cfg(windows)]
+mod media_view;
+#[cfg(windows)]
 mod motion;
 #[cfg(windows)]
 mod paint;
 #[cfg(windows)]
+mod photo;
+#[cfg(windows)]
+mod photo_view;
+#[cfg(windows)]
 mod theme;
+#[cfg(windows)]
+mod weather_view;
 
+pub use devices::{BudsLevels, DeviceBattery};
 pub use layout::{Placement, WidgetInstance, WidgetKind, WidgetLayout, WidgetSize};
+pub use media::{MediaAction, MediaData};
 pub use service::{Command, StartConfig, WidgetEvent, WidgetsHandle, WidgetsStatus};
-pub use settings::{ThemeMode, WidgetSettings};
+pub use settings::{ThemeMode, WeatherData, WidgetSettings};
 pub use settings::{ENABLED_KEY, LAYOUT_KEY};

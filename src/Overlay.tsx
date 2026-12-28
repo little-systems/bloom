@@ -692,6 +692,9 @@ function OverlayApp() {
 	// The mouse hook's edge hovers under way: started and not yet ended,
 	// whether or not they showed their HUD (see `hoverWanted`).
 	const hoveredRef = useRef<HudVisibility>(NO_HUDS);
+	// HUDs stay quiet until the shell startup barrier opens (notch/dock settled).
+	const [startupReady, setStartupReady] = useState(false);
+	const startupReadyRef = useRef(false);
 	const [updateStatus, setUpdateStatus] = useState<string>("checking");
 	const [updateProgress, setUpdateProgress] = useState(0);
 
@@ -774,6 +777,7 @@ function OverlayApp() {
 
 	const showHudNow = useCallback(
 		(hud: Hud) => {
+			if (!startupReadyRef.current) return;
 			// Volume back while its exit with the mixer open still runs: the
 			// exit is cancelled, so its collapse never comes. Close the mixer
 			// now, or it would pin the returning HUD with no timer to hide it.
@@ -783,6 +787,27 @@ function OverlayApp() {
 		},
 		[applyHuds, collapseMixer]
 	);
+
+	// Join the shell startup barrier: query whether it already opened and listen for the event.
+	useEffect(() => {
+		let disposed = false;
+		const markReady = () => {
+			if (disposed || startupReadyRef.current) return;
+			startupReadyRef.current = true;
+			hoveredRef.current = NO_HUDS;
+			setStartupReady(true);
+		};
+		const stopPromise = listen("startup-ready", () => markReady());
+		invoke<boolean>("startup_complete")
+			.then((ready) => {
+				if (ready) markReady();
+			})
+			.catch(() => {});
+		return () => {
+			disposed = true;
+			stopPromise.then((stop) => stop()).catch(() => {});
+		};
+	}, []);
 
 	const hideHudNow = useCallback(
 		(hud: Hud) => applyHuds(hideHud(hudsRef.current, hud)),
@@ -970,7 +995,7 @@ function OverlayApp() {
 		});
 
 		const volPromise = listen("overlay-volume", (event: any) => {
-			if (splashActiveRef.current || !volumeOverlayEnabled) return;
+			if (splashActiveRef.current || !startupReadyRef.current || !volumeOverlayEnabled) return;
 			invoke("hide_native_osd");
 			const { volume: newVolume, is_muted } = event.payload;
 			setVolume(newVolume);
@@ -980,7 +1005,7 @@ function OverlayApp() {
 		});
 
 		const brightPromise = listen("overlay-brightness", (event: any) => {
-			if (splashActiveRef.current || !brightnessOverlayEnabled) return;
+			if (splashActiveRef.current || !startupReadyRef.current || !brightnessOverlayEnabled) return;
 			invoke("hide_native_osd");
 			const { brightness: newBrightness } = event.payload;
 			setBrightness(newBrightness);
@@ -1040,6 +1065,9 @@ function OverlayApp() {
 	// only), so this registers once.
 	useEffect(() => {
 		const onEdgeHover = (hud: Hud, hovered: boolean) => {
+			// Ignore edge hovers that happened while the shell was still starting; the mouse hook
+			// keeps its own hover state, so a fresh move into the edge shows the HUD again.
+			if (!startupReadyRef.current) return;
 			hoveredRef.current = { ...hoveredRef.current, [hud]: hovered };
 			if (splashActiveRef.current) return;
 			if (hovered) {
@@ -1282,14 +1310,20 @@ function OverlayApp() {
 
 		// Don't manage window visibility during splash — Rust handles it
 		if (screen !== "splash" && !splashActiveRef.current) {
-			syncWindow();
+			if (screen === "hud" && !startupReady) {
+				// Keep the overlay hidden until the shell startup barrier opens.
+				markOverlayShown(false);
+				void getCurrentWebviewWindow().hide().catch(() => {});
+			} else {
+				syncWindow();
+			}
 		}
 
 		return () => {
 			if (hideWindowTimeoutRef.current) clearTimeout(hideWindowTimeoutRef.current);
 		};
 		// `huds`: re-sync whenever a HUD shows or hides, as each mode change did.
-	}, [screen, huds, display.show, markOverlayShown]);
+	}, [screen, huds, display.show, markOverlayShown, startupReady]);
 
 	// ── Volume Controls ──
 	const sendVolume = useTrailingThrottle((newVol: number) => {

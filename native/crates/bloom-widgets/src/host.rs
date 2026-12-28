@@ -38,8 +38,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PM_NOREMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOWNOACTIVATE,
     WINDOWPOS, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_DESTROY,
     WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCHITTEST, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER,
-    WM_WINDOWPOSCHANGING, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCHITTEST, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE,
+    WM_TIMER, WM_WINDOWPOSCHANGING, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
     WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::UI::Composition::{ContainerVisual, Visual};
@@ -54,19 +54,25 @@ use crate::desktop::{
     primary_display, raise_for_gallery, register_class, restore_windows_after_edit_mode,
     send_to_desktop, set_full_region, set_union_region, store_window_pointer,
 };
+use crate::devices::DeviceBattery;
 use crate::fonts;
 use crate::gallery_view::{self, GalleryHit};
 use crate::geometry::{
     default_new_position, free_drag_rect, nearest_free_slot, quantize_placement, slot_placement,
-    slot_rect, widget_rect_px, widget_size_px, DisplayMetrics, Rect,
+    slot_rect, widget_rect_px, widget_size_dip, widget_size_px, DisplayMetrics, Rect,
 };
 use crate::gfx::{Gfx, Layer};
 use crate::glass::{Glass, Shape};
 use crate::layout::{Placement, WidgetInstance, WidgetKind, WidgetLayout, WidgetSize};
+use crate::media::MediaData;
+use crate::media_view;
 use crate::motion::Spring;
+use crate::photo::{self, ImageFrame};
+use crate::photo_view;
 use crate::service::{Command, StartConfig, WidgetEvent};
 use crate::settings::WidgetSettings;
 use crate::theme::Palette;
+use crate::weather_view;
 
 const SHOW_CLASS: PCWSTR = w!("BloomWidgetsShow");
 const INPUT_CLASS: PCWSTR = w!("BloomWidgetsInput");
@@ -82,6 +88,8 @@ const GALLERY_RADIUS_DIP: f32 = 20.0;
 /// Keeps the library drawer above Bloom's bottom dock (56 DIPs tall) with breathing room.
 const GALLERY_BOTTOM_MARGIN_DIP: f32 = 76.0;
 const MORPH_MS: u64 = 240;
+/// Spacing between the two edit-mode badges on Photos (remove × and change-photo).
+const PHOTO_BADGE_SPACING_DIP: f32 = 34.0;
 const WM_APP_WAKE: u32 = crate::service::WM_APP_WAKE;
 const WM_APP_REASSERT: u32 = WM_APP + 2;
 /// WM_MOUSELEAVE (defined in Win32::UI::Controls in windows-rs; kept local so this module does
@@ -259,7 +267,7 @@ unsafe extern "system" fn wnd_proc(
             }
             LRESULT(0)
         }
-        WM_DISPLAYCHANGE | WM_DPICHANGED => {
+        WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE => {
             push_event(hwnd, InputEvent::Reassert { followups: 2 });
             LRESULT(0)
         }
@@ -306,12 +314,14 @@ fn snap_spring() -> Spring {
     Spring::from_framer(420.0, 32.0, 1.0)
 }
 
-/// Newly added Clock/Battery widgets start as squares and Calendar widgets as wide tiles; every
-/// widget can be toggled afterwards.
+/// Newly added Clock/Battery/Weather/Photos widgets start as squares, Calendar and Now Playing as
+/// wide tiles; every widget can be toggled afterwards.
 fn default_size(kind: WidgetKind) -> WidgetSize {
     match kind {
-        WidgetKind::Clock | WidgetKind::Battery => WidgetSize::Square,
-        WidgetKind::Calendar => WidgetSize::Tile,
+        WidgetKind::Clock | WidgetKind::Battery | WidgetKind::Weather | WidgetKind::Photos => {
+            WidgetSize::Square
+        }
+        WidgetKind::Calendar | WidgetKind::NowPlaying => WidgetSize::Tile,
     }
 }
 
@@ -328,6 +338,38 @@ struct WidgetView {
     month: u32,
     /// Committed/target rectangle in host-window physical pixels (used for hit-testing and region).
     rect: Rect,
+    /// Photos: custom path (None = today's auto photo), decoded image, day it was loaded, and
+    /// visible crop position (`0.5` = centre).
+    photo_path: Option<String>,
+    photo: Option<ImageFrame>,
+    photo_day: Option<(i32, u32, u32)>,
+    photo_focus: [f32; 2],
+}
+
+fn refresh_view_photo(view: &mut WidgetView, custom: &Option<String>, now: LocalTime) {
+    if view.kind != WidgetKind::Photos {
+        return;
+    }
+    let day = (now.year, now.month, now.day);
+    let path_changed = view.photo_path != *custom;
+    let day_changed = custom.is_none() && view.photo_day != Some(day);
+    if !path_changed && !day_changed {
+        return;
+    }
+    view.photo_path = custom.clone();
+    view.photo_day = custom.is_none().then_some(day);
+    view.photo = match custom {
+        Some(path) => photo::decode_file(std::path::Path::new(path), 1024),
+        None => photo::todays_photo(&now),
+    };
+}
+
+struct PhotoPanDrag {
+    id: String,
+    start_x: f32,
+    start_y: f32,
+    start_focus: [f32; 2],
+    moved: bool,
 }
 
 struct WidgetDrag {
@@ -378,8 +420,16 @@ pub(crate) struct Host {
     edit_hover: Option<String>,
     hover: Option<(String, CalAction)>,
     drag: Option<WidgetDrag>,
+    photo_pan: Option<PhotoPanDrag>,
     now: LocalTime,
     battery: BatteryInfo,
+    /// Connected-device battery list fed by the shell's Bluetooth worker.
+    battery_devices: Vec<DeviceBattery>,
+    media: MediaData,
+    /// Decoded artwork/source icon for Now Playing and the URL key it was decoded from.
+    media_image: Option<ImageFrame>,
+    media_image_key: Option<(String, bool)>,
+    media_image_cover: bool,
     /// Remaining delayed desktop-layer reassert passes after a foreground change.
     reassert_left: u8,
     layout_shared: Arc<RwLock<WidgetLayout>>,
@@ -456,7 +506,14 @@ impl Host {
         let size = view.size;
         let year = view.year;
         let month = view.month;
+        let media = &self.media;
+        let media_image = self.media_image.as_ref();
+        let media_image_cover = self.media_image_cover;
+        let battery_devices = &self.battery_devices;
+        let photo = view.photo.as_ref();
+        let photo_focus = view.photo_focus;
         let show_remove = self.gallery.open && self.edit_hover.as_deref() == Some(view.id.as_str());
+        let show_photo_badge = show_remove && kind == WidgetKind::Photos;
         err(view.content.paint(w, h, scale, |dc| {
             match kind {
                 WidgetKind::Clock => {
@@ -473,12 +530,56 @@ impl Host {
                     settings,
                     hover,
                 ),
-                WidgetKind::Battery => {
-                    battery_view::paint_battery(dc, &gfx.dwrite, gfx, size, settings, battery)
-                }
+                WidgetKind::Battery => battery_view::paint_battery(
+                    dc,
+                    &gfx.dwrite,
+                    gfx,
+                    size,
+                    settings,
+                    battery,
+                    battery_devices,
+                ),
+                WidgetKind::Weather => weather_view::paint_weather(
+                    dc,
+                    &gfx.dwrite,
+                    gfx,
+                    size,
+                    settings,
+                    &settings.weather,
+                ),
+                WidgetKind::NowPlaying => media_view::paint_media(
+                    dc,
+                    &gfx.dwrite,
+                    gfx,
+                    size,
+                    settings,
+                    media,
+                    media_image,
+                    media_image_cover,
+                ),
+                WidgetKind::Photos => photo_view::paint_photos(
+                    dc,
+                    &gfx.dwrite,
+                    gfx,
+                    size,
+                    settings,
+                    photo,
+                    photo_focus,
+                ),
             }
             if show_remove {
                 let palette = Palette::from_settings(settings);
+                if show_photo_badge {
+                    crate::paint::photo_badge(
+                        dc,
+                        gfx,
+                        w - REMOVE_BADGE_OFFSET_DIP - PHOTO_BADGE_SPACING_DIP,
+                        REMOVE_BADGE_OFFSET_DIP,
+                        12.0,
+                        palette.ink(0.92),
+                        palette.bg,
+                    );
+                }
                 crate::paint::remove_badge(
                     dc,
                     gfx,
@@ -544,6 +645,10 @@ impl Host {
             year: self.now.year,
             month: self.now.month,
             rect: Rect::default(),
+            photo_path: instance.photo.clone(),
+            photo: None,
+            photo_day: None,
+            photo_focus: instance.photo_focus.unwrap_or([0.5, 0.5]),
         })
     }
 
@@ -618,6 +723,8 @@ impl Host {
             let rect = widget_rect_px(self.display, view.kind, view.size, &instance.placement);
             view.rect = rect;
             view.size = instance.size;
+            view.photo_focus = instance.photo_focus.unwrap_or([0.5, 0.5]);
+            refresh_view_photo(&mut view, &instance.photo, self.now);
             view.glass
                 .apply_theme(&self.palette())
                 .map_err(|e| e.to_string())?;
@@ -1048,8 +1155,84 @@ impl Host {
         err(self.views[index].glass.move_to(shape, [None; 5]))
     }
 
+    fn on_photo_pan_move(&mut self, x: f32, y: f32) -> Result<(), String> {
+        let scale = self.display.scale;
+        let Some(pan) = self.photo_pan.as_mut() else {
+            return Ok(());
+        };
+        let dx = x - pan.start_x;
+        let dy = y - pan.start_y;
+        if !pan.moved {
+            if dx * dx + dy * dy > (3.0 * scale) * (3.0 * scale) {
+                pan.moved = true;
+            } else {
+                return Ok(());
+            }
+        }
+        let id = pan.id.clone();
+        let start_focus = pan.start_focus;
+        let Some(index) = self.view_index(&id) else {
+            return Ok(());
+        };
+        let (kind, size, frame_dims, focus) = {
+            let view = &self.views[index];
+            let Some(frame) = view.photo.as_ref() else {
+                return Ok(());
+            };
+            (
+                view.kind,
+                view.size,
+                (frame.width as f32, frame.height as f32),
+                view.photo_focus,
+            )
+        };
+        let _ = focus;
+        let (w, h) = widget_size_dip(kind, size);
+        let (iw, ih) = frame_dims;
+        let dest_aspect = w / h;
+        let (sw, sh) = if iw / ih > dest_aspect {
+            (ih * dest_aspect, ih)
+        } else {
+            (iw, iw / dest_aspect)
+        };
+        let dx_dip = dx / scale;
+        let dy_dip = dy / scale;
+        let x_range = (iw - sw).max(0.0);
+        let y_range = (ih - sh).max(0.0);
+        let focus_x = if x_range > 0.0 {
+            start_focus[0] - dx_dip * (sw / w) / x_range
+        } else {
+            0.5
+        };
+        let focus_y = if y_range > 0.0 {
+            start_focus[1] - dy_dip * (sh / h) / y_range
+        } else {
+            0.5
+        };
+        let focus = [focus_x.clamp(0.0, 1.0), focus_y.clamp(0.0, 1.0)];
+        self.layout.set_photo_focus(&id, focus);
+        self.views[index].photo_focus = focus;
+        self.repaint_view_by_id(&id)
+    }
+
+    fn on_photo_pan_up(&mut self) -> Result<(), String> {
+        let Some(pan) = self.photo_pan.take() else {
+            return Ok(());
+        };
+        unsafe {
+            let _ = ReleaseCapture();
+        }
+        if pan.moved {
+            let id = pan.id;
+            if self.layout.get(&id).is_some() {
+                self.commit_layout();
+            }
+        }
+        Ok(())
+    }
+
     fn on_widget_down(&mut self, x: f32, y: f32) -> Result<(), String> {
-        if self.drag.is_some() {
+        if self.drag.is_some() || self.photo_pan.is_some() {
             return Ok(());
         }
         let Some(index) = self.view_at(x, y) else {
@@ -1058,22 +1241,64 @@ impl Host {
         let scale = self.display.scale;
         let view = &self.views[index];
         if self.gallery.open {
-            // In edit mode the top-right corner badge removes the widget; anywhere else starts a
-            // move (calendar arrows stay as buttons only outside edit mode).
-            let (w, _) = crate::geometry::widget_size_dip(view.kind, view.size);
+            // In edit mode the top-right badge removes the widget; Photos also gets a change-photo
+            // badge just to its left. Anywhere else on the card starts a move.
+            let (w, _) = widget_size_dip(view.kind, view.size);
             let lx = (x - view.rect.x) / scale;
             let ly = (y - view.rect.y) / scale;
+            let hit_radius = REMOVE_BADGE_HIT_DIP * REMOVE_BADGE_HIT_DIP;
+            if view.kind == WidgetKind::Photos {
+                let px = lx - (w - REMOVE_BADGE_OFFSET_DIP - PHOTO_BADGE_SPACING_DIP);
+                let py = ly - REMOVE_BADGE_OFFSET_DIP;
+                if px * px + py * py <= hit_radius {
+                    let id = view.id.clone();
+                    if let Some(path) = photo::pick_photo_file(self.input.0 as isize) {
+                        self.layout.set_photo(&id, Some(path));
+                        self.sync_views()?;
+                        self.commit_layout();
+                        return self.set_edit_hover(self.edit_hover_at(x, y));
+                    }
+                    return Ok(());
+                }
+            }
             let dx = lx - (w - REMOVE_BADGE_OFFSET_DIP);
             let dy = ly - REMOVE_BADGE_OFFSET_DIP;
-            if dx * dx + dy * dy <= REMOVE_BADGE_HIT_DIP * REMOVE_BADGE_HIT_DIP {
+            if dx * dx + dy * dy <= hit_radius {
                 let id = view.id.clone();
                 return self.remove_widget(&id);
             }
-        } else if view.kind == WidgetKind::Calendar {
+        } else {
             let lx = (x - view.rect.x) / scale;
             let ly = (y - view.rect.y) / scale;
-            if let CalendarHit::Action(action) = calendar_view::hit_calendar(view.size, lx, ly) {
-                return self.apply_calendar_action(index, action);
+            if view.kind == WidgetKind::NowPlaying && self.media.has_media {
+                if let Some(action) = media_view::hit_media(view.size, lx, ly) {
+                    self.emit(WidgetEvent::MediaCommand { action });
+                    return Ok(());
+                }
+            }
+            if view.kind == WidgetKind::Calendar {
+                if let CalendarHit::Action(action) = calendar_view::hit_calendar(view.size, lx, ly)
+                {
+                    return self.apply_calendar_action(index, action);
+                }
+            }
+            if view.kind == WidgetKind::Photos {
+                // Normal desktop mode: dragging a Photos widget pans its image instead of moving
+                // the card (moving is done in edit mode, where every widget drags by its body).
+                let (id, focus) = (view.id.clone(), view.photo_focus);
+                self.hover = None;
+                self.gallery.hovered = None;
+                self.photo_pan = Some(PhotoPanDrag {
+                    id,
+                    start_x: x,
+                    start_y: y,
+                    start_focus: focus,
+                    moved: false,
+                });
+                unsafe {
+                    let _ = SetCapture(self.input);
+                }
+                return Ok(());
             }
         }
         let (id, rect) = (view.id.clone(), view.rect);
@@ -1314,7 +1539,7 @@ impl Host {
                 Ok(())
             }
             InputEvent::Leave => {
-                if self.drag.is_none() && self.gallery.drag.is_none() {
+                if self.drag.is_none() && self.gallery.drag.is_none() && self.photo_pan.is_none() {
                     if self.gallery.open {
                         self.set_gallery_hover(None, false)?;
                         self.set_edit_hover(None)?;
@@ -1326,7 +1551,9 @@ impl Host {
             }
             InputEvent::Move(x, y) => {
                 let (fx, fy) = (x as f32, y as f32);
-                if self.gallery.drag.is_some() || self.drag.is_some() {
+                if self.photo_pan.is_some() {
+                    self.on_photo_pan_move(fx, fy)
+                } else if self.gallery.drag.is_some() || self.drag.is_some() {
                     if self.gallery.drag.is_some() {
                         self.on_gallery_move(fx, fy)
                     } else {
@@ -1347,7 +1574,7 @@ impl Host {
             }
             InputEvent::LDown(x, y) => {
                 let (fx, fy) = (x as f32, y as f32);
-                if self.drag.is_some() || self.gallery.drag.is_some() {
+                if self.drag.is_some() || self.gallery.drag.is_some() || self.photo_pan.is_some() {
                     return Ok(());
                 }
                 if self.gallery.open {
@@ -1365,7 +1592,9 @@ impl Host {
             }
             InputEvent::LUp(x, y) => {
                 let (fx, fy) = (x as f32, y as f32);
-                if self.gallery.drag.is_some() {
+                if self.photo_pan.is_some() {
+                    self.on_photo_pan_up()
+                } else if self.gallery.drag.is_some() {
                     self.on_gallery_up(fx, fy)
                 } else if self.drag.is_some() {
                     self.on_widget_up(fx, fy)
@@ -1375,7 +1604,8 @@ impl Host {
             }
             InputEvent::RUp(x, y) => {
                 let (fx, fy) = (x as f32, y as f32);
-                if self.drag.is_none() && self.view_at(fx, fy).is_some() {
+                if self.drag.is_none() && self.photo_pan.is_none() && self.view_at(fx, fy).is_some()
+                {
                     self.on_widget_right_click(fx, fy)
                 } else {
                     Ok(())
@@ -1398,11 +1628,21 @@ impl Host {
         if !minute_changed && !battery_changed {
             return Ok(());
         }
+        if day_changed {
+            let now = self.now;
+            for view in &mut self.views {
+                if view.kind == WidgetKind::Photos && view.photo_path.is_none() {
+                    refresh_view_photo(view, &None, now);
+                }
+            }
+        }
         for view in &self.views {
             let repaint = match view.kind {
                 WidgetKind::Clock => minute_changed,
                 WidgetKind::Calendar => minute_changed && day_changed,
                 WidgetKind::Battery => battery_changed,
+                WidgetKind::Photos => day_changed,
+                WidgetKind::Weather | WidgetKind::NowPlaying => false,
             };
             if repaint {
                 self.paint_view(view)?;
@@ -1443,6 +1683,11 @@ impl Host {
                         let _ = ReleaseCapture();
                     }
                 }
+                if self.photo_pan.take().is_some() {
+                    unsafe {
+                        let _ = ReleaseCapture();
+                    }
+                }
                 self.layout = sanitized;
                 self.resolve_layout_overlaps();
                 self.sync_views()?;
@@ -1452,6 +1697,55 @@ impl Host {
             }
             Command::SetSettings(settings) => {
                 self.apply_settings(settings)?;
+                Ok(false)
+            }
+            Command::SetMedia(media) => {
+                if self.media != media {
+                    self.media = media;
+                    let source_key = self
+                        .media
+                        .image_source()
+                        .map(|(url, cover)| (url.to_string(), cover));
+                    if self.media_image_key != source_key {
+                        let mut decoded: Option<ImageFrame> = None;
+                        let mut cover = source_key.as_ref().is_some_and(|(_, c)| *c);
+                        if let Some((url, is_cover)) = self.media.image_source() {
+                            if let Some(frame) = photo::decode_data_url(url, 512) {
+                                decoded = Some(frame);
+                                cover = is_cover;
+                            } else if is_cover {
+                                // Artwork failed to decode: fall back to the source app icon.
+                                if let Some(icon) = self.media.source_icon.as_deref() {
+                                    if let Some(frame) = photo::decode_data_url(icon, 512) {
+                                        decoded = Some(frame);
+                                        cover = false;
+                                    }
+                                }
+                            }
+                        }
+                        self.media_image = decoded;
+                        self.media_image_cover = cover;
+                        self.media_image_key = source_key;
+                    }
+                    for index in 0..self.views.len() {
+                        if self.views[index].kind == WidgetKind::NowPlaying {
+                            let view = &self.views[index];
+                            self.paint_view(view)?;
+                        }
+                    }
+                }
+                Ok(false)
+            }
+            Command::SetBatteryDevices(devices) => {
+                if self.battery_devices != devices {
+                    self.battery_devices = devices;
+                    for index in 0..self.views.len() {
+                        if self.views[index].kind == WidgetKind::Battery {
+                            let view = &self.views[index];
+                            self.paint_view(view)?;
+                        }
+                    }
+                }
                 Ok(false)
             }
             Command::OpenGallery => {
@@ -1681,8 +1975,14 @@ fn run_inner(
         hover: None,
         edit_hover: None,
         drag: None,
+        photo_pan: None,
         now,
         battery,
+        battery_devices: Vec::new(),
+        media: MediaData::default(),
+        media_image: None,
+        media_image_key: None,
+        media_image_cover: false,
         reassert_left: 0,
         layout_shared,
         gallery_shared: gallery_shared.clone(),
@@ -1701,6 +2001,11 @@ fn run_inner(
     }
     send_to_desktop(show);
     send_to_desktop(input);
+    // Startup often races Explorer/Bloom's AppBars being created and raised; schedule the same
+    // finite settle passes used after a foreground change so widgets land above the desktop
+    // shell even when the desktop was not focused when Bloom started.
+    host.reassert_left = 2;
+    push_event(show, InputEvent::Reassert { followups: 0 });
     host.emit(WidgetEvent::Started {
         layout: host.layout.clone(),
     });

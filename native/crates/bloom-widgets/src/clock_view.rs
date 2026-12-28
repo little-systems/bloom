@@ -26,13 +26,24 @@ fn paint_analog_clock(
     radius: f32,
     palette: Palette,
 ) {
-    stroke_ring(dc, gfx, cx, cy, radius, 1.5, palette.ink(0.16));
+    // Calm watch face: faint filled disc, thin outer ring, minute dots and bold rounded hour bars.
+    fill_circle(dc, cx, cy, radius - 1.5, palette.ink(0.045));
+    stroke_ring(dc, gfx, cx, cy, radius, 1.2, palette.ink(0.15));
+    for minute in 0..60 {
+        if minute % 5 == 0 {
+            continue;
+        }
+        let angle = minute as f32 * 6.0;
+        let (x0, y0) = hand_end(cx, cy, radius - 6.4, angle);
+        let (x1, y1) = hand_end(cx, cy, radius - 4.2, angle);
+        line(dc, gfx, x0, y0, x1, y1, 1.0, palette.ink(0.20));
+    }
     for hour in 0..12 {
         let angle = hour as f32 * 30.0;
-        let major = hour % 3 == 0;
-        let inner = radius - if major { 9.0 } else { 6.0 };
+        let quarter = hour % 3 == 0;
+        let inner = radius - if quarter { 12.5 } else { 10.5 };
         let (x0, y0) = hand_end(cx, cy, inner, angle);
-        let (x1, y1) = hand_end(cx, cy, radius - 2.5, angle);
+        let (x1, y1) = hand_end(cx, cy, radius - 4.5, angle);
         line(
             dc,
             gfx,
@@ -40,17 +51,20 @@ fn paint_analog_clock(
             y0,
             x1,
             y1,
-            if major { 2.0 } else { 1.4 },
-            palette.ink(if major { 0.72 } else { 0.38 }),
+            if quarter { 3.4 } else { 2.6 },
+            palette.ink(if quarter { 0.90 } else { 0.72 }),
         );
     }
     let hour_angle = ((now.hour % 12) as f32 + now.minute as f32 / 60.0) * 30.0;
     let minute_angle = now.minute as f32 * 6.0;
-    let (hx, hy) = hand_end(cx, cy, radius * 0.48, hour_angle);
-    let (mx, my) = hand_end(cx, cy, radius * 0.72, minute_angle);
-    line(dc, gfx, cx, cy, hx, hy, 3.4, palette.ink(0.94));
-    line(dc, gfx, cx, cy, mx, my, 2.2, palette.ink(0.94));
-    fill_circle(dc, cx, cy, 3.0, palette.ink(0.94));
+    let (h_tail_x, h_tail_y) = hand_end(cx, cy, radius * 0.14, hour_angle + 180.0);
+    let (hx, hy) = hand_end(cx, cy, radius * 0.46, hour_angle);
+    let (m_tail_x, m_tail_y) = hand_end(cx, cy, radius * 0.16, minute_angle + 180.0);
+    let (mx, my) = hand_end(cx, cy, radius * 0.74, minute_angle);
+    line(dc, gfx, h_tail_x, h_tail_y, hx, hy, 4.2, palette.ink(0.96));
+    line(dc, gfx, m_tail_x, m_tail_y, mx, my, 2.6, palette.ink(0.96));
+    fill_circle(dc, cx, cy, 4.4, palette.ink(0.95));
+    fill_circle(dc, cx, cy, 1.7, palette.bg);
 }
 
 pub fn paint_clock(
@@ -120,7 +134,7 @@ pub fn paint_clock(
                 palette.muted(),
                 Align::Left,
             );
-            paint_analog_clock(dc, gfx, now, TILE_WIDTH_DIP - 76.0, 100.0, 50.0, palette);
+            paint_analog_clock(dc, gfx, now, TILE_WIDTH_DIP - 74.0, 100.0, 52.0, palette);
         }
     }
 }

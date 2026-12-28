@@ -51,6 +51,7 @@ impl Color {
 pub enum Align {
     Left,
     Center,
+    Right,
 }
 
 fn brush(dc: &ID2D1DeviceContext, c: Color) -> Option<ID2D1SolidColorBrush> {
@@ -163,6 +164,7 @@ fn make_format(
         let _ = f.SetTextAlignment(match align {
             Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
             Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
+            Align::Right => DWRITE_TEXT_ALIGNMENT_TRAILING,
         });
         let _ = f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
@@ -195,6 +197,16 @@ pub fn text(
         let Ok(fmt) = make_format(dw, size, weight, align) else {
             return;
         };
+        // Character ellipsis for clipped titles/artist/device names instead of a hard cut.
+        let _ellipsis = dw.CreateEllipsisTrimmingSign(&fmt).ok();
+        if let Some(sign) = _ellipsis.as_ref() {
+            let trimming = DWRITE_TRIMMING {
+                granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                delimiter: 0,
+                delimiterCount: 0,
+            };
+            let _ = fmt.SetTrimming(&trimming, sign);
+        }
         let utf: Vec<u16> = s.encode_utf16().collect();
         let Ok(layout) = dw.CreateTextLayout(&utf, &fmt, w, h) else {
             return;
@@ -205,6 +217,39 @@ pub fn text(
             &b,
             D2D1_DRAW_TEXT_OPTIONS_CLIP,
         );
+    }
+}
+
+/// Fills a convex polygon with softened outer corners (SF-style media icons).
+pub fn fill_rounded_polygon(
+    dc: &ID2D1DeviceContext,
+    gfx: &Gfx,
+    points: &[Vector2],
+    c: Color,
+    round_width: f32,
+) {
+    if points.len() < 3 || c.a <= 0.0 {
+        return;
+    }
+    let Some(b) = brush(dc, c) else { return };
+    unsafe {
+        let Ok(factory) = dc.GetFactory() else { return };
+        let Ok(geo) = factory.CreatePathGeometry() else {
+            return;
+        };
+        let Ok(sink) = geo.Open() else { return };
+        sink.SetFillMode(D2D1_FILL_MODE_WINDING);
+        sink.BeginFigure(points[0], D2D1_FIGURE_BEGIN_FILLED);
+        for point in &points[1..] {
+            sink.AddLine(*point);
+        }
+        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+        if sink.Close().is_ok() {
+            dc.FillGeometry(&geo, &b, None::<&ID2D1Brush>);
+            if round_width > 0.0 {
+                dc.DrawGeometry(&geo, &b, round_width, &gfx.round);
+            }
+        }
     }
 }
 
@@ -289,6 +334,55 @@ pub fn stroke_arc(
             dc.DrawGeometry(&geo, &b, width, &gfx.round);
         }
     }
+}
+
+/// Neutral edit-mode "change photo" badge: a filled circle with a small photo glyph.
+pub fn photo_badge(
+    dc: &ID2D1DeviceContext,
+    gfx: &Gfx,
+    cx: f32,
+    cy: f32,
+    radius: f32,
+    fill: Color,
+    glyph: Color,
+) {
+    fill_circle(dc, cx, cy, radius, fill);
+    let w = radius * 0.86;
+    let h = radius * 0.68;
+    let x = cx - w / 2.0;
+    let y = cy - h / 2.0;
+    stroke_round(dc, x, y, w, h, 1.8, 1.5, glyph);
+    fill_circle(dc, x + w * 0.70, y + h * 0.30, 1.3, glyph);
+    line(
+        dc,
+        gfx,
+        x + w * 0.18,
+        y + h * 0.80,
+        x + w * 0.42,
+        y + h * 0.50,
+        1.2,
+        glyph,
+    );
+    line(
+        dc,
+        gfx,
+        x + w * 0.42,
+        y + h * 0.50,
+        x + w * 0.62,
+        y + h * 0.70,
+        1.2,
+        glyph,
+    );
+    line(
+        dc,
+        gfx,
+        x + w * 0.62,
+        y + h * 0.70,
+        x + w * 0.82,
+        y + h * 0.46,
+        1.2,
+        glyph,
+    );
 }
 
 /// Neutral remove badge shown on a widget while edit mode is open: a filled circle with an ×.
