@@ -218,7 +218,17 @@
 			"enableDesc": "Native desktop widgets that stay on your desktop, behind open apps.",
 			"gallery": "Widget Library",
 			"galleryDesc": "Show the desktop and open the widget library. Drag widgets out, arrange them, then click Done.",
-			"addWidgets": "Add Widgets…"
+			"addWidgets": "Add Widgets…",
+			"onDesktop": "On your desktop",
+			"widgetClock": "Clock",
+			"widgetCalendar": "Calendar",
+			"widgetBattery": "Battery",
+			"widgetWeather": "Weather",
+			"widgetNowPlaying": "Now Playing",
+			"widgetPhotos": "Photos",
+			"square": "Square",
+			"tile": "Tile",
+			"resizeWidget": "Resize {{widget}}"
 		},
 		"overlays": {
 			"volume": "Volume HUD",

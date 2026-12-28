@@ -8,9 +8,9 @@ use windows::Win32::Graphics::DirectWrite::IDWriteFactory;
 use crate::calendar::{
     calendar_offset, days_in_month, LocalTime, MONTHS, MONTHS_SHORT, WEEKDAYS_SHORT_SUN0,
 };
-use crate::geometry::{widget_size_dip, Rect};
+use crate::geometry::{design_size_dip, Rect};
 use crate::gfx::Gfx;
-use crate::layout::{WidgetKind, WidgetSize};
+use crate::layout::WidgetSize;
 use crate::paint::{chevron, fill_circle, fill_round, stroke_round, text, Align};
 use crate::settings::WidgetSettings;
 use crate::theme::Palette;
@@ -54,7 +54,9 @@ struct CalMetrics {
 }
 
 fn metrics(size: WidgetSize) -> CalMetrics {
-    let width = widget_size_dip(WidgetKind::Calendar, size).0;
+    // Painters and hit geometry live in the 200/412-DIP design space and are scaled onto the
+    // actual macOS footprint when painted.
+    let width = design_size_dip(size).0;
     let small = size == WidgetSize::Square;
     // The tile uses the width for a roomier seven-column grid instead of leaving wide margins.
     let (pad_x, grid_w, grid_y, row_h, day_cell, heading_size, weekday_size, day_size) = if small {
@@ -279,8 +281,8 @@ pub fn paint_calendar(
             Align::Center,
         );
     }
-    // Six rows end inside the 200-DIP card height on both footprints.
-    debug_assert!(m.grid_y + 5.0 * m.row_h + m.day_cell <= crate::geometry::WIDGET_HEIGHT_DIP);
+    // Six rows end inside the 200-DIP design card height on both footprints.
+    debug_assert!(m.grid_y + 5.0 * m.row_h + m.day_cell <= crate::geometry::DESIGN_HEIGHT_DIP);
     debug_assert!(nav.right() <= m.width);
 }
 
@@ -325,12 +327,12 @@ mod tests {
         for size in WidgetSize::ALL {
             let m = metrics(size);
             let last_row_bottom = m.grid_y + 5.0 * m.row_h + m.day_cell;
-            assert!(last_row_bottom <= crate::geometry::WIDGET_HEIGHT_DIP);
+            assert!(last_row_bottom <= crate::geometry::DESIGN_HEIGHT_DIP);
             let heading_current = nav_rect(m).x - 6.0 - m.pad_x;
             let heading_browsing = today_rect(m).x - 4.0 - m.pad_x;
             assert!(heading_current > 90.0);
             assert!(heading_browsing > 80.0);
-            assert_eq!(m.width, widget_size_dip(WidgetKind::Calendar, size).0);
+            assert_eq!(m.width, design_size_dip(size).0);
             assert!((m.pad_x + m.grid_w + m.pad_x - m.width).abs() < 0.01);
         }
     }

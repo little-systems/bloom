@@ -2062,6 +2062,54 @@ button.widget-pill--available:disabled {
 	color: var(--bloom-text-muted);
 }
 
+.widget-size-toggle {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	padding: 2px;
+	border: 1px solid var(--bloom-border, rgba(255, 255, 255, 0.08));
+	border-radius: 8px;
+	background: color-mix(in srgb, var(--bloom-text) 4%, transparent);
+}
+
+.widget-size-toggle button {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	height: 26px;
+	padding: 0 9px;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.55));
+	font: inherit;
+	font-size: 11px;
+	font-weight: 500;
+	cursor: pointer;
+	transition:
+		background 0.15s ease,
+		color 0.15s ease;
+}
+
+.widget-size-toggle button:hover:enabled {
+	color: var(--bloom-text, white);
+}
+
+.widget-size-toggle button[aria-pressed="true"] {
+	background: color-mix(in srgb, var(--bloom-text) 12%, transparent);
+	color: var(--bloom-text, white);
+}
+
+.widget-size-toggle button:focus-visible {
+	outline: 2px solid var(--bloom-text, #fff);
+	outline-offset: 2px;
+}
+
+.widget-size-toggle button:disabled {
+	opacity: 0.6;
+	cursor: default;
+}
+
 /* Recent custom Start icons: the remove button shows on hover or keyboard focus. */
 .start-icon-recent {
 	position: relative;

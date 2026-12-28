@@ -1,17 +1,78 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { LayoutGrid, Sparkles } from "lucide-react";
+import {
+	BatteryMedium,
+	CalendarDays,
+	Clock3,
+	CloudSun,
+	Image as ImageIcon,
+	LayoutGrid,
+	Music2,
+	RectangleHorizontal,
+	Sparkles,
+	Square,
+	type LucideIcon
+} from "lucide-react";
 import { t, useTranslation } from "../i18n";
+import { listen } from "../tauriEvent";
 import { SettingRow } from "./SettingRow";
+
+type WidgetSize = "square" | "tile";
+
+interface WidgetInstance {
+	id: string;
+	kind: string;
+	size: WidgetSize;
+}
+
+interface WidgetsStatus {
+	running: boolean;
+	layout: { version: number; widgets: WidgetInstance[] };
+	galleryOpen: boolean;
+}
 
 interface WidgetsTabProps {
 	widgetsEnabled: boolean;
 	toggleWidgets: () => void;
 }
 
+const WIDGET_META: Record<string, { icon: LucideIcon; labelKey: string }> = {
+	clock: { icon: Clock3, labelKey: "settings.desktopWidgets.widgetClock" },
+	calendar: { icon: CalendarDays, labelKey: "settings.desktopWidgets.widgetCalendar" },
+	battery: { icon: BatteryMedium, labelKey: "settings.desktopWidgets.widgetBattery" },
+	weather: { icon: CloudSun, labelKey: "settings.desktopWidgets.widgetWeather" },
+	nowPlaying: { icon: Music2, labelKey: "settings.desktopWidgets.widgetNowPlaying" },
+	photos: { icon: ImageIcon, labelKey: "settings.desktopWidgets.widgetPhotos" }
+};
+
 export function WidgetsTab({ widgetsEnabled, toggleWidgets }: WidgetsTabProps) {
 	useTranslation();
 	const [error, setError] = useState("");
+	const [widgets, setWidgets] = useState<WidgetInstance[]>([]);
+	const [pendingId, setPendingId] = useState<string | null>(null);
+
+	const refresh = useCallback(async () => {
+		try {
+			const status = await invoke<WidgetsStatus>("widgets_status");
+			setWidgets(status.layout.widgets);
+		} catch {
+			setWidgets([]);
+		}
+	}, []);
+
+	useEffect(() => {
+		if (!widgetsEnabled) {
+			setWidgets([]);
+			return;
+		}
+		void refresh();
+		const changed = listen<WidgetsStatus>("widgets-changed", (event) => {
+			setWidgets(event.payload.layout.widgets);
+		});
+		return () => {
+			void changed.then((stop) => stop());
+		};
+	}, [widgetsEnabled, refresh]);
 
 	const openLibrary = async () => {
 		setError("");
@@ -20,6 +81,22 @@ export function WidgetsTab({ widgetsEnabled, toggleWidgets }: WidgetsTabProps) {
 			await invoke("widgets_open_gallery");
 		} catch (e) {
 			setError(String(e));
+		}
+	};
+
+	const resizeWidget = async (id: string, size: WidgetSize) => {
+		setError("");
+		setPendingId(id);
+		setWidgets((current) =>
+			current.map((widget) => (widget.id === id ? { ...widget, size } : widget))
+		);
+		try {
+			await invoke("widgets_set_size", { id, size });
+		} catch (e) {
+			setError(String(e));
+			void refresh();
+		} finally {
+			setPendingId((current) => (current === id ? null : current));
 		}
 	};
 
@@ -43,7 +120,7 @@ export function WidgetsTab({ widgetsEnabled, toggleWidgets }: WidgetsTabProps) {
 					icon={Sparkles}
 					label={t("settings.desktopWidgets.gallery")}
 					desc={t("settings.desktopWidgets.galleryDesc")}
-					divider={false}
+					divider={widgetsEnabled && widgets.length > 0}
 				>
 					<button
 						type="button"
@@ -54,6 +131,61 @@ export function WidgetsTab({ widgetsEnabled, toggleWidgets }: WidgetsTabProps) {
 					</button>
 				</SettingRow>
 			</div>
+			{widgetsEnabled && widgets.length > 0 && (
+				<>
+					<div className="setting-group-label setting-group-label--spaced">
+						{t("settings.desktopWidgets.onDesktop")}
+					</div>
+					<div className="setting-group">
+						{widgets.map((widget, index) => {
+							const meta = WIDGET_META[widget.kind] ?? {
+								icon: LayoutGrid,
+								labelKey: "settings.groups.widgets"
+							};
+							const label = t(meta.labelKey);
+							return (
+								<SettingRow
+									key={widget.id}
+									icon={meta.icon}
+									label={label}
+									divider={index < widgets.length - 1}
+								>
+									<div
+										className="widget-size-toggle"
+										role="group"
+										aria-label={t("settings.desktopWidgets.resizeWidget", {
+											widget: label
+										})}
+									>
+										{(["square", "tile"] as const).map((size) => (
+											<button
+												key={size}
+												type="button"
+												aria-pressed={widget.size === size}
+												disabled={pendingId === widget.id}
+												onClick={() => void resizeWidget(widget.id, size)}
+											>
+												{size === "square" ? (
+													<Square size={11} />
+												) : (
+													<RectangleHorizontal size={12} />
+												)}
+												<span>
+													{t(
+														size === "square"
+															? "settings.desktopWidgets.square"
+															: "settings.desktopWidgets.tile"
+													)}
+												</span>
+											</button>
+										))}
+									</div>
+								</SettingRow>
+							);
+						})}
+					</div>
+				</>
+			)}
 			{error && (
 				<p className="widget-error" role="alert">
 					{error}

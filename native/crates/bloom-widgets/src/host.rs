@@ -33,17 +33,18 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, DispatchMessageW, GetMessageW, KillTimer, LoadCursorW,
-    PeekMessageW, PostMessageW, SetCursor, SetLayeredWindowAttributes, SetTimer, ShowWindow,
-    TranslateMessage, EVENT_SYSTEM_FOREGROUND, HWND_TOP, IDC_ARROW, IDC_HAND, IDC_SIZEALL,
-    LWA_ALPHA, MA_NOACTIVATE, MSG, PM_NOREMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SW_SHOWNOACTIVATE, WINDOWPOS, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
-    WM_APP, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_RBUTTONUP,
-    WM_SETCURSOR, WM_SETTINGCHANGE, WM_TIMER, WM_WINDOWPOSCHANGING, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
+    PeekMessageW, PostMessageW, SetCursor, SetLayeredWindowAttributes, SetTimer, SetWindowPos,
+    ShowWindow, TranslateMessage, EVENT_SYSTEM_FOREGROUND, HWND_TOP, IDC_ARROW, IDC_HAND,
+    IDC_SIZEALL, LWA_ALPHA, MA_NOACTIVATE, MSG, PM_NOREMOVE, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_NOZORDER, SW_SHOWNOACTIVATE, WINDOWPOS, WINEVENT_OUTOFCONTEXT,
+    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND,
+    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_NCHITTEST, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_TIMER, WM_WINDOWPOSCHANGING,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+    WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::UI::Composition::{ContainerVisual, Visual};
-use windows_numerics::Vector3;
+use windows_numerics::{Matrix3x2, Vector3};
 
 use crate::battery_view::{self, BatteryInfo};
 use crate::calendar::{move_month, next_minute_delay_ms, same_day, LocalTime};
@@ -58,8 +59,10 @@ use crate::devices::DeviceBattery;
 use crate::fonts;
 use crate::gallery_view::{self, GalleryHit};
 use crate::geometry::{
-    default_new_position, free_drag_rect, nearest_free_slot, quantize_placement, slot_placement,
-    slot_rect, widget_rect_px, widget_size_dip, widget_size_px, DisplayMetrics, Rect,
+    default_new_position, design_scale, design_size_dip, free_drag_rect, legacy_widget_rect_px,
+    legacy_widget_size_dip, nearest_free_slot, quantize_placement, slot_placement, slot_rect,
+    to_design_coords, widget_rect_px, widget_size_dip, widget_size_px, DisplayMetrics, Rect,
+    GAP_DIP, LEGACY_GAP_DIP, LEGACY_LAYOUT_SCALE,
 };
 use crate::gfx::{Gfx, Layer};
 use crate::glass::{Glass, Shape};
@@ -82,15 +85,16 @@ const MORPH_TIMER_ID: usize = 3;
 const GALLERY_TOP_TIMER_ID: usize = 4;
 const MEDIA_ANIM_TIMER_ID: usize = 5;
 /// Remove badge centre offset from the card's top-right rounded corner (DIPs), and its hit radius.
-const REMOVE_BADGE_OFFSET_DIP: f32 = 24.0;
-const REMOVE_BADGE_HIT_DIP: f32 = 15.0;
-const WIDGET_RADIUS_DIP: f32 = 24.0;
+const REMOVE_BADGE_OFFSET_DIP: f32 = 20.0;
+const REMOVE_BADGE_HIT_DIP: f32 = 14.0;
+const BADGE_RADIUS_DIP: f32 = 11.0;
+const WIDGET_RADIUS_DIP: f32 = 22.0;
 const GALLERY_RADIUS_DIP: f32 = 20.0;
 /// Keeps the library drawer above Bloom's bottom dock (56 DIPs tall) with breathing room.
 const GALLERY_BOTTOM_MARGIN_DIP: f32 = 76.0;
 const MORPH_MS: u64 = 240;
-/// Spacing between the two edit-mode badges on Photos (remove × and change-photo).
-const PHOTO_BADGE_SPACING_DIP: f32 = 34.0;
+/// Spacing between the edit-mode badges on Photos (move, change-photo, remove).
+const PHOTO_BADGE_SPACING_DIP: f32 = 30.0;
 const WM_APP_WAKE: u32 = crate::service::WM_APP_WAKE;
 const WM_APP_REASSERT: u32 = WM_APP + 2;
 /// WM_MOUSELEAVE (defined in Win32::UI::Controls in windows-rs; kept local so this module does
@@ -136,6 +140,8 @@ enum InputEvent {
     KeepGalleryTop,
     /// Advance hover/press spring animations on the classic media player.
     MediaAnimTick,
+    /// Monitor resolution/DPI (or display settings) changed; re-read metrics and repaint at scale.
+    DisplayChanged,
     /// Put the host back in the desktop layer, then run `followups` short delayed passes so the
     /// shell's Win+D / Show Desktop animation cannot finish by raising itself above the widgets.
     Reassert {
@@ -293,7 +299,7 @@ unsafe extern "system" fn wnd_proc(
             LRESULT(0)
         }
         WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE => {
-            push_event(hwnd, InputEvent::Reassert { followups: 2 });
+            push_event(hwnd, InputEvent::DisplayChanged);
             LRESULT(0)
         }
         WM_DESTROY => LRESULT(0),
@@ -543,7 +549,8 @@ impl Host {
         let scale = self.display.scale;
         let lx = (x - view.rect.x) / scale;
         let ly = (y - view.rect.y) / scale;
-        media_view::hit_media_part(view.size, lx, ly).map(|part| (view.id.clone(), part))
+        let (dx, dy) = to_design_coords(view.size, lx, ly);
+        media_view::hit_media_part(view.size, dx, dy).map(|part| (view.id.clone(), part))
     }
 
     fn media_interaction_for(&self, id: &str, now: Instant) -> MediaInteraction {
@@ -703,12 +710,12 @@ impl Host {
         }
     }
 
-    fn apply_volume_from_x(&mut self, id: &str, lx: f32) -> Result<(), String> {
+    fn apply_volume_from_x(&mut self, id: &str, design_x: f32) -> Result<(), String> {
         let Some(index) = self.view_index(id) else {
             return Ok(());
         };
         let size = self.views[index].size;
-        let volume = media_view::volume_from_x(size, lx);
+        let volume = media_view::volume_from_x(size, design_x);
         if (volume - self.volume).abs() > 0.002 {
             self.volume = volume;
             self.emit(WidgetEvent::SetVolume { volume });
@@ -796,7 +803,23 @@ impl Host {
         let photo_zoom = view.photo_zoom;
         let show_remove = self.gallery.open && self.edit_hover.as_deref() == Some(view.id.as_str());
         let show_photo_badge = show_remove && kind == WidgetKind::Photos;
+        let (sx, sy) = design_scale(size);
         err(view.content.paint(w, h, scale, |dc| {
+            // Painters are authored on the 200×200 / 412×200 design canvas; map that canvas onto
+            // the current macOS footprint so type, padding, art and controls scale proportionally.
+            let mut base = Matrix3x2::default();
+            unsafe {
+                dc.GetTransform(&mut base);
+                let scaled = Matrix3x2 {
+                    M11: base.M11 * sx,
+                    M12: base.M12,
+                    M21: base.M21,
+                    M22: base.M22 * sy,
+                    M31: base.M31,
+                    M32: base.M32,
+                };
+                dc.SetTransform(&scaled);
+            }
             match kind {
                 WidgetKind::Clock => {
                     clock_view::paint_clock(dc, &gfx.dwrite, gfx, &now, size, settings)
@@ -853,6 +876,9 @@ impl Host {
                     photo_zoom,
                 ),
             }
+            unsafe {
+                dc.SetTransform(&base);
+            }
             if show_remove {
                 let palette = Palette::from_settings(settings);
                 if show_photo_badge {
@@ -861,7 +887,7 @@ impl Host {
                         gfx,
                         REMOVE_BADGE_OFFSET_DIP,
                         REMOVE_BADGE_OFFSET_DIP,
-                        12.0,
+                        BADGE_RADIUS_DIP,
                         palette.ink(0.92),
                         palette.bg,
                     );
@@ -870,7 +896,7 @@ impl Host {
                         gfx,
                         w - REMOVE_BADGE_OFFSET_DIP - PHOTO_BADGE_SPACING_DIP,
                         REMOVE_BADGE_OFFSET_DIP,
-                        12.0,
+                        BADGE_RADIUS_DIP,
                         palette.ink(0.92),
                         palette.bg,
                     );
@@ -880,7 +906,7 @@ impl Host {
                     gfx,
                     w - REMOVE_BADGE_OFFSET_DIP,
                     REMOVE_BADGE_OFFSET_DIP,
-                    12.0,
+                    BADGE_RADIUS_DIP,
                     palette.ink(0.92),
                     palette.bg,
                 );
@@ -948,8 +974,92 @@ impl Host {
         })
     }
 
+    /// Migrates a legacy v1 layout (200/412 DIP widgets with 12-DIP gaps) to the current macOS
+    /// footprints (164/344 DIP with 16-DIP gaps), keeping each widget's side/centre anchoring and
+    /// compacting adjacent rows/columns so saved curated arrangements stay tight instead of
+    /// spreading apart. Returns true when the layout was migrated.
+    fn migrate_legacy_layout(&mut self) -> bool {
+        if !self.layout.is_legacy() {
+            return false;
+        }
+        let display = self.display;
+        let scale = display.scale;
+        let width_dip = display.width as f32 / scale;
+        let height_dip = display.height as f32 / scale;
+        let origin_x = display.origin_x as f32;
+        let origin_y = display.origin_y as f32;
+        let mut entries: Vec<(String, WidgetKind, WidgetSize, Rect)> = self
+            .layout
+            .widgets
+            .iter()
+            .map(|widget| {
+                (
+                    widget.id.clone(),
+                    widget.kind,
+                    widget.size,
+                    legacy_widget_rect_px(display, widget.size, &widget.placement),
+                )
+            })
+            .collect();
+        entries.sort_by(|a, b| {
+            a.3.y
+                .total_cmp(&b.3.y)
+                .then_with(|| a.3.x.total_cmp(&b.3.x))
+        });
+        let margin = GAP_DIP;
+        let k = LEGACY_LAYOUT_SCALE;
+        let mut placed: Vec<Rect> = Vec::with_capacity(entries.len());
+        for (id, kind, size, old_rect) in entries {
+            let (old_w_dip, old_h_dip) = legacy_widget_size_dip(size);
+            let (new_w_dip, new_h_dip) = widget_size_dip(kind, size);
+            let old_x = (old_rect.x - origin_x) / scale;
+            let old_y = (old_rect.y - origin_y) / scale;
+            let center_x = old_x + old_w_dip / 2.0;
+            let center_y = old_y + old_h_dip / 2.0;
+            let edge_tol = 1.0;
+            let old_right = old_x + old_w_dip;
+            let old_bottom = old_y + old_h_dip;
+            let new_x = if (old_x - LEGACY_GAP_DIP).abs() <= edge_tol {
+                // Flush to the left screen edge: keep the same left margin.
+                margin
+            } else if (width_dip - LEGACY_GAP_DIP - old_right).abs() <= edge_tol {
+                // Flush to the right screen edge (e.g. a right-hand tile column).
+                width_dip - margin - new_w_dip
+            } else if (center_x - width_dip / 2.0).abs() <= edge_tol {
+                (width_dip - new_w_dip) / 2.0
+            } else {
+                // Interior grid column: compact from the top-left origin by the pitch ratio.
+                margin + (old_x - LEGACY_GAP_DIP) * k
+            };
+            let new_y = if (old_y - LEGACY_GAP_DIP).abs() <= edge_tol {
+                margin
+            } else if (height_dip - LEGACY_GAP_DIP - old_bottom).abs() <= edge_tol {
+                height_dip - margin - new_h_dip
+            } else if (center_y - height_dip / 2.0).abs() <= edge_tol {
+                (height_dip - new_h_dip) / 2.0
+            } else {
+                margin + (old_y - LEGACY_GAP_DIP) * k
+            };
+            let target = Rect::new(
+                origin_x + new_x * scale,
+                origin_y + new_y * scale,
+                new_w_dip * scale,
+                new_h_dip * scale,
+            );
+            if let Some((col, row)) = nearest_free_slot(display, kind, size, target, &placed) {
+                let placement = slot_placement(display, kind, size, col, row);
+                self.layout.set_placement(&id, placement);
+                placed.push(slot_rect(display, kind, size, col, row));
+            } else {
+                placed.push(target);
+            }
+        }
+        self.layout.set_current_version();
+        true
+    }
+
     /// Resolves every widget in layout order onto the nearest non-overlapping grid slot, keeping
-    /// the consistent 12-DIP gap. Also migrates older free/overlapping layouts on startup or sync.
+    /// the consistent 16-DIP gap. Also snaps older free/overlapping layouts on startup or sync.
     fn resolve_layout_overlaps(&mut self) {
         let mut placed: Vec<Rect> = Vec::with_capacity(self.layout.widgets.len());
         for widget in &mut self.layout.widgets {
@@ -1171,7 +1281,8 @@ impl Host {
         let scale = self.display.scale;
         let lx = (x - view.rect.x) / scale;
         let ly = (y - view.rect.y) / scale;
-        match calendar_view::hit_calendar(view.size, lx, ly) {
+        let (dx, dy) = to_design_coords(view.size, lx, ly);
+        match calendar_view::hit_calendar(view.size, dx, dy) {
             CalendarHit::Action(action) => Some((view.id.clone(), action)),
             CalendarHit::Drag => None,
         }
@@ -1482,19 +1593,19 @@ impl Host {
         let Some(index) = self.view_index(&id) else {
             return Ok(());
         };
-        let (kind, size, frame_dims, zoom) = {
+        let (size, frame_dims, zoom) = {
             let view = &self.views[index];
             let Some(frame) = view.photo.as_ref() else {
                 return Ok(());
             };
             (
-                view.kind,
                 view.size,
                 (frame.width as f32, frame.height as f32),
                 view.photo_zoom.clamp(1.0, 4.0),
             )
         };
-        let (w, h) = widget_size_dip(kind, size);
+        let (w, h) = design_size_dip(size);
+        let (sx_scale, sy_scale) = design_scale(size);
         let (iw, ih) = frame_dims;
         let dest_aspect = w / h;
         let (sw, sh) = if iw / ih > dest_aspect {
@@ -1504,17 +1615,18 @@ impl Host {
         };
         let sw = (sw / zoom).max(1.0);
         let sh = (sh / zoom).max(1.0);
-        let dx_dip = dx / scale;
-        let dy_dip = dy / scale;
+        // Convert cursor travel in physical pixels to the painter's design canvas.
+        let dx_design = dx / scale / sx_scale;
+        let dy_design = dy / scale / sy_scale;
         let x_range = (iw - sw).max(0.0);
         let y_range = (ih - sh).max(0.0);
         let focus_x = if x_range > 0.0 {
-            start_focus[0] - dx_dip * (sw / w) / x_range
+            start_focus[0] - dx_design * (sw / w) / x_range
         } else {
             0.5
         };
         let focus_y = if y_range > 0.0 {
-            start_focus[1] - dy_dip * (sh / h) / y_range
+            start_focus[1] - dy_design * (sh / h) / y_range
         } else {
             0.5
         };
@@ -1672,27 +1784,22 @@ impl Host {
 
         // Normal desktop mode: widgets cannot be picked up; only interactive controls respond.
         if kind == WidgetKind::NowPlaying && self.media.has_media {
-            if let Some(part) = media_view::hit_media_part(size, lx, ly) {
-                self.on_media_down(&id, part, x, y, lx)?;
+            let (dx, dy) = to_design_coords(size, lx, ly);
+            if let Some(part) = media_view::hit_media_part(size, dx, dy) {
+                self.on_media_down(&id, part, dx)?;
                 return Ok(());
             }
         }
         if kind == WidgetKind::Calendar {
-            if let CalendarHit::Action(action) = calendar_view::hit_calendar(size, lx, ly) {
+            let (dx, dy) = to_design_coords(size, lx, ly);
+            if let CalendarHit::Action(action) = calendar_view::hit_calendar(size, dx, dy) {
                 return self.apply_calendar_action(index, action);
             }
         }
         Ok(())
     }
 
-    fn on_media_down(
-        &mut self,
-        id: &str,
-        part: MediaPart,
-        _x: f32,
-        _y: f32,
-        lx: f32,
-    ) -> Result<(), String> {
+    fn on_media_down(&mut self, id: &str, part: MediaPart, design_x: f32) -> Result<(), String> {
         self.media_hover = Some((id.to_string(), part));
         self.media_anim_id = Some(id.to_string());
         match part {
@@ -1701,7 +1808,7 @@ impl Host {
                 self.media_volume_drag = Some(id.to_string());
                 self.retarget_media_animation();
                 self.schedule_media_animation();
-                self.apply_volume_from_x(id, lx)?;
+                self.apply_volume_from_x(id, design_x)?;
                 unsafe {
                     let _ = SetCapture(self.input);
                 }
@@ -1730,11 +1837,12 @@ impl Host {
         };
         let scale = self.display.scale;
         let rect = self.views[index].rect;
+        let size = self.views[index].size;
         let lx = (x - rect.x) / scale;
-        let ly = (y - rect.y) / scale;
+        let (design_x, _) = to_design_coords(size, lx, 0.0);
         self.media_hover = Some((id.clone(), MediaPart::Volume));
-        self.apply_volume_from_x(&id, lx)?;
-        let _ = (ly, y);
+        self.apply_volume_from_x(&id, design_x)?;
+        let _ = y;
         Ok(())
     }
 
@@ -1979,6 +2087,7 @@ impl Host {
                 }
                 Ok(())
             }
+            InputEvent::DisplayChanged => self.on_display_changed(),
             InputEvent::KeepGalleryTop => {
                 if self.gallery.open {
                     raise_for_gallery(self.show);
@@ -2166,6 +2275,80 @@ impl Host {
         Ok(())
     }
 
+    /// Re-reads the primary monitor after a DPI/resolution/display-setting change and rebuilds the
+    /// native surfaces, hit regions and layout placements at the new scale.
+    fn on_display_changed(&mut self) -> Result<(), String> {
+        let Ok(display) = primary_display() else {
+            return Ok(());
+        };
+        if display == self.display {
+            // Settings can change without altering the monitor; still keep desktop anchoring.
+            self.reassert_left = 1;
+            return Ok(());
+        }
+        let old_overlay = self.overlay_size();
+        self.display = display;
+        let overlay = self.overlay_size();
+        unsafe {
+            let flags = SWP_NOZORDER | SWP_NOACTIVATE;
+            let _ = SetWindowPos(
+                self.show,
+                None,
+                display.origin_x,
+                display.origin_y,
+                display.width,
+                display.height,
+                flags,
+            );
+            let _ = SetWindowPos(
+                self.input,
+                None,
+                display.origin_x,
+                display.origin_y,
+                display.width,
+                display.height,
+                flags,
+            );
+        }
+        if overlay != old_overlay {
+            err(self.gallery.glass.set_overlay_size(overlay))?;
+            for view in &self.views {
+                err(view.glass.set_overlay_size(overlay))?;
+            }
+        }
+        // Painters are scale-agnostic DIPs: re-sync moves every card to the new DPI-scaled slot
+        // and repaints each surface at the new pixel size.
+        self.reset_media_interaction();
+        if self.photo_pan.take().is_some() || self.drag.take().is_some() {
+            unsafe {
+                let _ = ReleaseCapture();
+            }
+        }
+        self.gallery_press = None;
+        self.resolve_layout_overlaps();
+        self.publish_layout();
+        self.sync_views()?;
+        self.refresh_region();
+        if self.gallery.open {
+            self.gallery.panel_rect = self.gallery_panel_rect();
+            self.paint_gallery()?;
+            let shape = self.shape_for(self.gallery.panel_rect, GALLERY_RADIUS_DIP);
+            err(self.gallery.glass.move_to(shape, [None; 5]))?;
+            self.raise_gallery_layers()?;
+            if let Some(drag) = &self.gallery.drag {
+                self.paint_ghost(drag.kind)?;
+            }
+            raise_for_gallery(self.show);
+            raise_for_gallery(self.input);
+        } else {
+            send_to_desktop(self.show);
+            send_to_desktop(self.input);
+        }
+        self.set_cursor_mode(0);
+        self.reassert_left = 1;
+        Ok(())
+    }
+
     /// Applies theme and clock/calendar settings. Theme changes update the flat surface fill,
     /// opacity and text colours; calendar weekday ordering can change grid padding via repaint.
     fn apply_settings(&mut self, settings: WidgetSettings) -> Result<(), String> {
@@ -2248,9 +2431,14 @@ impl Host {
                 self.gallery_press = None;
                 self.reset_media_interaction();
                 self.layout = sanitized;
+                let migrated = self.migrate_legacy_layout();
                 self.resolve_layout_overlaps();
                 self.sync_views()?;
-                self.publish_layout();
+                if migrated {
+                    self.commit_layout();
+                } else {
+                    self.publish_layout();
+                }
                 self.refresh_region();
                 Ok(false)
             }
@@ -2598,6 +2786,7 @@ fn run_inner(
         _target: Box::new(target),
     };
 
+    let migrated = host.migrate_legacy_layout();
     host.resolve_layout_overlaps();
     host.publish_layout();
     host.sync_views()?;
@@ -2617,6 +2806,9 @@ fn run_inner(
     host.emit(WidgetEvent::Started {
         layout: host.layout.clone(),
     });
+    if migrated {
+        host.commit_layout();
+    }
     if config.start_gallery {
         host.open_gallery()?;
     }

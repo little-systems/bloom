@@ -288,6 +288,7 @@ fn main() {
             widgets::widgets_status,
             widgets::widgets_open_gallery,
             widgets::widgets_close_gallery,
+            widgets::widgets_set_size,
             startup::complete_startup,
             startup::startup_complete
         ])

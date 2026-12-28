@@ -5,7 +5,7 @@ use windows::Win32::Graphics::Direct2D::ID2D1DeviceContext;
 use windows::Win32::Graphics::DirectWrite::IDWriteFactory;
 
 use crate::calendar::{format_clock, format_date, LocalTime};
-use crate::geometry::TILE_WIDTH_DIP;
+use crate::geometry::DESIGN_TILE_WIDTH_DIP;
 use crate::gfx::Gfx;
 use crate::layout::WidgetSize;
 use crate::paint::{fill_circle, line, stroke_ring, text, Align};
@@ -134,7 +134,15 @@ pub fn paint_clock(
                 palette.muted(),
                 Align::Left,
             );
-            paint_analog_clock(dc, gfx, now, TILE_WIDTH_DIP - 74.0, 100.0, 52.0, palette);
+            paint_analog_clock(
+                dc,
+                gfx,
+                now,
+                DESIGN_TILE_WIDTH_DIP - 74.0,
+                100.0,
+                52.0,
+                palette,
+            );
         }
     }
 }

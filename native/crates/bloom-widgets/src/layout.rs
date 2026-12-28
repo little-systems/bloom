@@ -7,7 +7,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const LAYOUT_VERSION: u32 = 1;
+pub const LAYOUT_VERSION: u32 = 2;
+/// Version 1 layouts used the 200/412 DIP footprints with 12-DIP gaps and are migrated on load.
+pub const LEGACY_LAYOUT_VERSION: u32 = 1;
 pub const MAX_WIDGETS: usize = 24;
 pub const DEFAULT_DISPLAY: &str = "primary";
 
@@ -210,6 +212,14 @@ impl WidgetLayout {
         self.widgets.is_empty()
     }
 
+    pub fn is_legacy(&self) -> bool {
+        self.version < LAYOUT_VERSION
+    }
+
+    pub fn set_current_version(&mut self) {
+        self.version = LAYOUT_VERSION;
+    }
+
     pub fn to_json(&self) -> String {
         serde_json::to_string(self).unwrap_or_else(|_| "{\"version\":1,\"widgets\":[]}".to_string())
     }
@@ -226,6 +236,14 @@ impl WidgetLayout {
             return Self::empty();
         };
         let mut layout = Self::empty();
+        // Preserve the stored version so the host can migrate legacy v1 placements once display
+        // metrics are known. Missing versions are treated as v1.
+        let stored_version = root
+            .get("version")
+            .and_then(Value::as_u64)
+            .map(|version| version.min(LAYOUT_VERSION as u64) as u32)
+            .unwrap_or(LEGACY_LAYOUT_VERSION);
+        layout.version = stored_version.clamp(LEGACY_LAYOUT_VERSION, LAYOUT_VERSION);
         for (index, item) in items.iter().enumerate() {
             if layout.widgets.len() >= MAX_WIDGETS {
                 break;
@@ -501,6 +519,20 @@ mod tests {
             WidgetLayout::parse(Some(raw)).widgets[0].photo_zoom,
             Some(1.0)
         );
+    }
+
+    #[test]
+    fn legacy_layout_version_is_preserved_for_migration() {
+        let raw = r#"{"version":1,"widgets":[{"id":"a","kind":"clock","size":"square","placement":{"mode":"floating","x":0.0,"y":0.0}}]}"#;
+        let mut layout = WidgetLayout::parse(Some(raw));
+        assert_eq!(layout.version, LEGACY_LAYOUT_VERSION);
+        assert!(layout.is_legacy());
+        layout.set_current_version();
+        assert!(!layout.is_legacy());
+        let migratable = WidgetLayout::parse(Some(raw));
+        assert!(migratable.is_legacy());
+        let current = WidgetLayout::parse(Some(&WidgetLayout::starter().to_json()));
+        assert!(!current.is_legacy());
     }
 
     #[test]

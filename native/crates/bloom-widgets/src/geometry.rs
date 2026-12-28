@@ -1,20 +1,97 @@
-//! Slot-grid placement math: widgets live in small grid slots on the display's work area with a
-//! 12-DIP minimum gap between them. Dragging is continuous in pixels; on drop the nearest free
-//! slot to the dropped footprint wins. Pure functions, independent of Win32/DirectComposition.
+//! Slot-grid placement math: widgets live in small grid slots on the display's monitor rect with
+//! macOS-style 16-DIP gaps. Dragging is continuous in pixels; on drop the nearest free slot to the
+//! dropped footprint wins. Pure functions, independent of Win32/DirectComposition.
 
 use crate::layout::{Placement, WidgetKind, WidgetSize};
 
-/// Both widget footprints are 200 DIPs tall; a tile is exactly two squares plus the gap so two
-/// adjacent squares line up flush beneath one tile.
-pub const SQUARE_SIDE_DIP: f32 = 200.0;
-pub const WIDGET_HEIGHT_DIP: f32 = 200.0;
-/// Minimum gap between two widget footprints, macOS-style breathing room.
-pub const GAP_DIP: f32 = 12.0;
-/// Widgets keep the same gap to the work-area edges as they keep from each other.
+/// macOS desktop widget footprints: 164 DIP square, 164 DIP tall; a tile is exactly two squares
+/// plus the 16-DIP gap so two adjacent squares line up flush beneath one tile (344 × 164).
+pub const SQUARE_SIDE_DIP: f32 = 164.0;
+pub const WIDGET_HEIGHT_DIP: f32 = 164.0;
+/// Minimum gap between two widget footprints, matching macOS desktop widget spacing.
+pub const GAP_DIP: f32 = 16.0;
+/// Widgets keep the same gap to the screen edges as they keep from each other.
 pub const EDGE_MARGIN_DIP: f32 = GAP_DIP;
 pub const TILE_WIDTH_DIP: f32 = SQUARE_SIDE_DIP * 2.0 + GAP_DIP;
 /// Widget top-left slots are quantized to this grid, measured from the inset placement area.
 pub const GRID_DIP: f32 = 4.0;
+
+/// Widget painters are authored in this original design space (200 × 200 square, 412 × 200 tile)
+/// and uniformly mapped onto the macOS footprints so every inner proportion (type, padding, art,
+/// controls, rings) scales with the card.
+pub const DESIGN_SQUARE_DIP: f32 = 200.0;
+pub const DESIGN_TILE_WIDTH_DIP: f32 = 412.0;
+pub const DESIGN_HEIGHT_DIP: f32 = 200.0;
+
+/// Painters' design-space canvas for a footprint.
+pub fn design_size_dip(size: WidgetSize) -> (f32, f32) {
+    match size {
+        WidgetSize::Tile => (DESIGN_TILE_WIDTH_DIP, DESIGN_HEIGHT_DIP),
+        WidgetSize::Square => (DESIGN_SQUARE_DIP, DESIGN_HEIGHT_DIP),
+    }
+}
+
+/// Scale factors from the design canvas to the actual footprint in DIPs.
+pub fn design_scale(size: WidgetSize) -> (f32, f32) {
+    match size {
+        WidgetSize::Tile => (
+            TILE_WIDTH_DIP / DESIGN_TILE_WIDTH_DIP,
+            WIDGET_HEIGHT_DIP / DESIGN_HEIGHT_DIP,
+        ),
+        WidgetSize::Square => (
+            SQUARE_SIDE_DIP / DESIGN_SQUARE_DIP,
+            WIDGET_HEIGHT_DIP / DESIGN_HEIGHT_DIP,
+        ),
+    }
+}
+
+/// Converts a widget-local DIP point in the actual footprint into the painter's design space for
+/// hit-testing.
+pub fn to_design_coords(size: WidgetSize, x: f32, y: f32) -> (f32, f32) {
+    let (sx, sy) = design_scale(size);
+    (x / sx, y / sy)
+}
+
+/// Legacy (pre-macOS-size) footprint constants used only to migrate saved v1 layouts so existing
+/// curated arrangements keep their topology and compact gaps after the size change.
+pub const LEGACY_SQUARE_SIDE_DIP: f32 = 200.0;
+pub const LEGACY_HEIGHT_DIP: f32 = 200.0;
+pub const LEGACY_GAP_DIP: f32 = 12.0;
+pub const LEGACY_TILE_WIDTH_DIP: f32 = 412.0;
+/// Ratio of the old square+gap pitch (212 DIP) to the new one (180 DIP); the tile pitch scales by
+/// the exact same ratio (424 → 360), so legacy top-lefts can be compacted uniformly.
+pub const LEGACY_LAYOUT_SCALE: f32 =
+    (SQUARE_SIDE_DIP + GAP_DIP) / (LEGACY_SQUARE_SIDE_DIP + LEGACY_GAP_DIP);
+
+pub fn legacy_widget_size_dip(size: WidgetSize) -> (f32, f32) {
+    match size {
+        WidgetSize::Tile => (LEGACY_TILE_WIDTH_DIP, LEGACY_HEIGHT_DIP),
+        WidgetSize::Square => (LEGACY_SQUARE_SIDE_DIP, LEGACY_SQUARE_SIDE_DIP),
+    }
+}
+
+/// Top-left rectangle of a v1 layout placement on `display` (physical pixels, legacy metrics).
+pub fn legacy_widget_rect_px(
+    display: DisplayMetrics,
+    size: WidgetSize,
+    placement: &Placement,
+) -> Rect {
+    let margin = (LEGACY_GAP_DIP * display.scale).max(1.0);
+    let (w_dip, h_dip) = legacy_widget_size_dip(size);
+    let w = (w_dip * display.scale).round();
+    let h = (h_dip * display.scale).round();
+    let area_x = display.origin_x as f32 + margin;
+    let area_y = display.origin_y as f32 + margin;
+    let area_w = (display.width as f32 - margin * 2.0).max(1.0);
+    let area_h = (display.height as f32 - margin * 2.0).max(1.0);
+    let Placement::Floating { x, y } = placement.clone().normalized();
+    Rect::new(
+        area_x + x * (area_w - w).max(0.0),
+        area_y + y * (area_h - h).max(0.0),
+        w,
+        h,
+    )
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {
@@ -312,15 +389,15 @@ mod tests {
     fn tile_and_square_footprints_share_a_height() {
         assert_eq!(
             widget_size_dip(WidgetKind::Clock, WidgetSize::Tile),
-            (412.0, 200.0)
+            (344.0, 164.0)
         );
         assert_eq!(
             widget_size_dip(WidgetKind::Clock, WidgetSize::Square),
-            (200.0, 200.0)
+            (164.0, 164.0)
         );
         assert_eq!(
             widget_size_px(display(), WidgetKind::Clock, WidgetSize::Square),
-            (250.0, 250.0)
+            (205.0, 205.0)
         );
     }
 
@@ -328,7 +405,8 @@ mod tests {
     fn tile_spans_two_adjacent_squares_and_their_gap() {
         let d = display();
         let first = slot_rect(d, WidgetKind::Clock, WidgetSize::Square, 40, 20);
-        let second = slot_rect(d, WidgetKind::Clock, WidgetSize::Square, 40 + 53, 20);
+        // 205 px square = 41 grid steps, 20 px gap = 4 grid steps.
+        let second = slot_rect(d, WidgetKind::Clock, WidgetSize::Square, 40 + 45, 20);
         let tile = slot_rect(d, WidgetKind::Clock, WidgetSize::Tile, 40, 20);
         assert_eq!(second.x - first.right(), d.gap_px());
         assert_eq!(tile.x, first.x);
@@ -351,11 +429,11 @@ mod tests {
             WidgetSize::Tile,
             &Placement::floating(1.0, 1.0),
         );
-        assert_eq!((left.x, left.y), (15.0, 15.0));
-        // Monitor is 1080 tall: the bottom margin is 12 DIP from the screen edge, not the
+        assert_eq!((left.x, left.y), (20.0, 20.0));
+        // Monitor is 1080 tall: the bottom margin is 16 DIP from the screen edge, not the
         // AppBar-inset work area.
-        assert_eq!((right.right(), right.bottom()), (1905.0, 1065.0));
-        assert_eq!((right.w, right.h), (515.0, 250.0));
+        assert_eq!((right.right(), right.bottom()), (1900.0, 1060.0));
+        assert_eq!((right.w, right.h), (430.0, 205.0));
         // Edge margin equals the gap kept between two widgets.
         assert_eq!(left.x, d.gap_px());
         assert_eq!(left.y, d.gap_px());
@@ -367,8 +445,8 @@ mod tests {
     fn slots_are_grid_aligned_and_round_trip_through_normalized_placement() {
         let d = display();
         let rect = slot_rect(d, WidgetKind::Calendar, WidgetSize::Tile, 54, 2);
-        assert_eq!((rect.x, rect.y), (285.0, 25.0));
-        assert_eq!((rect.w, rect.h), (515.0, 250.0));
+        assert_eq!((rect.x, rect.y), (290.0, 30.0));
+        assert_eq!((rect.w, rect.h), (430.0, 205.0));
         let placement = slot_placement(d, WidgetKind::Calendar, WidgetSize::Tile, 54, 2);
         let round_trip = widget_rect_px(d, WidgetKind::Calendar, WidgetSize::Tile, &placement);
         assert!((round_trip.x - rect.x).abs() < 0.01);
@@ -383,15 +461,15 @@ mod tests {
         let rect = free_drag_rect(d, WidgetKind::Clock, WidgetSize::Square, 612.0, 318.0);
         assert_eq!((rect.x, rect.y), (612.0, 318.0));
         let clamped = free_drag_rect(d, WidgetKind::Clock, WidgetSize::Square, 5000.0, -40.0);
-        assert_eq!((clamped.x, clamped.y), (1655.0, 15.0));
+        assert_eq!((clamped.x, clamped.y), (1695.0, 20.0));
     }
 
     #[test]
     fn nearest_free_slot_never_overlaps_and_keeps_the_gap() {
         let d = display();
-        // One tile at slot (54, 2): x 285..800, y 25..275.
+        // One tile at slot (54, 2): x 290..720, y 30..235.
         let existing = slot_rect(d, WidgetKind::Calendar, WidgetSize::Tile, 54, 2);
-        // Dropping another tile right on top of it resolves just below it, with a full 15 px gap.
+        // Dropping another tile right on top of it resolves just below it, with a full 20 px gap.
         let target = free_drag_rect(d, WidgetKind::Calendar, WidgetSize::Tile, 280.0, 20.0);
         let (col, row) = nearest_free_slot(
             d,
@@ -402,8 +480,8 @@ mod tests {
         )
         .expect("a free slot exists");
         let placed = slot_rect(d, WidgetKind::Calendar, WidgetSize::Tile, col, row);
-        assert_eq!((col, row), (53, 55));
-        assert_eq!(placed.y, 290.0);
+        assert_eq!((col, row), (52, 47));
+        assert_eq!(placed.y, 255.0);
         assert_eq!(placed.y - existing.bottom(), d.gap_px());
         assert!(!rects_conflict(placed, existing, d.gap_px()));
     }
@@ -412,8 +490,8 @@ mod tests {
     fn nearest_free_slot_keeps_the_gap_beside_a_neighbor() {
         // Shallow work area so there is no closer free slot below the existing widget.
         let d = DisplayMetrics::new(0, 0, 1920, 400, 0, 0, 1920, 350, 1.25);
-        let existing = slot_rect(d, WidgetKind::Clock, WidgetSize::Square, 100, 0); // x 515..765
-                                                                                    // A footprint near its left side lands left of the gap (col 47, x=250).
+        let existing = slot_rect(d, WidgetKind::Clock, WidgetSize::Square, 100, 0); // x 520..725
+                                                                                    // A footprint near its left side lands left of the gap (col 55, x=295).
         let target = free_drag_rect(d, WidgetKind::Clock, WidgetSize::Square, 450.0, 0.0);
         let (col, row) = nearest_free_slot(
             d,
@@ -424,7 +502,7 @@ mod tests {
         )
         .expect("a free slot exists");
         let placed = slot_rect(d, WidgetKind::Clock, WidgetSize::Square, col, row);
-        assert_eq!((col, row), (47, 0));
+        assert_eq!((col, row), (55, 0));
         assert_eq!(existing.x - placed.right(), d.gap_px());
         assert!(!rects_conflict(placed, existing, d.gap_px()));
     }
@@ -444,8 +522,53 @@ mod tests {
     fn grid_scale_follows_monitor_dpi() {
         let d = DisplayMetrics::new(0, 0, 1920, 1080, 0, 0, 1920, 1040, 1.0);
         let rect = slot_rect(d, WidgetKind::Clock, WidgetSize::Square, 31, 16);
-        assert_eq!((rect.x, rect.y), (136.0, 76.0));
-        assert_eq!(d.gap_px(), 12.0);
+        assert_eq!((rect.x, rect.y), (140.0, 80.0));
+        assert_eq!(d.gap_px(), 16.0);
+    }
+
+    #[test]
+    fn placements_stay_inside_the_monitor_at_common_scales() {
+        for scale in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {
+            let d = DisplayMetrics::new(
+                0,
+                0,
+                (1920.0 * scale).round() as i32,
+                (1080.0 * scale).round() as i32,
+                0,
+                0,
+                (1920.0 * scale).round() as i32,
+                (1080.0 * scale).round() as i32,
+                scale,
+            );
+            for size in WidgetSize::ALL {
+                let left =
+                    widget_rect_px(d, WidgetKind::Clock, size, &Placement::floating(0.0, 0.0));
+                let right =
+                    widget_rect_px(d, WidgetKind::Clock, size, &Placement::floating(1.0, 1.0));
+                assert_eq!(left.x, d.gap_px());
+                assert_eq!(left.y, d.gap_px());
+                assert_eq!(d.width as f32 - right.right(), d.gap_px());
+                assert_eq!(d.height as f32 - right.bottom(), d.gap_px());
+                let (w, h) = widget_size_px(d, WidgetKind::Clock, size);
+                assert!((right.w - w).abs() < 0.01 && (right.h - h).abs() < 0.01);
+            }
+        }
+    }
+
+    #[test]
+    fn design_space_maps_hit_coordinates_and_preserves_tile_alignment() {
+        assert_eq!(design_size_dip(WidgetSize::Square), (200.0, 200.0));
+        assert_eq!(design_size_dip(WidgetSize::Tile), (412.0, 200.0));
+        let (sx, sy) = design_scale(WidgetSize::Tile);
+        assert!((sx * DESIGN_TILE_WIDTH_DIP - TILE_WIDTH_DIP).abs() < 0.001);
+        assert!((sy * DESIGN_HEIGHT_DIP - WIDGET_HEIGHT_DIP).abs() < 0.001);
+        assert!((TILE_WIDTH_DIP - (SQUARE_SIDE_DIP * 2.0 + GAP_DIP)).abs() < 0.001);
+        for size in WidgetSize::ALL {
+            let (w, h) = widget_size_dip(WidgetKind::Clock, size);
+            let (dx, dy) = to_design_coords(size, w, h);
+            let (dw, dh) = design_size_dip(size);
+            assert!((dx - dw).abs() < 0.01 && (dy - dh).abs() < 0.01);
+        }
     }
 
     #[test]

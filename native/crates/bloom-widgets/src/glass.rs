@@ -57,6 +57,7 @@ pub struct Glass {
     props: CompositionPropertySet,
     fill: SpriteVisual,
     rim_shape: CompositionSpriteShape,
+    rim: ShapeVisual,
     body: ContainerVisual,
     values: RefCell<[Animated; 5]>,
 }
@@ -125,9 +126,21 @@ impl Glass {
             props,
             fill,
             rim_shape,
+            rim: rim.clone(),
             body,
             values: RefCell::new([Animated::new(0.0); 5]),
         })
+    }
+
+    /// Updates the full-monitor overlay bounds used by the clip container and rim visual when the
+    /// display resolution/DPI changes at runtime.
+    pub fn set_overlay_size(&self, overlay: (f32, f32)) -> Result<()> {
+        let size = Vector2 {
+            X: overlay.0,
+            Y: overlay.1,
+        };
+        self.body.SetSize(size)?;
+        self.rim.SetSize(size)
     }
 
     /// Applies the flat Bloom surface fill, opacity and border.

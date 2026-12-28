@@ -275,6 +275,16 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.desktopWidgets.gallery` | Widget Library |
 | `settings.desktopWidgets.galleryDesc` | Show the desktop and open the widget library. Drag widgets out, arrange them, then click Done. |
 | `settings.desktopWidgets.addWidgets` | Add Widgets… |
+| `settings.desktopWidgets.onDesktop` | On your desktop |
+| `settings.desktopWidgets.widgetClock` | Clock |
+| `settings.desktopWidgets.widgetCalendar` | Calendar |
+| `settings.desktopWidgets.widgetBattery` | Battery |
+| `settings.desktopWidgets.widgetWeather` | Weather |
+| `settings.desktopWidgets.widgetNowPlaying` | Now Playing |
+| `settings.desktopWidgets.widgetPhotos` | Photos |
+| `settings.desktopWidgets.square` | Square |
+| `settings.desktopWidgets.tile` | Tile |
+| `settings.desktopWidgets.resizeWidget` | Resize {{widget}} |
 
 ## Settings → Overlays
 
