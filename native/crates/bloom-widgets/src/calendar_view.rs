@@ -286,6 +286,21 @@ pub fn paint_calendar(
     debug_assert!(nav.right() <= m.width);
 }
 
+/// Standard registry entry point.
+pub fn paint(ctx: &crate::registry::WidgetPaintCtx) {
+    paint_calendar(
+        ctx.dc,
+        ctx.dw,
+        ctx.gfx,
+        ctx.now,
+        ctx.year,
+        ctx.month,
+        ctx.size,
+        ctx.settings,
+        ctx.hover,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

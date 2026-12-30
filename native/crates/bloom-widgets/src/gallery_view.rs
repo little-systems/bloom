@@ -3,6 +3,9 @@
 //! Styled like Bloom's Add App popup: a flat theme-coloured card (same background token as the
 //! widgets and dock) attached directly to the top of the dock, with rounded top corners and a
 //! square bottom edge that meets the dock. No backdrop blur or gradients.
+//!
+//! Cards, labels and previews are driven by [`crate::registry`] so new and future plugin widgets
+//! appear here automatically.
 
 use windows::Win32::Graphics::Direct2D::ID2D1DeviceContext;
 use windows::Win32::Graphics::DirectWrite::IDWriteFactory;
@@ -14,6 +17,7 @@ use crate::layout::WidgetKind;
 use crate::paint::{
     calendar_icon, chevron, fill_circle, fill_round, line, stroke_ring, stroke_round, text, Align,
 };
+use crate::registry::{self, PreviewCtx};
 use crate::settings::WidgetSettings;
 use crate::theme::Palette;
 
@@ -48,13 +52,13 @@ pub fn panel_size(count: usize) -> (f32, f32) {
 }
 
 fn library_size() -> (f32, f32) {
-    panel_size(WidgetKind::ALL.len())
+    panel_size(registry::all().len())
 }
 
 pub fn card_rect(kind: WidgetKind) -> Rect {
-    let index = WidgetKind::ALL
+    let index = registry::all()
         .iter()
-        .position(|candidate| *candidate == kind)
+        .position(|descriptor| descriptor.kind == kind)
         .unwrap_or(0);
     let col = (index % COLUMNS) as f32;
     let row = (index / COLUMNS) as f32;
@@ -79,23 +83,12 @@ pub fn hit_gallery(x: f32, y: f32) -> GalleryHit {
     if done_rect().contains(x, y) {
         return GalleryHit::Close;
     }
-    for kind in WidgetKind::ALL {
-        if card_rect(kind).contains(x, y) {
-            return GalleryHit::Card(kind);
+    for descriptor in registry::all() {
+        if card_rect(descriptor.kind).contains(x, y) {
+            return GalleryHit::Card(descriptor.kind);
         }
     }
     GalleryHit::Panel
-}
-
-fn kind_label(kind: WidgetKind) -> &'static str {
-    match kind {
-        WidgetKind::Clock => "Clock",
-        WidgetKind::Calendar => "Calendar",
-        WidgetKind::Battery => "Battery",
-        WidgetKind::Weather => "Weather",
-        WidgetKind::NowPlaying => "Now Playing",
-        WidgetKind::Photos => "Photos",
-    }
 }
 
 fn paint_disc_icon(dc: &ID2D1DeviceContext, gfx: &Gfx, cx: f32, cy: f32, r: f32, palette: Palette) {
@@ -171,6 +164,13 @@ fn paint_photo_icon(
         1.8,
         palette.ink(0.62),
     );
+}
+
+fn paint_plus(dc: &ID2D1DeviceContext, gfx: &Gfx, cx: f32, cy: f32, radius: f32, palette: Palette) {
+    fill_circle(dc, cx, cy, radius, palette.ink(0.07));
+    let p = radius * 0.42;
+    line(dc, gfx, cx - p, cy, cx + p, cy, 1.7, palette.ink(0.80));
+    line(dc, gfx, cx, cy - p, cx, cy + p, 1.7, palette.ink(0.80));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -261,7 +261,8 @@ pub fn paint_gallery(
         Align::Center,
     );
 
-    for kind in WidgetKind::ALL {
+    for descriptor in registry::all() {
+        let kind = descriptor.kind;
         let r = card_rect(kind);
         let is_hovered = hovered == Some(kind);
         fill_round(
@@ -286,149 +287,27 @@ pub fn paint_gallery(
         text(
             dc,
             dw,
-            kind_label(kind),
-            r.x + 10.0,
+            descriptor.name,
+            r.x + 8.0,
             r.y + CARD_H - 32.0,
-            r.w - 20.0,
+            r.w - 16.0,
             22.0,
-            11.5,
+            11.0,
             600,
             palette.ink(0.92),
             Align::Center,
         );
-        let cx = r.x + r.w / 2.0;
-        match kind {
-            WidgetKind::Clock => {
-                let time = format_clock(now.hour, now.minute, settings.time24h);
-                text(
-                    dc,
-                    dw,
-                    &time,
-                    r.x + 8.0,
-                    r.y + 10.0,
-                    r.w - 16.0,
-                    40.0,
-                    26.0,
-                    600,
-                    palette.ink(0.95),
-                    Align::Center,
-                );
-                let date = format!(
-                    "{}, {} {}",
-                    WEEKDAYS_SHORT_SUN0[now.weekday as usize % 7],
-                    MONTHS[(now.month.clamp(1, 12) - 1) as usize],
-                    now.day
-                );
-                text(
-                    dc,
-                    dw,
-                    &date,
-                    r.x + 8.0,
-                    r.y + 51.0,
-                    r.w - 16.0,
-                    18.0,
-                    9.5,
-                    500,
-                    palette.muted(),
-                    Align::Center,
-                );
-            }
-            WidgetKind::Calendar => {
-                calendar_icon(
-                    dc,
-                    gfx,
-                    cx - 17.0,
-                    r.y + 18.0,
-                    34.0,
-                    30.0,
-                    palette.ink(0.88),
-                );
-                let month = format!(
-                    "{} {}",
-                    MONTHS[(now.month.clamp(1, 12) - 1) as usize],
-                    now.year
-                );
-                text(
-                    dc,
-                    dw,
-                    &month,
-                    r.x + 8.0,
-                    r.y + 52.0,
-                    r.w - 16.0,
-                    18.0,
-                    9.5,
-                    500,
-                    palette.muted(),
-                    Align::Center,
-                );
-            }
-            WidgetKind::Battery => {
-                let cy = r.y + 38.0;
-                crate::battery_view::paint_ring(dc, gfx, cx, cy, 23.0, 5.0, Some(0.85), palette);
-                text(
-                    dc,
-                    dw,
-                    "85%",
-                    cx - 30.0,
-                    cy - 13.0,
-                    60.0,
-                    26.0,
-                    13.5,
-                    600,
-                    palette.ink(0.95),
-                    Align::Center,
-                );
-            }
-            WidgetKind::Weather => {
-                text(
-                    dc,
-                    dw,
-                    "18°",
-                    r.x + 10.0,
-                    r.y + 8.0,
-                    r.w - 20.0,
-                    42.0,
-                    26.0,
-                    600,
-                    palette.ink(0.95),
-                    Align::Center,
-                );
-                text(
-                    dc,
-                    dw,
-                    "Partly Cloudy",
-                    r.x + 8.0,
-                    r.y + 51.0,
-                    r.w - 16.0,
-                    18.0,
-                    9.5,
-                    500,
-                    palette.muted(),
-                    Align::Center,
-                );
-            }
-            WidgetKind::NowPlaying => {
-                paint_disc_icon(dc, gfx, cx, r.y + 34.0, 19.0, palette);
-                fill_round(dc, cx - 32.0, r.y + 58.0, 64.0, 5.0, 2.5, palette.ink(0.22));
-                fill_round(dc, cx - 21.0, r.y + 68.0, 42.0, 5.0, 2.5, palette.ink(0.11));
-            }
-            WidgetKind::Photos => {
-                paint_photo_icon(dc, gfx, cx, r.y + 33.0, 50.0, 38.0, palette);
-                text(
-                    dc,
-                    dw,
-                    "Your Pictures",
-                    r.x + 8.0,
-                    r.y + 52.0,
-                    r.w - 16.0,
-                    18.0,
-                    9.0,
-                    500,
-                    palette.muted(),
-                    Align::Center,
-                );
-            }
-        }
+        let preview = PreviewCtx {
+            dc,
+            dw,
+            gfx,
+            rect: r,
+            is_ghost: false,
+            now,
+            settings,
+            palette,
+        };
+        (descriptor.preview)(&preview);
     }
 }
 
@@ -442,12 +321,13 @@ pub fn paint_ghost(
     settings: &WidgetSettings,
 ) {
     let palette = Palette::from_settings(settings);
+    let descriptor = registry::manifest(kind);
     fill_round(dc, 0.0, 0.0, GHOST_W, GHOST_H, 16.0, palette.bg.fade(0.96));
     stroke_round(dc, 0.0, 0.0, GHOST_W, GHOST_H, 16.0, 1.0, palette.ink(0.20));
     text(
         dc,
         dw,
-        kind_label(kind),
+        descriptor.name,
         14.0,
         60.0,
         GHOST_W - 28.0,
@@ -457,72 +337,401 @@ pub fn paint_ghost(
         palette.ink(0.62),
         Align::Left,
     );
-    match kind {
-        WidgetKind::Clock => {
-            let time = format_clock(now.hour, now.minute, settings.time24h);
-            text(
-                dc,
-                dw,
-                &time,
-                14.0,
-                14.0,
-                GHOST_W - 28.0,
-                42.0,
-                26.0,
-                600,
-                palette.ink(0.95),
-                Align::Left,
+    let ctx = PreviewCtx {
+        dc,
+        dw,
+        gfx,
+        rect: Rect::new(0.0, 0.0, GHOST_W, GHOST_H),
+        is_ghost: true,
+        now,
+        settings,
+        palette,
+    };
+    (descriptor.ghost)(&ctx);
+}
+
+// ── Gallery card previews and drag ghosts (one pair per registered widget) ───────────────────
+
+pub fn preview_clock(ctx: &PreviewCtx) {
+    let r = ctx.rect;
+    let palette = ctx.palette;
+    let time = format_clock(ctx.now.hour, ctx.now.minute, ctx.settings.time24h);
+    text(
+        ctx.dc,
+        ctx.dw,
+        &time,
+        r.x + 8.0,
+        r.y + 10.0,
+        r.w - 16.0,
+        40.0,
+        26.0,
+        600,
+        palette.ink(0.95),
+        Align::Center,
+    );
+    let date = format!(
+        "{}, {} {}",
+        WEEKDAYS_SHORT_SUN0[ctx.now.weekday as usize % 7],
+        MONTHS[(ctx.now.month.clamp(1, 12) - 1) as usize],
+        ctx.now.day
+    );
+    text(
+        ctx.dc,
+        ctx.dw,
+        &date,
+        r.x + 8.0,
+        r.y + 51.0,
+        r.w - 16.0,
+        18.0,
+        9.5,
+        500,
+        palette.muted(),
+        Align::Center,
+    );
+}
+
+pub fn ghost_clock(ctx: &PreviewCtx) {
+    let r = ctx.rect;
+    let time = format_clock(ctx.now.hour, ctx.now.minute, ctx.settings.time24h);
+    text(
+        ctx.dc,
+        ctx.dw,
+        &time,
+        14.0,
+        14.0,
+        r.w - 28.0,
+        42.0,
+        26.0,
+        600,
+        ctx.palette.ink(0.95),
+        Align::Left,
+    );
+}
+
+pub fn preview_calendar(ctx: &PreviewCtx) {
+    let r = ctx.rect;
+    let palette = ctx.palette;
+    let cx = r.x + r.w / 2.0;
+    calendar_icon(
+        ctx.dc,
+        ctx.gfx,
+        cx - 17.0,
+        r.y + 18.0,
+        34.0,
+        30.0,
+        palette.ink(0.88),
+    );
+    let month = format!(
+        "{} {}",
+        MONTHS[(ctx.now.month.clamp(1, 12) - 1) as usize],
+        ctx.now.year
+    );
+    text(
+        ctx.dc,
+        ctx.dw,
+        &month,
+        r.x + 8.0,
+        r.y + 52.0,
+        r.w - 16.0,
+        18.0,
+        9.5,
+        500,
+        palette.muted(),
+        Align::Center,
+    );
+}
+
+pub fn ghost_calendar(ctx: &PreviewCtx) {
+    let r = ctx.rect;
+    calendar_icon(
+        ctx.dc,
+        ctx.gfx,
+        16.0,
+        20.0,
+        34.0,
+        30.0,
+        ctx.palette.ink(0.90),
+    );
+    chevron(
+        ctx.dc,
+        ctx.gfx,
+        r.w - 22.0,
+        34.0,
+        10.0,
+        1.0,
+        1.9,
+        ctx.palette.ink(0.55),
+    );
+}
+
+pub fn preview_battery(ctx: &PreviewCtx) {
+    let r = ctx.rect;
+    let palette = ctx.palette;
+    let cx = r.x + r.w / 2.0;
+    let cy = r.y + 38.0;
+    crate::battery_view::paint_ring(ctx.dc, ctx.gfx, cx, cy, 23.0, 5.0, Some(0.85), palette);
+    text(
+        ctx.dc,
+        ctx.dw,
+        "85%",
+        cx - 30.0,
+        cy - 13.0,
+        60.0,
+        26.0,
+        13.5,
+        600,
+        palette.ink(0.95),
+        Align::Center,
+    );
+}
+
+pub fn ghost_battery(ctx: &PreviewCtx) {
+    text(
+        ctx.dc,
+        ctx.dw,
+        "85%",
+        14.0,
+        16.0,
+        ctx.rect.w - 28.0,
+        40.0,
+        26.0,
+        600,
+        ctx.palette.ink(0.95),
+        Align::Left,
+    );
+}
+
+pub fn preview_weather(ctx: &PreviewCtx) {
+    let r = ctx.rect;
+    let palette = ctx.palette;
+    text(
+        ctx.dc,
+        ctx.dw,
+        "18°",
+        r.x + 10.0,
+        r.y + 8.0,
+        r.w - 20.0,
+        42.0,
+        26.0,
+        600,
+        palette.ink(0.95),
+        Align::Center,
+    );
+    text(
+        ctx.dc,
+        ctx.dw,
+        "Partly Cloudy",
+        r.x + 8.0,
+        r.y + 51.0,
+        r.w - 16.0,
+        18.0,
+        9.5,
+        500,
+        palette.muted(),
+        Align::Center,
+    );
+}
+
+pub fn ghost_weather(ctx: &PreviewCtx) {
+    text(
+        ctx.dc,
+        ctx.dw,
+        "18°",
+        14.0,
+        16.0,
+        ctx.rect.w - 28.0,
+        42.0,
+        26.0,
+        600,
+        ctx.palette.ink(0.95),
+        Align::Left,
+    );
+}
+
+pub fn preview_now_playing(ctx: &PreviewCtx) {
+    let r = ctx.rect;
+    let cx = r.x + r.w / 2.0;
+    let palette = ctx.palette;
+    paint_disc_icon(ctx.dc, ctx.gfx, cx, r.y + 34.0, 19.0, palette);
+    fill_round(
+        ctx.dc,
+        cx - 32.0,
+        r.y + 58.0,
+        64.0,
+        5.0,
+        2.5,
+        palette.ink(0.22),
+    );
+    fill_round(
+        ctx.dc,
+        cx - 21.0,
+        r.y + 68.0,
+        42.0,
+        5.0,
+        2.5,
+        palette.ink(0.11),
+    );
+}
+
+pub fn ghost_now_playing(ctx: &PreviewCtx) {
+    paint_disc_icon(ctx.dc, ctx.gfx, 30.0, 32.0, 16.0, ctx.palette);
+}
+
+pub fn preview_photos(ctx: &PreviewCtx) {
+    let r = ctx.rect;
+    let cx = r.x + r.w / 2.0;
+    let palette = ctx.palette;
+    paint_photo_icon(ctx.dc, ctx.gfx, cx, r.y + 33.0, 50.0, 38.0, palette);
+    text(
+        ctx.dc,
+        ctx.dw,
+        "Your Pictures",
+        r.x + 8.0,
+        r.y + 52.0,
+        r.w - 16.0,
+        18.0,
+        9.0,
+        500,
+        palette.muted(),
+        Align::Center,
+    );
+}
+
+pub fn ghost_photos(ctx: &PreviewCtx) {
+    paint_photo_icon(ctx.dc, ctx.gfx, 34.0, 32.0, 38.0, 30.0, ctx.palette);
+}
+
+/// Mini checklist shared by the To-Do card preview and ghost.
+fn paint_todo_preview(ctx: &PreviewCtx, x: f32, y: f32, width: f32, rows: &[(bool, f32)]) {
+    let palette = ctx.palette;
+    let cx = x + width - 9.0;
+    paint_plus(ctx.dc, ctx.gfx, cx, y + 0.0, 5.5, palette);
+    for (index, (done, bar)) in rows.iter().enumerate() {
+        let row_y = y + 16.0 + index as f32 * 13.0;
+        let bx = x;
+        if *done {
+            fill_round(ctx.dc, bx, row_y - 3.5, 7.0, 7.0, 2.0, palette.ink(0.76));
+        } else {
+            stroke_round(
+                ctx.dc,
+                bx,
+                row_y - 3.5,
+                7.0,
+                7.0,
+                2.0,
+                1.1,
+                palette.ink(0.34),
             );
         }
-        WidgetKind::Calendar => {
-            calendar_icon(dc, gfx, 16.0, 20.0, 34.0, 30.0, palette.ink(0.90));
-            chevron(
-                dc,
-                gfx,
-                GHOST_W - 22.0,
-                34.0,
-                10.0,
-                1.0,
-                1.9,
-                palette.ink(0.55),
-            );
-        }
-        WidgetKind::Battery => {
-            text(
-                dc,
-                dw,
-                "85%",
-                14.0,
-                16.0,
-                GHOST_W - 28.0,
-                40.0,
-                26.0,
-                600,
-                palette.ink(0.95),
-                Align::Left,
-            );
-        }
-        WidgetKind::Weather => {
-            text(
-                dc,
-                dw,
-                "18°",
-                14.0,
-                16.0,
-                GHOST_W - 28.0,
-                42.0,
-                26.0,
-                600,
-                palette.ink(0.95),
-                Align::Left,
-            );
-        }
-        WidgetKind::NowPlaying => {
-            paint_disc_icon(dc, gfx, 30.0, 32.0, 16.0, palette);
-        }
-        WidgetKind::Photos => {
-            paint_photo_icon(dc, gfx, 34.0, 32.0, 38.0, 30.0, palette);
-        }
+        fill_round(
+            ctx.dc,
+            bx + 11.0,
+            row_y - 1.6,
+            bar.min(width - 22.0),
+            3.2,
+            1.6,
+            palette.ink(if *done { 0.24 } else { 0.55 }),
+        );
+    }
+}
+
+pub fn preview_todo(ctx: &PreviewCtx) {
+    let r = ctx.rect;
+    let palette = ctx.palette;
+    text(
+        ctx.dc,
+        ctx.dw,
+        "To-Do",
+        r.x + 16.0,
+        r.y + 8.0,
+        r.w - 48.0,
+        18.0,
+        10.5,
+        600,
+        palette.ink(0.86),
+        Align::Left,
+    );
+    paint_todo_preview(
+        ctx,
+        r.x + 17.0,
+        r.y + 21.0,
+        r.w - 34.0,
+        &[(true, 52.0), (false, 66.0), (false, 44.0)],
+    );
+}
+
+pub fn ghost_todo(ctx: &PreviewCtx) {
+    paint_todo_preview(ctx, 16.0, 19.0, 72.0, &[(true, 44.0), (false, 52.0)]);
+}
+
+pub fn preview_notes(ctx: &PreviewCtx) {
+    let r = ctx.rect;
+    let palette = ctx.palette;
+    let sheet = Rect::new(r.x + 16.0, r.y + 10.0, r.w - 32.0, 66.0);
+    fill_round(
+        ctx.dc,
+        sheet.x,
+        sheet.y,
+        sheet.w,
+        sheet.h,
+        10.0,
+        crate::notes_view::sheet_fill(palette),
+    );
+    stroke_round(
+        ctx.dc,
+        sheet.x,
+        sheet.y,
+        sheet.w,
+        sheet.h,
+        10.0,
+        1.0,
+        crate::notes_view::sheet_border(palette),
+    );
+    for (index, fraction) in [0.72_f32, 0.52, 0.64].into_iter().enumerate() {
+        fill_round(
+            ctx.dc,
+            sheet.x + 11.0,
+            sheet.y + 15.0 + index as f32 * 12.0,
+            (sheet.w - 22.0) * fraction,
+            4.0,
+            2.0,
+            palette.ink(0.50 - index as f32 * 0.06),
+        );
+    }
+}
+
+pub fn ghost_notes(ctx: &PreviewCtx) {
+    let palette = ctx.palette;
+    let sheet = Rect::new(14.0, 10.0, 100.0, 42.0);
+    fill_round(
+        ctx.dc,
+        sheet.x,
+        sheet.y,
+        sheet.w,
+        sheet.h,
+        9.0,
+        crate::notes_view::sheet_fill(palette),
+    );
+    stroke_round(
+        ctx.dc,
+        sheet.x,
+        sheet.y,
+        sheet.w,
+        sheet.h,
+        9.0,
+        1.0,
+        crate::notes_view::sheet_border(palette),
+    );
+    for (index, fraction) in [0.68_f32, 0.46].into_iter().enumerate() {
+        fill_round(
+            ctx.dc,
+            sheet.x + 9.0,
+            sheet.y + 11.0 + index as f32 * 11.0,
+            (sheet.w - 18.0) * fraction,
+            3.6,
+            1.8,
+            palette.ink(0.50),
+        );
     }
 }
 
@@ -532,13 +741,16 @@ mod tests {
 
     #[test]
     fn gallery_fits_cards_in_three_columns_and_hits_them() {
-        let (width, height) = panel_size(WidgetKind::ALL.len());
-        assert_eq!((width, height), (480.0, 320.0));
-        assert_eq!(card_rect(WidgetKind::Photos).right() + PAD, width);
-        assert_eq!(card_rect(WidgetKind::Photos).bottom() + BOTTOM_PAD, height);
-        for kind in WidgetKind::ALL {
-            let r = card_rect(kind);
-            assert_eq!(hit_gallery(r.x + 10.0, r.y + 10.0), GalleryHit::Card(kind));
+        let (width, height) = panel_size(registry::all().len());
+        assert_eq!((width, height), (480.0, 448.0));
+        for descriptor in registry::all() {
+            let r = card_rect(descriptor.kind);
+            assert!(r.right() <= width - PAD + 0.01);
+            assert!(r.bottom() <= height - BOTTOM_PAD + 0.01);
+            assert_eq!(
+                hit_gallery(r.x + 10.0, r.y + 10.0),
+                GalleryHit::Card(descriptor.kind)
+            );
         }
         assert_eq!(hit_gallery(5.0, 40.0), GalleryHit::Panel);
     }
@@ -558,7 +770,7 @@ mod tests {
         let done = done_rect();
         assert_eq!(hit_gallery(done.x + 4.0, done.y + 4.0), GalleryHit::Close);
         assert_eq!(hit_gallery(-1.0, 20.0), GalleryHit::Outside);
-        let (width, height) = panel_size(WidgetKind::ALL.len());
+        let (width, height) = panel_size(registry::all().len());
         assert_eq!(hit_gallery(width + 5.0, 20.0), GalleryHit::Outside);
         assert_eq!(hit_gallery(20.0, height + 5.0), GalleryHit::Outside);
     }

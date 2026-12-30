@@ -29,31 +29,32 @@ use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+    ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, DispatchMessageW, GetMessageW, KillTimer, LoadCursorW,
-    PeekMessageW, PostMessageW, SetCursor, SetLayeredWindowAttributes, SetTimer, SetWindowPos,
-    ShowWindow, TranslateMessage, EVENT_SYSTEM_FOREGROUND, HWND_TOP, IDC_ARROW, IDC_HAND,
-    IDC_SIZEALL, LWA_ALPHA, MA_NOACTIVATE, MSG, PM_NOREMOVE, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_NOZORDER, SW_SHOWNOACTIVATE, WINDOWPOS, WINEVENT_OUTOFCONTEXT,
-    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND,
-    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_NCHITTEST, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_TIMER, WM_WINDOWPOSCHANGING,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
-    WS_EX_TRANSPARENT, WS_POPUP,
+    CreateWindowExW, DestroyWindow, DispatchMessageW, GetCursorPos, GetForegroundWindow,
+    GetMessageW, IsWindow, KillTimer, LoadCursorW, PeekMessageW, PostMessageW, SetCursor,
+    SetForegroundWindow, SetLayeredWindowAttributes, SetTimer, SetWindowPos, ShowWindow,
+    TranslateMessage, EVENT_OBJECT_SHOW, EVENT_SYSTEM_FOREGROUND, HWND_TOP, IDC_ARROW, IDC_HAND,
+    IDC_IBEAM, IDC_SIZEALL, LWA_ALPHA, MA_ACTIVATE, MA_NOACTIVATE, MSG, PM_NOREMOVE,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOWNOACTIVATE, WINDOWPOS,
+    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CHAR, WM_DESTROY, WM_DISPLAYCHANGE,
+    WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_RBUTTONUP, WM_SETCURSOR,
+    WM_SETTINGCHANGE, WM_TIMER, WM_WINDOWPOSCHANGING, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::UI::Composition::{ContainerVisual, Visual};
 use windows_numerics::{Matrix3x2, Vector3};
 
-use crate::battery_view::{self, BatteryInfo};
+use crate::battery_view::BatteryInfo;
 use crate::calendar::{move_month, next_minute_delay_ms, same_day, LocalTime};
 use crate::calendar_view::{self, CalAction, CalendarHit};
-use crate::clock_view;
 use crate::desktop::{
-    desktop_above_anchor, hiword_y, load_window_pointer, loword_x, minimize_windows_for_edit_mode,
-    primary_display, raise_for_gallery, register_class, restore_windows_after_edit_mode,
-    send_to_desktop, set_full_region, set_union_region, store_window_pointer,
+    desktop_above_anchor, hiword_y, is_capture_ui_present, load_window_pointer, loword_x,
+    minimize_windows_for_edit_mode, primary_display, raise_for_gallery, register_class,
+    restore_windows_after_edit_mode, send_to_desktop, set_full_region, set_union_region,
+    store_window_pointer,
 };
 use crate::devices::DeviceBattery;
 use crate::fonts;
@@ -70,12 +71,15 @@ use crate::layout::{Placement, WidgetInstance, WidgetKind, WidgetLayout, WidgetS
 use crate::media::{MediaAction, MediaData};
 use crate::media_view::{self, MediaInteraction, MediaPart};
 use crate::motion::{Animated, Spring};
+use crate::notes_view::{self, NotesState};
 use crate::photo::{self, ImageFrame};
-use crate::photo_view;
+use crate::registry::{self, WidgetPaintCtx};
 use crate::service::{Command, StartConfig, WidgetEvent};
 use crate::settings::WidgetSettings;
+use crate::text_edit::{TextEdit, TextTarget};
 use crate::theme::Palette;
-use crate::weather_view;
+use crate::todo_view::{self, TodoHit, TodoState};
+use serde_json::Value;
 
 const SHOW_CLASS: PCWSTR = w!("BloomWidgetsShow");
 const INPUT_CLASS: PCWSTR = w!("BloomWidgetsInput");
@@ -98,6 +102,7 @@ const MORPH_MS: u64 = 240;
 const PHOTO_BADGE_SPACING_DIP: f32 = 30.0;
 const WM_APP_WAKE: u32 = crate::service::WM_APP_WAKE;
 const WM_APP_REASSERT: u32 = WM_APP + 2;
+const WM_APP_CAPTURE: u32 = WM_APP + 3;
 /// WM_MOUSELEAVE (defined in Win32::UI::Controls in windows-rs; kept local so this module does
 /// not need that feature).
 const WM_MOUSELEAVE: u32 = 0x02a3;
@@ -105,6 +110,31 @@ const WM_MOUSELEAVE: u32 = 0x02a3;
 /// Input HWND woken by the foreground WinEvent hook. The first slice runs one host, so one target
 /// is sufficient; multi-display hosts should replace this with an HWND -> host map.
 static FOREGROUND_TARGET: AtomicIsize = AtomicIsize::new(0);
+
+/// Top-level windows appearing (Snipping Tool overlay, Print Screen host) wake the host
+/// immediately so edit-mode capture hiding does not wait for the fallback poll timer.
+unsafe extern "system" fn capture_window_event_proc(
+    _hook: HWINEVENTHOOK,
+    _event: u32,
+    hwnd: HWND,
+    id_object: i32,
+    id_child: i32,
+    _event_thread: u32,
+    _event_time: u32,
+) {
+    if hwnd.0.is_null() || id_object != 0 || id_child != 0 {
+        return;
+    }
+    let target = FOREGROUND_TARGET.load(Ordering::Relaxed);
+    if target != 0 {
+        let _ = PostMessageW(
+            Some(HWND(target as *mut c_void)),
+            WM_APP_CAPTURE,
+            WPARAM(0),
+            LPARAM(0),
+        );
+    }
+}
 
 unsafe extern "system" fn foreground_event_proc(
     _hook: HWINEVENTHOOK,
@@ -143,6 +173,12 @@ enum InputEvent {
     MediaAnimTick,
     /// Monitor resolution/DPI (or display settings) changed; re-read metrics and repaint at scale.
     DisplayChanged,
+    /// WM_CHAR from the active inline text editor.
+    Char(u32),
+    /// WM_KEYDOWN (navigation keys only; text input arrives through `Char`).
+    Key(u32),
+    /// Input window lost focus; commit any active inline edit.
+    Blur,
     /// Put the host back in the desktop layer, then run `followups` short delayed passes so the
     /// shell's Win+D / Show Desktop animation cannot finish by raising itself above the widgets.
     Reassert {
@@ -153,8 +189,13 @@ enum InputEvent {
 pub(crate) struct HostShared {
     queue: Mutex<VecDeque<InputEvent>>,
     gallery_open: Arc<AtomicBool>,
-    /// Cursor shown by WM_SETCURSOR: 0 = arrow, 1 = four-way pan, 2 = hand (clickable/draggable).
+    /// Cursor shown by WM_SETCURSOR: 0 = arrow, 1 = four-way pan, 2 = hand, 3 = I-beam.
     cursor: AtomicU8,
+    /// Host-client rectangles of widgets that accept inline text input (To-Do/Notes). Clicks there
+    /// may activate the input window so Windows delivers keyboard messages.
+    activatable: Mutex<Vec<Rect>>,
+    /// Foreground window before the input window was activated for inline editing.
+    previous_foreground: AtomicIsize,
 }
 
 fn shared_from_hwnd(hwnd: HWND) -> Option<&'static HostShared> {
@@ -202,14 +243,46 @@ unsafe extern "system" fn wnd_proc(
     let shared = shared_from_hwnd(hwnd);
     match msg {
         WM_NCHITTEST => LRESULT(1), // HTCLIENT (region already limits where the input window exists)
-        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_MOUSEACTIVATE => {
+            let activate = shared.is_some_and(|shared| {
+                if shared.gallery_open.load(Ordering::SeqCst) {
+                    return false;
+                }
+                let mut point = POINT::default();
+                if unsafe { GetCursorPos(&mut point) }.is_err() {
+                    return false;
+                }
+                let _ = unsafe { ScreenToClient(hwnd, &mut point) };
+                let (x, y) = (point.x as f32, point.y as f32);
+                shared
+                    .activatable
+                    .lock()
+                    .map(|rects| rects.iter().any(|rect| rect.contains(x, y)))
+                    .unwrap_or(false)
+            });
+            if activate {
+                if let Some(shared) = shared {
+                    let current = unsafe { GetForegroundWindow() };
+                    if current != hwnd && !current.0.is_null() {
+                        shared
+                            .previous_foreground
+                            .store(current.0 as isize, Ordering::SeqCst);
+                    }
+                }
+                LRESULT(MA_ACTIVATE as isize)
+            } else {
+                LRESULT(MA_NOACTIVATE as isize)
+            }
+        }
         WM_SETCURSOR => {
             // A null class cursor makes Windows show the busy/app-starting arrow over the widget
-            // host. Show the hand over interactive media controls, four-way cursor in pan mode.
+            // host. Show the hand over interactive controls, four-way cursor while panning, I-beam
+            // over text widgets.
             let mode = shared.map_or(0, |shared| shared.cursor.load(Ordering::Relaxed));
             let cursor = match mode {
                 1 => IDC_SIZEALL,
                 2 => IDC_HAND,
+                3 => IDC_IBEAM,
                 _ => IDC_ARROW,
             };
             if let Ok(cursor) = unsafe { LoadCursorW(None, cursor) } {
@@ -243,6 +316,10 @@ unsafe extern "system" fn wnd_proc(
         }
         WM_APP_REASSERT => {
             push_event(hwnd, InputEvent::Reassert { followups: 2 });
+            LRESULT(0)
+        }
+        WM_APP_CAPTURE => {
+            push_event(hwnd, InputEvent::KeepGalleryTop);
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
@@ -304,7 +381,18 @@ unsafe extern "system" fn wnd_proc(
             LRESULT(0)
         }
         WM_DESTROY => LRESULT(0),
-        WM_KEYDOWN => LRESULT(0),
+        WM_CHAR => {
+            push_event(hwnd, InputEvent::Char(wparam.0 as u32));
+            LRESULT(0)
+        }
+        WM_KEYDOWN => {
+            push_event(hwnd, InputEvent::Key(wparam.0 as u32));
+            LRESULT(0)
+        }
+        WM_KILLFOCUS => {
+            push_event(hwnd, InputEvent::Blur);
+            LRESULT(0)
+        }
         _ => windows::Win32::UI::WindowsAndMessaging::DefWindowProcW(hwnd, msg, wparam, lparam),
     }
 }
@@ -349,12 +437,7 @@ fn snap_spring() -> Spring {
 /// Newly added Clock/Battery/Weather/Photos widgets start as squares, Calendar and Now Playing as
 /// wide tiles; every widget can be toggled afterwards.
 fn default_size(kind: WidgetKind) -> WidgetSize {
-    match kind {
-        WidgetKind::Clock | WidgetKind::Battery | WidgetKind::Weather | WidgetKind::Photos => {
-            WidgetSize::Square
-        }
-        WidgetKind::Calendar | WidgetKind::NowPlaying => WidgetSize::Tile,
-    }
+    crate::registry::manifest(kind).default_size
 }
 
 struct WidgetView {
@@ -376,6 +459,8 @@ struct WidgetView {
     photo: Option<ImageFrame>,
     photo_focus: [f32; 2],
     photo_zoom: f32,
+    /// Widget-owned JSON state mirrored from `WidgetInstance::state` (To-Do/Notes/etc.).
+    state: Value,
 }
 
 /// Decodes the configured photo when its path changes. `create_view` starts with `photo_path: None`
@@ -426,6 +511,9 @@ struct GalleryState {
     content: Layer,
     ghost: Layer,
     open: bool,
+    /// True while a Snipping Tool capture is active: the panel is hidden and the host is demoted
+    /// to the desktop layer so the capture overlay works and widgets can be captured cleanly.
+    capture_hidden: bool,
     hovered: Option<WidgetKind>,
     close_hover: bool,
     drag: Option<GalleryDrag>,
@@ -492,6 +580,8 @@ pub(crate) struct Host {
     media_image: Option<ImageFrame>,
     media_image_key: Option<(String, bool)>,
     media_image_cover: bool,
+    /// Active inline text editor for a To-Do or Notes widget, if any.
+    text_edit: Option<TextEdit>,
     /// Remaining delayed desktop-layer reassert passes after a foreground change.
     reassert_left: u8,
     layout_shared: Arc<RwLock<WidgetLayout>>,
@@ -760,7 +850,7 @@ impl Host {
     }
 
     fn gallery_panel_rect(&self) -> Rect {
-        let (w_dip, h_dip) = gallery_view::panel_size(WidgetKind::ALL.len());
+        let (w_dip, h_dip) = gallery_view::panel_size(registry::all().len());
         let scale = self.display.scale;
         let w = w_dip * scale;
         let h = h_dip * scale;
@@ -805,6 +895,11 @@ impl Host {
         let photo = view.photo.as_ref();
         let photo_focus = view.photo_focus;
         let photo_zoom = view.photo_zoom;
+        let state = &view.state;
+        let edit = self
+            .text_edit
+            .as_ref()
+            .filter(|edit| edit.widget_id == view.id);
         let show_remove = self.gallery.open && self.edit_hover.as_deref() == Some(view.id.as_str());
         let show_photo_badge = show_remove && kind == WidgetKind::Photos;
         let (sx, sy) = design_scale(size);
@@ -824,62 +919,31 @@ impl Host {
                 };
                 dc.SetTransform(&scaled);
             }
-            match kind {
-                WidgetKind::Clock => {
-                    clock_view::paint_clock(dc, &gfx.dwrite, gfx, &now, size, settings)
-                }
-                WidgetKind::Calendar => calendar_view::paint_calendar(
-                    dc,
-                    &gfx.dwrite,
-                    gfx,
-                    &now,
-                    year,
-                    month,
-                    size,
-                    settings,
-                    hover,
-                ),
-                WidgetKind::Battery => battery_view::paint_battery(
-                    dc,
-                    &gfx.dwrite,
-                    gfx,
-                    size,
-                    settings,
-                    battery,
-                    battery_devices,
-                ),
-                WidgetKind::Weather => weather_view::paint_weather(
-                    dc,
-                    &gfx.dwrite,
-                    gfx,
-                    size,
-                    settings,
-                    &settings.weather,
-                ),
-                WidgetKind::NowPlaying => media_view::paint_media(
-                    dc,
-                    &gfx.dwrite,
-                    gfx,
-                    size,
-                    settings,
-                    media,
-                    media_image,
-                    media_image_cover,
-                    visualizer,
-                    volume,
-                    &media_interaction,
-                ),
-                WidgetKind::Photos => photo_view::paint_photos(
-                    dc,
-                    &gfx.dwrite,
-                    gfx,
-                    size,
-                    settings,
-                    photo,
-                    photo_focus,
-                    photo_zoom,
-                ),
-            }
+            let ctx = WidgetPaintCtx {
+                dc,
+                dw: &gfx.dwrite,
+                gfx,
+                size,
+                settings,
+                now: &now,
+                hover,
+                year,
+                month,
+                battery,
+                battery_devices,
+                media,
+                media_image,
+                media_image_cover,
+                visualizer,
+                volume,
+                media_interaction: &media_interaction,
+                photo,
+                photo_focus,
+                photo_zoom,
+                state,
+                edit,
+            };
+            (registry::manifest(kind).paint)(&ctx);
             unsafe {
                 dc.SetTransform(&base);
             }
@@ -925,7 +989,7 @@ impl Host {
         let hovered = self.gallery.hovered;
         let close_hover = self.gallery.close_hover;
         let gfx = &self.gfx;
-        let (w, h) = gallery_view::panel_size(WidgetKind::ALL.len());
+        let (w, h) = gallery_view::panel_size(registry::all().len());
         err(self.gallery.content.paint(w, h, scale, |dc| {
             gallery_view::paint_gallery(dc, &gfx.dwrite, gfx, &now, settings, hovered, close_hover)
         }))
@@ -974,6 +1038,7 @@ impl Host {
             photo: None,
             photo_focus: instance.photo_focus.unwrap_or([0.5, 0.5]),
             photo_zoom: instance.photo_zoom.unwrap_or(1.0).clamp(1.0, 4.0),
+            state: instance.state.clone(),
         })
     }
 
@@ -1134,6 +1199,13 @@ impl Host {
             view.size = instance.size;
             view.photo_focus = instance.photo_focus.unwrap_or([0.5, 0.5]);
             view.photo_zoom = instance.photo_zoom.unwrap_or(1.0).clamp(1.0, 4.0);
+            let editing_this = self
+                .text_edit
+                .as_ref()
+                .is_some_and(|edit| edit.widget_id == view.id);
+            if !editing_this {
+                view.state = instance.state.clone();
+            }
             refresh_view_photo(&mut view, &instance.photo);
             view.glass
                 .apply_theme(&self.palette())
@@ -1167,6 +1239,7 @@ impl Host {
         }
 
         self.views = next_views;
+        self.update_activatable_rects();
         if self
             .edit_hover
             .as_ref()
@@ -1182,6 +1255,37 @@ impl Host {
             self.raise_gallery_layers()?;
         }
         Ok(())
+    }
+
+    /// Publishes the rectangles of text-editable widgets so `WM_MOUSEACTIVATE` activates the
+    /// input window only for To-Do/Notes clicks.
+    fn update_activatable_rects(&self) {
+        let rects: Vec<Rect> = self
+            .views
+            .iter()
+            .filter(|view| matches!(view.kind, WidgetKind::Todo | WidgetKind::Notes))
+            .map(|view| view.rect)
+            .collect();
+        if let Ok(mut slot) = self.shared.activatable.lock() {
+            *slot = rects;
+        }
+    }
+
+    /// Returns focus to the app that was active before inline editing started.
+    fn release_keyboard_focus(&self) {
+        if unsafe { GetForegroundWindow() } != self.input {
+            let _ = self.shared.previous_foreground.swap(0, Ordering::SeqCst);
+            return;
+        }
+        let previous = self.shared.previous_foreground.swap(0, Ordering::SeqCst);
+        if previous != 0 {
+            let hwnd = HWND(previous as *mut core::ffi::c_void);
+            unsafe {
+                if IsWindow(Some(hwnd)).as_bool() {
+                    let _ = SetForegroundWindow(hwnd);
+                }
+            }
+        }
     }
 
     fn refresh_region(&self) {
@@ -1251,6 +1355,14 @@ impl Host {
     }
 
     fn remove_widget(&mut self, id: &str) -> Result<(), String> {
+        if self
+            .text_edit
+            .as_ref()
+            .is_some_and(|edit| edit.widget_id == id)
+        {
+            self.text_edit = None;
+            self.release_keyboard_focus();
+        }
         if self.drag.as_ref().is_some_and(|drag| drag.id == id) {
             self.drag = None;
             unsafe {
@@ -1295,6 +1407,9 @@ impl Host {
         if self.gallery.open {
             return Ok(());
         }
+        if self.text_edit.is_some() {
+            self.finish_text_edit(true, true)?;
+        }
         if self.drag.take().is_some() || self.photo_pan.take().is_some() {
             unsafe {
                 let _ = ReleaseCapture();
@@ -1303,6 +1418,7 @@ impl Host {
         self.hover = None;
         self.edit_hover = None;
         self.gallery_press = None;
+        self.gallery.capture_hidden = false;
         self.reset_media_interaction();
         self.set_cursor_mode(0);
         self.gallery.open = true;
@@ -1336,15 +1452,83 @@ impl Host {
             let _ = UpdateWindow(self.input);
             // The Tauri dock/notch stay always-on-top and can re-raise themselves; keep the edit
             // mode host at the top of that band until Done so clicks never fall through to them.
-            let _ = SetTimer(Some(self.input), GALLERY_TOP_TIMER_ID, 140, None);
+            // Also serves as the capture-UI fallback poll while edit mode is open.
+            let _ = SetTimer(Some(self.input), GALLERY_TOP_TIMER_ID, 80, None);
         }
+        self.refresh_gallery_capture_state()?;
         self.emit(WidgetEvent::GalleryChanged { open: true });
+        Ok(())
+    }
+
+    /// While a Snipping Tool capture is open, hide the library panel and demote the host to the
+    /// desktop layer so the capture overlay appears above the widgets and can be used; restore the
+    /// raised edit-mode host as soon as the capture UI goes away.
+    fn refresh_gallery_capture_state(&mut self) -> Result<(), String> {
+        if !self.gallery.open {
+            return Ok(());
+        }
+        let capture = is_capture_ui_present();
+        if capture == self.gallery.capture_hidden {
+            return Ok(());
+        }
+        if capture {
+            self.gallery.capture_hidden = true;
+            if self.drag.take().is_some()
+                || self.photo_pan.take().is_some()
+                || self.gallery.drag.take().is_some()
+            {
+                unsafe {
+                    let _ = ReleaseCapture();
+                }
+            }
+            self.gallery_press = None;
+            self.media_pressed = None;
+            self.media_volume_drag = None;
+            self.gallery.hovered = None;
+            self.gallery.close_hover = false;
+            if let Some(id) = self.edit_hover.take() {
+                self.repaint_view_by_id(&id)?;
+            }
+            self.reset_media_interaction();
+            self.set_cursor_mode(0);
+            let _ = self.gallery.ghost.visual.SetIsVisible(false);
+            self.gallery
+                .content
+                .visual
+                .SetIsVisible(false)
+                .map_err(|e| e.to_string())?;
+            send_to_desktop(self.show);
+            send_to_desktop(self.input);
+        } else {
+            self.gallery.capture_hidden = false;
+            self.position_gallery_layer()?;
+            let _ = self.gallery.content.fade(
+                Some(0.0),
+                1.0,
+                Duration::from_millis(120),
+                Duration::ZERO,
+            );
+            self.gallery
+                .content
+                .visual
+                .SetIsVisible(true)
+                .map_err(|e| e.to_string())?;
+            self.raise_gallery_layers()?;
+            raise_for_gallery(self.show);
+            raise_for_gallery(self.input);
+            unsafe {
+                let _ = UpdateWindow(self.input);
+            }
+        }
         Ok(())
     }
 
     fn close_gallery(&mut self) -> Result<(), String> {
         if !self.gallery.open {
             return Ok(());
+        }
+        if self.text_edit.is_some() {
+            self.finish_text_edit(true, false)?;
         }
         if self.gallery.drag.take().is_some() || self.drag.take().is_some() {
             unsafe {
@@ -1354,6 +1538,7 @@ impl Host {
         let _ = self.gallery.ghost.visual.SetIsVisible(false);
         let _ = self.gallery.content.visual.SetIsVisible(false);
         self.gallery.open = false;
+        self.gallery.capture_hidden = false;
         self.gallery_press = None;
         self.reset_media_interaction();
         self.set_cursor_mode(0);
@@ -1709,6 +1894,224 @@ impl Host {
         Ok(())
     }
 
+    fn focus_input(&self) {
+        unsafe {
+            let current = GetForegroundWindow();
+            if current != self.input && !current.0.is_null() {
+                let stored = self.shared.previous_foreground.swap(0, Ordering::SeqCst);
+                if stored == 0 {
+                    self.shared
+                        .previous_foreground
+                        .store(current.0 as isize, Ordering::SeqCst);
+                } else {
+                    self.shared
+                        .previous_foreground
+                        .store(stored, Ordering::SeqCst);
+                }
+            }
+            let _ = SetForegroundWindow(self.input);
+            let _ = SetFocus(Some(self.input));
+        }
+    }
+
+    /// True when a host-client point lies inside the currently edited field (so clicking there
+    /// during editing keeps the caret position instead of committing and reopening the editor).
+    fn edit_click_inside(&self, x: f32, y: f32) -> bool {
+        let Some(edit) = &self.text_edit else {
+            return false;
+        };
+        let Some(index) = self.view_index(&edit.widget_id) else {
+            return false;
+        };
+        let view = &self.views[index];
+        let scale = self.display.scale;
+        let lx = (x - view.rect.x) / scale;
+        let ly = (y - view.rect.y) / scale;
+        let (dx, dy) = to_design_coords(view.size, lx, ly);
+        match edit.target {
+            TextTarget::Notes => notes_view::hit_notes(view.size, dx, dy),
+            TextTarget::TodoAdd => todo_view::add_input_rect(view.size).contains(dx, dy),
+            TextTarget::TodoItem(index) => {
+                let state = TodoState::from_value(&view.state);
+                todo_view::visible_rows(view.size, &state, false)
+                    .into_iter()
+                    .any(|(row, item, _)| item == index && row.contains(dx, dy))
+            }
+        }
+    }
+
+    fn begin_text_edit(&mut self, id: &str, target: TextTarget, text: &str) -> Result<(), String> {
+        self.text_edit = Some(TextEdit::new(id, target, text));
+        self.repaint_view_by_id(id)?;
+        self.focus_input();
+        Ok(())
+    }
+
+    /// Commits or cancels the active inline edit. `restore_focus` returns focus to the app that
+    /// was active before editing (false when focus already moved elsewhere, e.g. WM_KILLFOCUS).
+    fn finish_text_edit(&mut self, commit: bool, restore_focus: bool) -> Result<(), String> {
+        let Some(edit) = self.text_edit.take() else {
+            return Ok(());
+        };
+        if let Some(index) = self.view_index(&edit.widget_id) {
+            let id = self.views[index].id.clone();
+            let kind = self.views[index].kind;
+            let mut state_changed = false;
+            if commit {
+                match kind {
+                    WidgetKind::Todo => {
+                        let mut state = TodoState::from_value(&self.views[index].state);
+                        let before = state.clone();
+                        match edit.target {
+                            TextTarget::TodoAdd => state.add(&edit.text()),
+                            TextTarget::TodoItem(item) => state.set_text(item, &edit.text()),
+                            TextTarget::Notes => {}
+                        }
+                        if state != before {
+                            let value = state.to_value();
+                            self.views[index].state = value.clone();
+                            self.layout.set_state(&id, value);
+                            state_changed = true;
+                        }
+                    }
+                    WidgetKind::Notes => {
+                        let mut state = NotesState::from_value(&self.views[index].state);
+                        let text = edit.text();
+                        if state.text != text {
+                            state.text = text;
+                            let value = state.to_value();
+                            self.views[index].state = value.clone();
+                            self.layout.set_state(&id, value);
+                            state_changed = true;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            self.repaint_view_by_id(&id)?;
+            if state_changed {
+                self.commit_layout();
+            }
+        }
+        if restore_focus {
+            self.release_keyboard_focus();
+        }
+        Ok(())
+    }
+
+    fn handle_text_char(&mut self, code: u32) -> Result<(), String> {
+        let mut commit: Option<bool> = None;
+        {
+            let Some(edit) = self.text_edit.as_mut() else {
+                return Ok(());
+            };
+            let is_notes = edit.target == TextTarget::Notes;
+            match code {
+                0x08 => edit.backspace(),
+                0x1B => commit = Some(is_notes),
+                0x0D => {
+                    if is_notes {
+                        edit.insert_char('\n');
+                    } else {
+                        commit = Some(true);
+                    }
+                }
+                0x09 => {}
+                _ => {
+                    if let Some(ch) = char::from_u32(code) {
+                        if ch >= ' ' && ch != '\u{7f}' && (is_notes || ch != '\n') {
+                            edit.insert_char(ch);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(commit) = commit {
+            return self.finish_text_edit(commit, true);
+        }
+        if let Some(edit) = &self.text_edit {
+            let id = edit.widget_id.clone();
+            self.repaint_view_by_id(&id)?;
+        }
+        Ok(())
+    }
+
+    fn handle_text_key(&mut self, vk: u32) -> Result<(), String> {
+        {
+            let Some(edit) = self.text_edit.as_mut() else {
+                return Ok(());
+            };
+            match vk {
+                0x25 => edit.move_left(),  // VK_LEFT
+                0x27 => edit.move_right(), // VK_RIGHT
+                0x24 => edit.home(),       // VK_HOME
+                0x23 => edit.end(),        // VK_END
+                0x2E => edit.delete(),     // VK_DELETE
+                _ => return Ok(()),
+            }
+        }
+        if let Some(edit) = &self.text_edit {
+            let id = edit.widget_id.clone();
+            self.repaint_view_by_id(&id)?;
+        }
+        Ok(())
+    }
+
+    /// Applies a new JSON state to a widget view and persists it through LayoutChanged.
+    fn write_view_state(&mut self, index: usize, state: Value) -> Result<(), String> {
+        let id = self.views[index].id.clone();
+        if self.views[index].state == state {
+            return Ok(());
+        }
+        self.views[index].state = state.clone();
+        self.layout.set_state(&id, state);
+        self.repaint_view_by_id(&id)?;
+        self.commit_layout();
+        Ok(())
+    }
+
+    /// Widget under a host-client point in normal desktop mode, with design-space coordinates.
+    fn normal_widget_at(
+        &self,
+        x: f32,
+        y: f32,
+    ) -> Option<(usize, WidgetKind, WidgetSize, f32, f32)> {
+        if self.gallery.open {
+            return None;
+        }
+        let index = self.view_at(x, y)?;
+        let view = &self.views[index];
+        let scale = self.display.scale;
+        let lx = (x - view.rect.x) / scale;
+        let ly = (y - view.rect.y) / scale;
+        let (dx, dy) = to_design_coords(view.size, lx, ly);
+        Some((index, view.kind, view.size, dx, dy))
+    }
+
+    fn pointer_is_text(&self, x: f32, y: f32) -> bool {
+        match self.normal_widget_at(x, y) {
+            Some((_, WidgetKind::Notes, size, dx, dy)) => notes_view::hit_notes(size, dx, dy),
+            _ => false,
+        }
+    }
+
+    fn pointer_is_hand(&self, x: f32, y: f32) -> bool {
+        let Some((index, kind, size, dx, dy)) = self.normal_widget_at(x, y) else {
+            return false;
+        };
+        match kind {
+            WidgetKind::Todo => {
+                let state = TodoState::from_value(&self.views[index].state);
+                let adding = self.text_edit.as_ref().is_some_and(|edit| {
+                    edit.widget_id == self.views[index].id && edit.target == TextTarget::TodoAdd
+                });
+                todo_view::hit_todo(size, dx, dy, &state, adding).is_some()
+            }
+            WidgetKind::Notes => notes_view::hit_notes(size, dx, dy),
+            _ => false,
+        }
+    }
+
     fn on_widget_down(&mut self, x: f32, y: f32) -> Result<(), String> {
         if self.drag.is_some() || self.photo_pan.is_some() {
             return Ok(());
@@ -1800,6 +2203,45 @@ impl Host {
             let (dx, dy) = to_design_coords(size, lx, ly);
             if let CalendarHit::Action(action) = calendar_view::hit_calendar(size, dx, dy) {
                 return self.apply_calendar_action(index, action);
+            }
+        }
+        if kind == WidgetKind::Todo {
+            let (dx, dy) = to_design_coords(size, lx, ly);
+            let state = TodoState::from_value(&self.views[index].state);
+            let adding = self
+                .text_edit
+                .as_ref()
+                .is_some_and(|edit| edit.widget_id == id && edit.target == TextTarget::TodoAdd);
+            if let Some(hit) = todo_view::hit_todo(size, dx, dy, &state, adding) {
+                match hit {
+                    TodoHit::Add => {
+                        return self.begin_text_edit(&id, TextTarget::TodoAdd, "");
+                    }
+                    TodoHit::Toggle(item) => {
+                        let mut next = state;
+                        next.toggle(item);
+                        return self.write_view_state(index, next.to_value());
+                    }
+                    TodoHit::Delete(item) => {
+                        let mut next = state;
+                        next.remove(item);
+                        return self.write_view_state(index, next.to_value());
+                    }
+                    TodoHit::Edit(item) => {
+                        let Some(entry) = state.items.get(item) else {
+                            return Ok(());
+                        };
+                        let text = entry.text.clone();
+                        return self.begin_text_edit(&id, TextTarget::TodoItem(item), &text);
+                    }
+                }
+            }
+        }
+        if kind == WidgetKind::Notes {
+            let (dx, dy) = to_design_coords(size, lx, ly);
+            if notes_view::hit_notes(size, dx, dy) {
+                let state = NotesState::from_value(&self.views[index].state);
+                return self.begin_text_edit(&id, TextTarget::Notes, &state.text);
             }
         }
         Ok(())
@@ -1978,6 +2420,13 @@ impl Host {
         if self.views[index].size == size {
             return Ok(());
         }
+        if self
+            .text_edit
+            .as_ref()
+            .is_some_and(|edit| edit.widget_id == id)
+        {
+            self.finish_text_edit(true, true)?;
+        }
         let (kind, old_rect) = {
             let view = &self.views[index];
             (view.kind, view.rect)
@@ -2094,15 +2543,28 @@ impl Host {
                 Ok(())
             }
             InputEvent::DisplayChanged => self.on_display_changed(),
+            InputEvent::Char(code) => self.handle_text_char(code),
+            InputEvent::Key(vk) => self.handle_text_key(vk),
+            InputEvent::Blur => {
+                if self.text_edit.is_some() {
+                    self.finish_text_edit(true, false)?;
+                }
+                Ok(())
+            }
             InputEvent::KeepGalleryTop => {
                 if self.gallery.open {
-                    raise_for_gallery(self.show);
-                    raise_for_gallery(self.input);
+                    self.refresh_gallery_capture_state()?;
+                    if !self.gallery.capture_hidden {
+                        raise_for_gallery(self.show);
+                        raise_for_gallery(self.input);
+                    }
                 }
                 Ok(())
             }
             InputEvent::Reassert { followups } => {
-                if !self.gallery.open {
+                if self.gallery.open {
+                    self.refresh_gallery_capture_state()?;
+                } else {
                     send_to_desktop(self.show);
                     send_to_desktop(self.input);
                     if followups > 0 {
@@ -2172,7 +2634,18 @@ impl Host {
                     }
                 } else {
                     self.update_media_hover_at(fx, fy)?;
-                    self.set_cursor_mode(if self.media_hover.is_some() { 2 } else { 0 });
+                    let text_mode = (self.text_edit.is_some() && self.edit_click_inside(fx, fy))
+                        || self.pointer_is_text(fx, fy);
+                    let mode = if self.media_hover.is_some() {
+                        2
+                    } else if text_mode {
+                        3
+                    } else if self.pointer_is_hand(fx, fy) {
+                        2
+                    } else {
+                        0
+                    };
+                    self.set_cursor_mode(mode);
                     self.on_widget_move(fx, fy)
                 }
             }
@@ -2200,7 +2673,17 @@ impl Host {
                     self.gallery_press = Some(GalleryPress::Outside);
                     return Ok(());
                 }
-                self.on_widget_down(fx, fy)
+                if self.text_edit.is_some() {
+                    if self.edit_click_inside(fx, fy) {
+                        return Ok(());
+                    }
+                    self.finish_text_edit(true, false)?;
+                }
+                let result = self.on_widget_down(fx, fy);
+                if self.text_edit.is_none() && unsafe { GetForegroundWindow() } == self.input {
+                    self.release_keyboard_focus();
+                }
+                result
             }
             InputEvent::LUp(x, y) => {
                 let (fx, fy) = (x as f32, y as f32);
@@ -2266,7 +2749,11 @@ impl Host {
                 WidgetKind::Clock => minute_changed,
                 WidgetKind::Calendar => minute_changed && day_changed,
                 WidgetKind::Battery => battery_changed,
-                WidgetKind::Weather | WidgetKind::NowPlaying | WidgetKind::Photos => false,
+                WidgetKind::Weather
+                | WidgetKind::NowPlaying
+                | WidgetKind::Photos
+                | WidgetKind::Todo
+                | WidgetKind::Notes => false,
             };
             if repaint {
                 self.paint_view(view)?;
@@ -2284,6 +2771,9 @@ impl Host {
     /// Re-reads the primary monitor after a DPI/resolution/display-setting change and rebuilds the
     /// native surfaces, hit regions and layout placements at the new scale.
     fn on_display_changed(&mut self) -> Result<(), String> {
+        if self.text_edit.is_some() {
+            self.finish_text_edit(true, true)?;
+        }
         let Ok(display) = primary_display() else {
             return Ok(());
         };
@@ -2338,12 +2828,19 @@ impl Host {
             self.gallery.panel_rect = self.gallery_panel_rect();
             self.paint_gallery()?;
             self.position_gallery_layer()?;
-            self.raise_gallery_layers()?;
+            if !self.gallery.capture_hidden {
+                self.raise_gallery_layers()?;
+            }
             if let Some(drag) = &self.gallery.drag {
                 self.paint_ghost(drag.kind)?;
             }
-            raise_for_gallery(self.show);
-            raise_for_gallery(self.input);
+            if self.gallery.capture_hidden {
+                send_to_desktop(self.show);
+                send_to_desktop(self.input);
+            } else {
+                raise_for_gallery(self.show);
+                raise_for_gallery(self.input);
+            }
         } else {
             send_to_desktop(self.show);
             send_to_desktop(self.input);
@@ -2418,6 +2915,9 @@ impl Host {
     fn apply_command(&mut self, command: Command) -> Result<bool, String> {
         match command {
             Command::SetLayout(layout) => {
+                if self.text_edit.is_some() {
+                    self.finish_text_edit(true, true)?;
+                }
                 let sanitized = WidgetLayout::parse(Some(&layout.to_json()));
                 if let Some(drag) = self.drag.take() {
                     let _ = drag;
@@ -2549,6 +3049,9 @@ impl Host {
                 Ok(false)
             }
             Command::ResetLayout => {
+                if self.text_edit.is_some() {
+                    self.finish_text_edit(true, true)?;
+                }
                 if self.drag.take().is_some() {
                     unsafe {
                         let _ = ReleaseCapture();
@@ -2562,6 +3065,9 @@ impl Host {
                 Ok(false)
             }
             Command::Shutdown => {
+                if self.text_edit.is_some() {
+                    self.finish_text_edit(false, false)?;
+                }
                 self.close_gallery()?;
                 Ok(true)
             }
@@ -2629,6 +3135,8 @@ fn run_inner(
         queue: Mutex::new(VecDeque::new()),
         gallery_open: gallery_shared.clone(),
         cursor: AtomicU8::new(0),
+        activatable: Mutex::new(Vec::new()),
+        previous_foreground: AtomicIsize::new(0),
     });
     // Keep the Arc alive for the whole function; windows hold a raw pointer to it.
     let shared_ptr = Arc::as_ptr(&shared) as *const c_void;
@@ -2656,7 +3164,10 @@ fn run_inner(
     .map_err(|e| format!("create widget surface window: {e}"))?;
     let input = unsafe {
         CreateWindowExW(
-            WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            // No WS_EX_NOACTIVATE on the input window: clicking a text widget (To-Do/Notes) may
+            // activate it so Windows delivers keyboard messages. WM_MOUSEACTIVATE still returns
+            // MA_NOACTIVATE for all other widgets, preserving Bloom's non-activating behavior.
+            WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW,
             INPUT_CLASS,
             w!("Bloom Widgets"),
             WS_POPUP,
@@ -2681,6 +3192,17 @@ fn run_inner(
             EVENT_SYSTEM_FOREGROUND,
             None,
             Some(foreground_event_proc),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+        )
+    };
+    let capture_hook = unsafe {
+        SetWinEventHook(
+            EVENT_OBJECT_SHOW,
+            EVENT_OBJECT_SHOW,
+            None,
+            Some(capture_window_event_proc),
             0,
             0,
             WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
@@ -2741,6 +3263,7 @@ fn run_inner(
             content: gallery_content,
             ghost,
             open: false,
+            capture_hidden: false,
             hovered: None,
             close_hover: false,
             drag: None,
@@ -2775,6 +3298,7 @@ fn run_inner(
         media_image: None,
         media_image_key: None,
         media_image_cover: false,
+        text_edit: None,
         reassert_left: 0,
         layout_shared,
         gallery_shared: gallery_shared.clone(),
@@ -2881,6 +3405,7 @@ fn run_inner(
 
     unsafe {
         let _ = KillTimer(Some(input), TIMER_ID);
+        let _ = KillTimer(Some(input), MEDIA_ANIM_TIMER_ID);
     }
     let _ = host.close_gallery();
     host.emit(WidgetEvent::Stopped);
@@ -2888,6 +3413,9 @@ fn run_inner(
     unsafe {
         if !foreground_hook.0.is_null() {
             let _ = UnhookWinEvent(foreground_hook);
+        }
+        if !capture_hook.0.is_null() {
+            let _ = UnhookWinEvent(capture_hook);
         }
         FOREGROUND_TARGET.store(0, Ordering::SeqCst);
         let _ = DestroyWindow(input);

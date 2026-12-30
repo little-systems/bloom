@@ -351,6 +351,7 @@ pub fn widgets_status_impl() -> WidgetsStatus {
         running: false,
         layout: WidgetLayout::empty(),
         gallery_open: false,
+        catalog: bloom_widgets::registry::catalog(),
     }
 }
 

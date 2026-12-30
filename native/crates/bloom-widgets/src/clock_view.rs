@@ -147,6 +147,11 @@ pub fn paint_clock(
     }
 }
 
+/// Standard registry entry point.
+pub fn paint(ctx: &crate::registry::WidgetPaintCtx) {
+    paint_clock(ctx.dc, ctx.dw, ctx.gfx, ctx.now, ctx.size, ctx.settings);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

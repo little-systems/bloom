@@ -2,21 +2,25 @@
 
 use std::ffi::c_void;
 
-use windows::core::{w, BOOL, PCWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
+use windows::core::{w, BOOL, PCWSTR, PWSTR};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Graphics::Gdi::{
     CombineRgn, CreateRectRgn, DeleteObject, GetMonitorInfoW, MonitorFromPoint, SetWindowRgn,
     MONITORINFO, MONITOR_DEFAULTTOPRIMARY, RGN_OR,
 };
+use windows::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetShellWindow, GetWindow,
-    GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, IsIconic, IsWindow, IsWindowVisible,
-    LoadCursorW, RegisterClassExW, SetWindowLongPtrW, SetWindowPos, ShowWindow, CS_HREDRAW,
-    CS_VREDRAW, GWLP_USERDATA, GWL_EXSTYLE, GW_HWNDPREV, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST,
-    IDC_ARROW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SW_MINIMIZE, SW_RESTORE,
-    WNDCLASSEXW, WNDPROC, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    EnumWindows, FindWindowExW, FindWindowW, GetClassNameA, GetClassNameW, GetShellWindow,
+    GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowThreadProcessId,
+    IsIconic, IsWindow, IsWindowVisible, LoadCursorW, RegisterClassExW, SetWindowLongPtrW,
+    SetWindowPos, ShowWindow, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, GWL_EXSTYLE, GW_HWNDPREV,
+    HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, IDC_ARROW, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOOWNERZORDER, SWP_NOSIZE, SW_MINIMIZE, SW_RESTORE, WNDCLASSEXW, WNDPROC, WS_EX_APPWINDOW,
+    WS_EX_TOOLWINDOW,
 };
 
 use crate::geometry::{DisplayMetrics, Rect};
@@ -300,4 +304,68 @@ pub fn restore_windows_after_edit_mode(handles: &[isize]) {
             }
         }
     }
+}
+
+/// True while Windows' screen-capture UI (Snipping Tool / Print Screen overlay) has a visible
+/// window. Mirrors the detection used by Bloom's Tauri shell so edit-mode widgets can step out of
+/// the way of the capture overlay.
+pub fn is_capture_ui_present() -> bool {
+    struct Scan {
+        found: bool,
+        own_pid: u32,
+    }
+    unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let scan = &mut *(lparam.0 as *mut Scan);
+        if scan.found {
+            return BOOL(0);
+        }
+        if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+            return BOOL(1);
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid != 0 && pid != scan.own_pid {
+            if let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+                let mut buf = [0u16; 512];
+                let mut len = buf.len() as u32;
+                if QueryFullProcessImageNameW(
+                    handle,
+                    PROCESS_NAME_WIN32,
+                    PWSTR(buf.as_mut_ptr()),
+                    &mut len,
+                )
+                .is_ok()
+                {
+                    let path = String::from_utf16_lossy(&buf[..len as usize]).to_lowercase();
+                    let name = path.rsplit('\\').next().unwrap_or("");
+                    if matches!(
+                        name,
+                        "snippingtool.exe" | "screenclippinghost.exe" | "screensketch.exe"
+                    ) {
+                        scan.found = true;
+                    }
+                }
+                let _ = CloseHandle(handle);
+            }
+        }
+        if !scan.found {
+            let mut class_buf = [0u8; 256];
+            let len = GetClassNameA(hwnd, &mut class_buf);
+            let class = std::str::from_utf8(&class_buf[..len.max(0) as usize])
+                .unwrap_or("")
+                .to_lowercase();
+            if class.contains("snipping") {
+                scan.found = true;
+            }
+        }
+        BOOL(1)
+    }
+    let mut scan = Scan {
+        found: false,
+        own_pid: std::process::id(),
+    };
+    unsafe {
+        let _ = EnumWindows(Some(enum_proc), LPARAM(&mut scan as *mut Scan as isize));
+    }
+    scan.found
 }

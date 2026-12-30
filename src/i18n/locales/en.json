@@ -226,6 +226,8 @@
 			"widgetWeather": "Weather",
 			"widgetNowPlaying": "Now Playing",
 			"widgetPhotos": "Photos",
+			"widgetTodo": "To-Do",
+			"widgetNotes": "Notes",
 			"square": "Square",
 			"tile": "Tile",
 			"resizeWidget": "Resize {{widget}}"

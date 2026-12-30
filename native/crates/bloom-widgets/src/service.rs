@@ -114,6 +114,8 @@ pub struct WidgetsStatus {
     pub running: bool,
     pub layout: WidgetLayout,
     pub gallery_open: bool,
+    /// Registered widgets (built-ins now, plus future plugin widgets) for the settings UI.
+    pub catalog: Vec<crate::registry::WidgetCatalogEntry>,
 }
 
 pub struct WidgetsHandle {
@@ -207,6 +209,7 @@ impl WidgetsHandle {
                 .map(|layout| layout.clone())
                 .unwrap_or_else(|e| e.into_inner().clone()),
             gallery_open: self.gallery_open.load(Ordering::SeqCst),
+            catalog: crate::registry::catalog(),
         }
     }
 

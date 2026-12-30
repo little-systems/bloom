@@ -22,16 +22,21 @@ pub enum WidgetKind {
     Weather,
     NowPlaying,
     Photos,
+    Todo,
+    Notes,
 }
 
 impl WidgetKind {
-    pub const ALL: [WidgetKind; 6] = [
+    /// Registry order: gallery cards, settings, and iteration follow this list.
+    pub const ALL: [WidgetKind; 8] = [
         WidgetKind::Clock,
         WidgetKind::Calendar,
         WidgetKind::Battery,
         WidgetKind::Weather,
         WidgetKind::NowPlaying,
         WidgetKind::Photos,
+        WidgetKind::Todo,
+        WidgetKind::Notes,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -42,6 +47,8 @@ impl WidgetKind {
             WidgetKind::Weather => "weather",
             WidgetKind::NowPlaying => "now-playing",
             WidgetKind::Photos => "photos",
+            WidgetKind::Todo => "todo",
+            WidgetKind::Notes => "notes",
         }
     }
 
@@ -53,6 +60,8 @@ impl WidgetKind {
             "weather" => Some(WidgetKind::Weather),
             "now-playing" | "nowplaying" | "media" | "music" => Some(WidgetKind::NowPlaying),
             "photos" | "photo" => Some(WidgetKind::Photos),
+            "todo" | "to-do" | "todos" | "task" | "tasks" | "checklist" => Some(WidgetKind::Todo),
+            "notes" | "note" | "quick-note" | "sticky-note" | "sticky" => Some(WidgetKind::Notes),
             _ => None,
         }
     }
@@ -143,6 +152,10 @@ pub struct WidgetInstance {
     /// Crop zoom for Photos widgets (`1.0` = fill the card, up to `4.0` = zoomed into a section).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub photo_zoom: Option<f32>,
+    /// Per-widget JSON state (To-Do items, note text, future plugin data). Widgets own their
+    /// schema; the host persists it verbatim inside the layout.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub state: Value,
 }
 
 impl WidgetInstance {
@@ -161,6 +174,7 @@ impl WidgetInstance {
             photo: None,
             photo_focus: None,
             photo_zoom: None,
+            state: Value::Null,
         }
     }
 }
@@ -311,6 +325,11 @@ impl WidgetLayout {
                 .map(|zoom| zoom as f32)
                 .filter(|zoom| zoom.is_finite())
                 .map(|zoom| zoom.clamp(1.0, 4.0));
+            let state = obj
+                .get("state")
+                .filter(|value| value.is_object())
+                .cloned()
+                .unwrap_or(Value::Null);
             layout.widgets.push(WidgetInstance {
                 id,
                 kind,
@@ -320,6 +339,7 @@ impl WidgetLayout {
                 photo,
                 photo_focus,
                 photo_zoom,
+                state,
             });
         }
         layout
@@ -351,6 +371,25 @@ impl WidgetLayout {
 
     pub fn get(&self, id: &str) -> Option<&WidgetInstance> {
         self.widgets.iter().find(|widget| widget.id == id)
+    }
+
+    pub fn get_mut(&mut self, id: &str) -> Option<&mut WidgetInstance> {
+        self.widgets.iter_mut().find(|widget| widget.id == id)
+    }
+
+    /// Replaces a widget's JSON state; an empty object clears it back to `null`.
+    pub fn set_state(&mut self, id: &str, state: Value) -> bool {
+        if let Some(widget) = self.widgets.iter_mut().find(|widget| widget.id == id) {
+            widget.state =
+                if state.is_null() || state.as_object().is_some_and(|object| object.is_empty()) {
+                    Value::Null
+                } else {
+                    state
+                };
+            true
+        } else {
+            false
+        }
     }
 
     pub fn set_placement(&mut self, id: &str, placement: Placement) -> bool {
@@ -481,7 +520,29 @@ mod tests {
         }
         assert_eq!(WidgetKind::parse("media"), Some(WidgetKind::NowPlaying));
         assert_eq!(WidgetKind::parse("photo"), Some(WidgetKind::Photos));
+        assert_eq!(WidgetKind::parse("to-do"), Some(WidgetKind::Todo));
+        assert_eq!(WidgetKind::parse("sticky-note"), Some(WidgetKind::Notes));
         assert_eq!(WidgetKind::parse("stocks"), None);
+    }
+
+    #[test]
+    fn widget_state_round_trips_and_drops_non_objects() {
+        let mut layout = WidgetLayout::empty();
+        let id = layout.add(
+            WidgetKind::Notes,
+            WidgetSize::Square,
+            Placement::floating(0.2, 0.2),
+        );
+        assert!(layout.set_state(&id, serde_json::json!({"text": "hello"})));
+        let parsed = WidgetLayout::parse(Some(&layout.to_json()));
+        assert_eq!(
+            parsed.widgets[0].state,
+            serde_json::json!({"text": "hello"})
+        );
+        assert!(layout.set_state(&id, serde_json::json!({})));
+        assert!(layout.widgets[0].state.is_null());
+        let raw = r#"{"version":2,"widgets":[{"id":"n","kind":"notes","size":"square","placement":{"mode":"floating","x":0.1,"y":0.1},"state":"bad"}]}"#;
+        assert!(WidgetLayout::parse(Some(raw)).widgets[0].state.is_null());
     }
 
     #[test]

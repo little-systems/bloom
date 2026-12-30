@@ -482,6 +482,19 @@ pub fn paint_battery(
     }
 }
 
+/// Standard registry entry point.
+pub fn paint(ctx: &crate::registry::WidgetPaintCtx) {
+    paint_battery(
+        ctx.dc,
+        ctx.dw,
+        ctx.gfx,
+        ctx.size,
+        ctx.settings,
+        ctx.battery,
+        ctx.battery_devices,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -16,8 +16,10 @@ pub mod devices;
 pub mod geometry;
 pub mod layout;
 pub mod media;
+pub mod registry;
 pub mod service;
 pub mod settings;
+pub mod text_edit;
 
 #[cfg(windows)]
 mod battery_view;
@@ -42,6 +44,8 @@ mod media_view;
 #[cfg(windows)]
 mod motion;
 #[cfg(windows)]
+mod notes_view;
+#[cfg(windows)]
 mod paint;
 #[cfg(windows)]
 mod photo;
@@ -49,6 +53,8 @@ mod photo;
 mod photo_view;
 #[cfg(windows)]
 mod theme;
+#[cfg(windows)]
+mod todo_view;
 #[cfg(windows)]
 mod weather_view;
 

@@ -201,3 +201,17 @@ pub fn paint_photos(
         );
     }
 }
+
+/// Standard registry entry point.
+pub fn paint(ctx: &crate::registry::WidgetPaintCtx) {
+    paint_photos(
+        ctx.dc,
+        ctx.dw,
+        ctx.gfx,
+        ctx.size,
+        ctx.settings,
+        ctx.photo,
+        ctx.photo_focus,
+        ctx.photo_zoom,
+    );
+}

@@ -49,8 +49,9 @@ struct Layout {
     title_fade: f32,
     artist: (f32, f32, f32, f32),
     artist_size: f32,
-    /// `(x, cy, height, bar scale)` for the five-bar visualizer.
-    eq: (f32, f32, f32, f32),
+    /// `(x, cy, height, bar scale)` for the five-bar visualizer (tile only; the square keeps the
+    /// compact classic layout clean without it).
+    eq: Option<(f32, f32, f32, f32)>,
     controls_y: f32,
     prev_cx: f32,
     play_cx: f32,
@@ -65,30 +66,30 @@ struct Layout {
 fn layout_for(size: WidgetSize) -> Layout {
     match size {
         WidgetSize::Tile => {
-            // Fill the taller 344×164 card like the notch's classic expanded player: the art uses
-            // ~86% of the two-row-height card, with matching larger type, transport buttons and
-            // volume row instead of leaving empty bands around notch-sized elements.
+            // Faceted classic expanded player: the right-column stack (title, transport, volume) is
+            // centered against the album art with golden-ratio vertical rhythm — gap(volume) =
+            // gap(transport) / φ. Fills the taller 344×164 card without leaving empty bands.
             Layout {
                 art: (14.0, 14.0, 172.0, 172.0),
                 art_radius: 21.0,
-                title: (202.0, 12.0, 155.0, 30.0),
+                title: (202.0, 28.0, 155.0, 30.0),
                 title_size: 20.5,
                 title_fade: 12.0,
-                artist: (202.0, 42.0, 155.0, 22.0),
+                artist: (202.0, 58.0, 155.0, 20.0),
                 artist_size: 16.0,
-                eq: (366.75, 27.0, 24.0, 1.25),
-                controls_y: 110.0,
-                prev_cx: 228.0,
+                eq: Some((366.75, 43.0, 24.0, 1.25)),
+                controls_y: 118.0,
+                prev_cx: 230.0,
                 play_cx: 300.0,
-                next_cx: 372.0,
-                skip_w: 42.0,
-                play_h: 36.0,
+                next_cx: 370.0,
+                skip_w: 38.0,
+                play_h: 32.0,
                 volume: VolumeRow {
-                    low: (211.0, 164.0, 20.0),
-                    high: (383.0, 164.0, 22.0),
-                    track: (224.0, 160.25, 143.0, 7.5),
+                    low: (211.0, 160.0, 20.0),
+                    high: (383.0, 160.0, 22.0),
+                    track: (224.0, 156.25, 143.0, 7.5),
                 },
-                hit_radius: 24.0,
+                hit_radius: 23.0,
                 empty: EmptyText {
                     art: (14.0, 14.0, 172.0, 172.0),
                     art_radius: 21.0,
@@ -101,34 +102,38 @@ fn layout_for(size: WidgetSize) -> Layout {
             }
         }
         WidgetSize::Square => Layout {
-            art: (12.0, 12.0, 90.0, 90.0),
-            art_radius: 13.0,
-            title: (114.0, 14.0, 74.0, 24.0),
-            title_size: 14.0,
-            title_fade: 8.0,
-            artist: (114.0, 38.0, 74.0, 18.0),
-            artist_size: 11.5,
-            eq: (114.0, 68.0, 16.0, 0.9),
-            controls_y: 130.0,
-            prev_cx: 62.0,
+            // iPhone Music small-widget layout: album art top, title/artist full width below it,
+            // then a transport row at the bottom. No visualizer and no volume slider at this size.
+            // Button centre spacing follows the golden ratio (play height × φ) for clear gaps.
+            art: (20.0, 16.0, 90.0, 90.0),
+            art_radius: 14.0,
+            title: (20.0, 112.0, 160.0, 24.0),
+            title_size: 16.0,
+            title_fade: 12.0,
+            artist: (20.0, 137.0, 160.0, 18.0),
+            artist_size: 12.0,
+            eq: None,
+            controls_y: 172.0,
+            prev_cx: 61.8,
             play_cx: 100.0,
-            next_cx: 138.0,
-            skip_w: 32.0,
-            play_h: 28.0,
+            next_cx: 138.2,
+            skip_w: 25.0,
+            play_h: 23.0,
+            // Unused on the square: the volume row is omitted from painting and hit testing.
             volume: VolumeRow {
-                low: (21.0, 172.0, 13.0),
-                high: (178.0, 172.0, 15.0),
-                track: (34.0, 169.25, 130.0, 5.5),
+                low: (0.0, 0.0, 0.0),
+                high: (0.0, 0.0, 0.0),
+                track: (0.0, 0.0, 0.0, 0.0),
             },
-            hit_radius: 19.0,
+            hit_radius: 18.0,
             empty: EmptyText {
-                art: (52.0, 20.0, 96.0, 96.0),
+                art: (20.0, 16.0, 90.0, 90.0),
                 art_radius: 14.0,
-                title: (20.0, 122.0, 160.0, 26.0),
-                title_size: 15.5,
-                artist: (20.0, 148.0, 160.0, 20.0),
-                artist_size: 11.5,
-                centered: true,
+                title: (20.0, 112.0, 160.0, 24.0),
+                title_size: 16.0,
+                artist: (20.0, 137.0, 160.0, 18.0),
+                artist_size: 12.0,
+                centered: false,
             },
         },
     }
@@ -195,9 +200,12 @@ pub fn hit_media_part(size: WidgetSize, x: f32, y: f32) -> Option<MediaPart> {
     if inside(l.art) {
         return Some(MediaPart::Art);
     }
-    let (tx, ty, tw, th) = l.volume.track;
-    if x >= tx - 6.0 && x <= tx + tw + 6.0 && y >= ty - 9.0 && y <= ty + th + 9.0 {
-        return Some(MediaPart::Volume);
+    // The square has no volume slider; only the tile exposes the volume drag target.
+    if size == WidgetSize::Tile {
+        let (tx, ty, tw, th) = l.volume.track;
+        if x >= tx - 6.0 && x <= tx + tw + 6.0 && y >= ty - 9.0 && y <= ty + th + 9.0 {
+            return Some(MediaPart::Volume);
+        }
     }
     let track_left = l.title.0.min(l.artist.0);
     let track_right = (l.title.0 + l.title.2).max(l.artist.0 + l.artist.2);
@@ -763,7 +771,9 @@ pub fn paint_media(
             Align::Left,
         );
     }
-    paint_equalizer(dc, l.eq, palette, media.playing, bands);
+    if let Some(eq) = l.eq {
+        paint_equalizer(dc, eq, palette, media.playing, bands);
+    }
 
     // Classic transport row: skip back / play-pause / skip forward, centred in the right column.
     // Bloom's classic player scales each button up on hover and down while pressed.
@@ -811,5 +821,24 @@ pub fn paint_media(
         next_color,
     );
 
-    paint_volume_row(dc, gfx, &l, palette, volume, interaction.volume_hover);
+    if size == WidgetSize::Tile {
+        paint_volume_row(dc, gfx, &l, palette, volume, interaction.volume_hover);
+    }
+}
+
+/// Standard registry entry point.
+pub fn paint(ctx: &crate::registry::WidgetPaintCtx) {
+    paint_media(
+        ctx.dc,
+        ctx.dw,
+        ctx.gfx,
+        ctx.size,
+        ctx.settings,
+        ctx.media,
+        ctx.media_image,
+        ctx.media_image_cover,
+        ctx.visualizer,
+        ctx.volume,
+        ctx.media_interaction,
+    );
 }

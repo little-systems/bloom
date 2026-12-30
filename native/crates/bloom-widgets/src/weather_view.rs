@@ -303,6 +303,18 @@ pub fn paint_weather(
     }
 }
 
+/// Standard registry entry point.
+pub fn paint(ctx: &crate::registry::WidgetPaintCtx) {
+    paint_weather(
+        ctx.dc,
+        ctx.dw,
+        ctx.gfx,
+        ctx.size,
+        ctx.settings,
+        &ctx.settings.weather,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

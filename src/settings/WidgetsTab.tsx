@@ -7,10 +7,12 @@ import {
 	CloudSun,
 	Image as ImageIcon,
 	LayoutGrid,
+	ListTodo,
 	Music2,
 	RectangleHorizontal,
 	Sparkles,
 	Square,
+	StickyNote,
 	type LucideIcon
 } from "lucide-react";
 import { t, useTranslation } from "../i18n";
@@ -25,10 +27,19 @@ interface WidgetInstance {
 	size: WidgetSize;
 }
 
+interface WidgetCatalogEntry {
+	id: string;
+	name: string;
+	description: string;
+	defaultSize: WidgetSize;
+	sizes: WidgetSize[];
+}
+
 interface WidgetsStatus {
 	running: boolean;
 	layout: { version: number; widgets: WidgetInstance[] };
 	galleryOpen: boolean;
+	catalog: WidgetCatalogEntry[];
 }
 
 interface WidgetsTabProps {
@@ -42,19 +53,23 @@ const WIDGET_META: Record<string, { icon: LucideIcon; labelKey: string }> = {
 	battery: { icon: BatteryMedium, labelKey: "settings.desktopWidgets.widgetBattery" },
 	weather: { icon: CloudSun, labelKey: "settings.desktopWidgets.widgetWeather" },
 	nowPlaying: { icon: Music2, labelKey: "settings.desktopWidgets.widgetNowPlaying" },
-	photos: { icon: ImageIcon, labelKey: "settings.desktopWidgets.widgetPhotos" }
+	photos: { icon: ImageIcon, labelKey: "settings.desktopWidgets.widgetPhotos" },
+	todo: { icon: ListTodo, labelKey: "settings.desktopWidgets.widgetTodo" },
+	notes: { icon: StickyNote, labelKey: "settings.desktopWidgets.widgetNotes" }
 };
 
 export function WidgetsTab({ widgetsEnabled, toggleWidgets }: WidgetsTabProps) {
 	useTranslation();
 	const [error, setError] = useState("");
 	const [widgets, setWidgets] = useState<WidgetInstance[]>([]);
+	const [catalog, setCatalog] = useState<WidgetCatalogEntry[]>([]);
 	const [pendingId, setPendingId] = useState<string | null>(null);
 
 	const refresh = useCallback(async () => {
 		try {
 			const status = await invoke<WidgetsStatus>("widgets_status");
 			setWidgets(status.layout.widgets);
+			setCatalog(status.catalog ?? []);
 		} catch {
 			setWidgets([]);
 		}
@@ -68,6 +83,7 @@ export function WidgetsTab({ widgetsEnabled, toggleWidgets }: WidgetsTabProps) {
 		void refresh();
 		const changed = listen<WidgetsStatus>("widgets-changed", (event) => {
 			setWidgets(event.payload.layout.widgets);
+			setCatalog(event.payload.catalog ?? []);
 		});
 		return () => {
 			void changed.then((stop) => stop());
@@ -138,15 +154,19 @@ export function WidgetsTab({ widgetsEnabled, toggleWidgets }: WidgetsTabProps) {
 					</div>
 					<div className="setting-group">
 						{widgets.map((widget, index) => {
-							const meta = WIDGET_META[widget.kind] ?? {
-								icon: LayoutGrid,
-								labelKey: "settings.groups.widgets"
-							};
-							const label = t(meta.labelKey);
+							const meta = WIDGET_META[widget.kind];
+							const normalizedKind = widget.kind.replace(/[A-Z]/g, (ch) => `-${ch.toLowerCase()}`);
+							const catalogEntry = catalog.find((entry) => entry.id === normalizedKind);
+							const Icon = meta?.icon ?? LayoutGrid;
+							// Built-in names are localized; plugin widgets fall back to their registry
+							// manifest name supplied by the native backend.
+							const label = meta
+								? t(meta.labelKey)
+								: (catalogEntry?.name ?? widget.kind);
 							return (
 								<SettingRow
 									key={widget.id}
-									icon={meta.icon}
+									icon={Icon}
 									label={label}
 									divider={index < widgets.length - 1}
 								>

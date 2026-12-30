@@ -282,6 +282,8 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.desktopWidgets.widgetWeather` | Weather |
 | `settings.desktopWidgets.widgetNowPlaying` | Now Playing |
 | `settings.desktopWidgets.widgetPhotos` | Photos |
+| `settings.desktopWidgets.widgetTodo` | To-Do |
+| `settings.desktopWidgets.widgetNotes` | Notes |
 | `settings.desktopWidgets.square` | Square |
 | `settings.desktopWidgets.tile` | Tile |
 | `settings.desktopWidgets.resizeWidget` | Resize {{widget}} |
