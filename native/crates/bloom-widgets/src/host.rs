@@ -89,9 +89,10 @@ const REMOVE_BADGE_OFFSET_DIP: f32 = 20.0;
 const REMOVE_BADGE_HIT_DIP: f32 = 14.0;
 const BADGE_RADIUS_DIP: f32 = 11.0;
 const WIDGET_RADIUS_DIP: f32 = 22.0;
-const GALLERY_RADIUS_DIP: f32 = 20.0;
-/// Keeps the library drawer above Bloom's bottom dock (56 DIPs tall) with breathing room.
-const GALLERY_BOTTOM_MARGIN_DIP: f32 = 76.0;
+/// Bloom dock pill height; the widget library panel sits on top of it like the Add App popup,
+/// overlapping by 1 DIP so there is no hairline seam where the surfaces meet.
+const GALLERY_DOCK_HEIGHT_DIP: f32 = 52.0;
+const GALLERY_DOCK_OVERLAP_DIP: f32 = 1.0;
 const MORPH_MS: u64 = 240;
 /// Spacing between the edit-mode badges on Photos (move, change-photo, remove).
 const PHOTO_BADGE_SPACING_DIP: f32 = 30.0;
@@ -422,7 +423,6 @@ struct GalleryDrag {
 }
 
 struct GalleryState {
-    glass: Glass,
     content: Layer,
     ghost: Layer,
     open: bool,
@@ -760,13 +760,17 @@ impl Host {
     }
 
     fn gallery_panel_rect(&self) -> Rect {
-        let work = self.display.work_rect();
-        let w = gallery_view::WIDTH * self.display.scale;
-        let h = gallery_view::HEIGHT * self.display.scale;
-        let margin = GALLERY_BOTTOM_MARGIN_DIP * self.display.scale;
+        let (w_dip, h_dip) = gallery_view::panel_size(WidgetKind::ALL.len());
+        let scale = self.display.scale;
+        let w = w_dip * scale;
+        let h = h_dip * scale;
+        let screen_left = self.display.origin_x as f32;
+        let screen_bottom = (self.display.origin_y + self.display.height) as f32;
+        let dock_top = screen_bottom - GALLERY_DOCK_HEIGHT_DIP * scale;
+        let bottom = dock_top + GALLERY_DOCK_OVERLAP_DIP * scale;
         Rect::new(
-            (work.x + (work.w - w) / 2.0).round(),
-            (work.bottom() - h - margin).round(),
+            (screen_left + (self.display.width as f32 - w) / 2.0).round(),
+            (bottom - h).round(),
             w,
             h,
         )
@@ -921,20 +925,19 @@ impl Host {
         let hovered = self.gallery.hovered;
         let close_hover = self.gallery.close_hover;
         let gfx = &self.gfx;
-        err(self
-            .gallery
-            .content
-            .paint(gallery_view::WIDTH, gallery_view::HEIGHT, scale, |dc| {
-                gallery_view::paint_gallery(
-                    dc,
-                    &gfx.dwrite,
-                    gfx,
-                    &now,
-                    settings,
-                    hovered,
-                    close_hover,
-                )
-            }))
+        let (w, h) = gallery_view::panel_size(WidgetKind::ALL.len());
+        err(self.gallery.content.paint(w, h, scale, |dc| {
+            gallery_view::paint_gallery(dc, &gfx.dwrite, gfx, &now, settings, hovered, close_hover)
+        }))
+    }
+
+    fn position_gallery_layer(&self) -> Result<(), String> {
+        let panel = self.gallery.panel_rect;
+        err(self.gallery.content.visual.SetOffset(Vector3 {
+            X: panel.x,
+            Y: panel.y,
+            Z: 0.0,
+        }))
     }
 
     fn paint_ghost(&self, kind: WidgetKind) -> Result<(), String> {
@@ -1088,8 +1091,8 @@ impl Host {
     fn raise_gallery_layers(&self) -> Result<(), String> {
         let children = err(self.root.Children())?;
         for visual in [
-            err(self.gallery.glass.root.cast::<Visual>())?,
-            err(self.gallery.ghost.visual.cast::<Visual>())?,
+            self.gallery.content.visual.clone(),
+            self.gallery.ghost.visual.clone(),
         ] {
             let _ = children.Remove(&visual);
             err(children.InsertAtTop(&visual))?;
@@ -1317,9 +1320,12 @@ impl Host {
         }
         self.gallery.panel_rect = self.gallery_panel_rect();
         self.paint_gallery()?;
-        let shape = self.shape_for(self.gallery.panel_rect, GALLERY_RADIUS_DIP);
-        err(self.gallery.glass.move_to(shape, [None; 5]))?;
-        err(self.gallery.glass.set_visible(true))?;
+        self.position_gallery_layer()?;
+        err(self
+            .gallery
+            .content
+            .fade(Some(0.0), 1.0, Duration::from_millis(140), Duration::ZERO))?;
+        err(self.gallery.content.visual.SetIsVisible(true))?;
         err(self.gallery.ghost.visual.SetIsVisible(false))?;
         self.raise_gallery_layers()?;
 
@@ -1346,7 +1352,7 @@ impl Host {
             }
         }
         let _ = self.gallery.ghost.visual.SetIsVisible(false);
-        let _ = self.gallery.glass.set_visible(false);
+        let _ = self.gallery.content.visual.SetIsVisible(false);
         self.gallery.open = false;
         self.gallery_press = None;
         self.reset_media_interaction();
@@ -2311,7 +2317,6 @@ impl Host {
             );
         }
         if overlay != old_overlay {
-            err(self.gallery.glass.set_overlay_size(overlay))?;
             for view in &self.views {
                 err(view.glass.set_overlay_size(overlay))?;
             }
@@ -2332,8 +2337,7 @@ impl Host {
         if self.gallery.open {
             self.gallery.panel_rect = self.gallery_panel_rect();
             self.paint_gallery()?;
-            let shape = self.shape_for(self.gallery.panel_rect, GALLERY_RADIUS_DIP);
-            err(self.gallery.glass.move_to(shape, [None; 5]))?;
+            self.position_gallery_layer()?;
             self.raise_gallery_layers()?;
             if let Some(drag) = &self.gallery.drag {
                 self.paint_ghost(drag.kind)?;
@@ -2353,8 +2357,6 @@ impl Host {
     /// opacity and text colours; calendar weekday ordering can change grid padding via repaint.
     fn apply_settings(&mut self, settings: WidgetSettings) -> Result<(), String> {
         self.settings = settings;
-        let palette = self.palette();
-        err(self.gallery.glass.apply_theme(&palette))?;
         self.sync_views()?;
         self.paint_gallery()?;
         if let Some(drag) = &self.gallery.drag {
@@ -2715,16 +2717,11 @@ fn run_inner(
 
     let now = now_local();
     let settings = config.settings.clone();
-    let palette = Palette::from_settings(&settings);
-    let overlay = (display.width as f32, display.height as f32);
     let battery = read_battery();
 
-    let gallery_glass = err(Glass::new(&gfx, overlay))?;
-    err(gallery_glass.apply_theme(&palette))?;
     let gallery_content = err(gfx.layer())?;
-    err(gallery_glass.attach_content(&err(gallery_content.visual.cast::<Visual>())?))?;
-    err(gallery_glass.set_visible(false))?;
-    err(err(root.Children())?.InsertAtTop(&gallery_glass.root))?;
+    err(gallery_content.visual.SetIsVisible(false))?;
+    err(err(root.Children())?.InsertAtTop(&gallery_content.visual))?;
 
     let ghost = err(gfx.layer())?;
     err(ghost.visual.SetIsVisible(false))?;
@@ -2741,7 +2738,6 @@ fn run_inner(
         layout: config.layout.clone(),
         views: Vec::new(),
         gallery: GalleryState {
-            glass: gallery_glass,
             content: gallery_content,
             ghost,
             open: false,
