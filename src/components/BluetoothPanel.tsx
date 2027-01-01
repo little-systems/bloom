@@ -1,10 +1,12 @@
 import { t, useTranslation } from "../i18n";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "../tauriEvent";
 import {
 	Bluetooth,
+	Check,
 	ChevronLeft,
+	EllipsisVertical,
 	Gamepad2,
 	Headphones,
 	Keyboard,
@@ -96,7 +98,6 @@ interface BluetoothPanelProps {
 export function BluetoothPanel({ enabled, onToggle, onBack, onPinChange }: BluetoothPanelProps) {
 	useTranslation();
 	const [devices, setDevices] = useState<BtDevice[] | null>(null);
-	const [selected, setSelected] = useState<string | null>(null);
 	const [busy, setBusy] = useState<string | null>(null);
 	const [error, setError] = useState<{ id: string; text: string } | null>(null);
 	// "Add device" mode lists nearby devices instead of paired ones.
@@ -105,6 +106,17 @@ export function BluetoothPanel({ enabled, onToggle, onBack, onPinChange }: Bluet
 	const [pairing, setPairing] = useState<string | null>(null);
 	const [prompt, setPrompt] = useState<BtPairingRequest | null>(null);
 	const [pin, setPin] = useState("");
+	// The per-device options menu (device look and remove).
+	const [menuFor, setMenuFor] = useState<string | null>(null);
+	const [menuPos, setMenuPos] = useState<{
+		left: number;
+		top: number;
+		width: number;
+		maxHeight: number;
+	} | null>(null);
+	const qpRef = useRef<HTMLDivElement>(null);
+	const menuRef = useRef<HTMLDivElement>(null);
+	const menuTriggerRef = useRef<HTMLButtonElement | null>(null);
 	// Bumped when a device's look is picked, so its row shows the new pick.
 	const [, setLooksVersion] = useState(0);
 
@@ -158,10 +170,105 @@ export function BluetoothPanel({ enabled, onToggle, onBack, onPinChange }: Bluet
 		};
 	}, [adding, enabled]);
 
-	const toggleRow = (id: string) => {
-		setError(null);
-		setSelected(selected === id ? null : id);
+	const closeMenu = () => {
+		setMenuFor(null);
+		setMenuPos(null);
 	};
+
+	const toggleMenu = (deviceId: string, trigger: HTMLButtonElement) => {
+		if (menuFor === deviceId) {
+			closeMenu();
+			return;
+		}
+		menuTriggerRef.current = trigger;
+		setMenuPos(null);
+		setMenuFor(deviceId);
+	};
+
+	const updateMenuPosition = useCallback(() => {
+		const trigger = menuTriggerRef.current;
+		const panel = qpRef.current;
+		if (!trigger || !panel) return;
+		const triggerRect = trigger.getBoundingClientRect();
+		const panelRect = panel.getBoundingClientRect();
+		const panelWidth = panel.offsetWidth;
+		const panelHeight = panel.offsetHeight;
+		// The notch scale is CSS zoom, so the trigger's client rect is zoomed
+		// while the menu's offsets are not. Work in the panel's own pixels.
+		const scale = panelWidth > 0 ? panelRect.width / panelWidth : 1;
+		const triggerRight = (triggerRect.right - panelRect.left) / scale;
+		const triggerTop = (triggerRect.top - panelRect.top) / scale;
+		const triggerBottom = (triggerRect.bottom - panelRect.top) / scale;
+		const gap = 6;
+		const edge = 6;
+		const width = Math.min(192, panelWidth - edge * 2);
+		const left = Math.max(edge, Math.min(triggerRight - width, panelWidth - width - edge));
+		const maxHeight = Math.max(80, panelHeight - edge * 2);
+		const fittedHeight = Math.min(menuRef.current?.offsetHeight ?? 180, maxHeight);
+		const below = triggerBottom + gap;
+		const spaceBelow = panelHeight - edge - below;
+		const spaceAbove = triggerTop - gap - edge;
+		let top: number;
+		if (spaceBelow >= fittedHeight) top = below;
+		else if (spaceAbove >= fittedHeight) top = triggerTop - gap - fittedHeight;
+		else if (spaceBelow >= spaceAbove) top = below;
+		else top = triggerTop - gap - fittedHeight;
+		setMenuPos({
+			left,
+			top: Math.max(edge, Math.min(top, panelHeight - edge - fittedHeight)),
+			width,
+			maxHeight
+		});
+	}, []);
+
+	useLayoutEffect(() => {
+		if (menuFor) updateMenuPosition();
+	}, [menuFor, updateMenuPosition]);
+
+	useEffect(() => {
+		if (!menuFor) return;
+		const onPointerDown = (event: PointerEvent) => {
+			const target = event.target as Node | null;
+			if (!target) return;
+			if (menuTriggerRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+			setMenuFor(null);
+			setMenuPos(null);
+		};
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key !== "Escape") return;
+			event.stopPropagation();
+			setMenuFor(null);
+			setMenuPos(null);
+		};
+		const onScroll = (event: Event) => {
+			if (event.target instanceof Node && menuRef.current?.contains(event.target)) return;
+			setMenuFor(null);
+			setMenuPos(null);
+		};
+		const onBlur = () => {
+			setMenuFor(null);
+			setMenuPos(null);
+		};
+		document.addEventListener("pointerdown", onPointerDown, true);
+		document.addEventListener("keydown", onKeyDown, true);
+		window.addEventListener("resize", updateMenuPosition);
+		window.addEventListener("scroll", onScroll, true);
+		window.addEventListener("blur", onBlur);
+		return () => {
+			document.removeEventListener("pointerdown", onPointerDown, true);
+			document.removeEventListener("keydown", onKeyDown, true);
+			window.removeEventListener("resize", updateMenuPosition);
+			window.removeEventListener("scroll", onScroll, true);
+			window.removeEventListener("blur", onBlur);
+		};
+	}, [menuFor, updateMenuPosition]);
+
+	useEffect(() => {
+		if (menuFor && devices && !devices.some((device) => device.id === menuFor)) {
+			setMenuFor(null);
+			setMenuPos(null);
+		}
+	}, [devices, menuFor]);
 
 	const setConnected = async (device: BtDevice, connected: boolean) => {
 		setBusy(device.id);
@@ -180,7 +287,6 @@ export function BluetoothPanel({ enabled, onToggle, onBack, onPinChange }: Bluet
 		setBusy(device.id);
 		try {
 			await invoke("bluetooth_unpair", { id: device.id });
-			setSelected(null);
 		} catch (e) {
 			setError({ id: device.id, text: errorText(e) });
 		} finally {
@@ -320,31 +426,82 @@ export function BluetoothPanel({ enabled, onToggle, onBack, onPinChange }: Bluet
 		);
 	};
 
-	// What the connection popup draws for an audio device. Its guess comes
-	// from the name and class; a neckband or a device named with a model code
-	// can't be told apart from headphones, so it can be picked here.
-	const renderLooks = (d: BtDevice) => {
+	// Per-device options: what the connection popup draws for an audio device,
+	// and removing the pairing. The look guess comes from the name and class;
+	// a neckband or a device named with a model code can't be told apart from
+	// headphones, so it can be picked here.
+	const renderDeviceMenu = () => {
+		if (!menuFor || !devices) return null;
+		const d = devices.find((device) => device.id === menuFor);
+		if (!d) return null;
 		const picked = deviceLookFor(d.name);
 		const shown = picked ?? deviceArtFor(d);
+		const hasSections = d.kind === "audio" || !d.can_connect;
 		return (
-			<div className="qp-chips" role="radiogroup" aria-label={t("ui.bluetoothPanel.looksLike")}>
-				<span className="qp-note">{t("ui.bluetoothPanel.looksLike")}</span>
-				{DEVICE_LOOKS.map((look) => (
-					<button
-						key={look.art}
-						className={`qp-chip ${shown === look.art ? "on" : ""}`}
-						role="radio"
-						aria-checked={shown === look.art}
-						onClick={() => {
-							// Picking what Bloom would guess anyway clears the pick,
-							// so a later, better guess still applies.
-							setDeviceLook(d.name, look.art === deviceArtFor(d) ? null : look.art);
-							setLooksVersion((v) => v + 1);
-						}}
+			<div
+				ref={menuRef}
+				className={`qp-menu${menuPos ? " open" : ""}`}
+				role="menu"
+				aria-label={d.name}
+				style={{
+					left: menuPos?.left ?? 0,
+					top: menuPos?.top ?? 0,
+					width: menuPos?.width ?? 192,
+					maxHeight: menuPos?.maxHeight,
+					visibility: menuPos ? "visible" : "hidden"
+				}}
+				onClick={(e) => e.stopPropagation()}
+			>
+				{d.kind === "audio" && (
+					<div
+						className="qp-menu-section"
+						role="group"
+						aria-label={t("ui.bluetoothPanel.looksLike")}
 					>
-						{look.label}
-					</button>
-				))}
+						<span className="qp-menu-label">{t("ui.bluetoothPanel.looksLike")}</span>
+						{DEVICE_LOOKS.map((look) => {
+							const selectedLook = shown === look.art;
+							return (
+								<button
+									key={look.art}
+									type="button"
+									className={`qp-menu-item ${selectedLook ? "selected" : ""}`}
+									role="menuitemradio"
+									aria-checked={selectedLook}
+									onClick={() => {
+										// Picking what Bloom would guess anyway clears the pick,
+										// so a later, better guess still applies.
+										setDeviceLook(d.name, look.art === deviceArtFor(d) ? null : look.art);
+										setLooksVersion((v) => v + 1);
+										closeMenu();
+									}}
+								>
+									<span>{look.label}</span>
+									{selectedLook && <Check size={13} strokeWidth={2.4} aria-hidden="true" />}
+								</button>
+							);
+						})}
+					</div>
+				)}
+				{!d.can_connect && (
+					<div className="qp-menu-section">
+						<span className="qp-menu-note">
+							{t("ui.bluetoothPanel.connectsOnItsOwnWhenItSTurnedOnAnd")}
+						</span>
+					</div>
+				)}
+				{hasSections && <div className="qp-menu-sep" role="separator" />}
+				<button
+					type="button"
+					className="qp-menu-item danger"
+					role="menuitem"
+					onClick={() => {
+						closeMenu();
+						void remove(d);
+					}}
+				>
+					<span>{t("common.remove")}</span>
+				</button>
 			</div>
 		);
 	};
@@ -370,56 +527,55 @@ export function BluetoothPanel({ enabled, onToggle, onBack, onPinChange }: Bluet
 		return (
 			<ul className="qp-list">
 				{devices.map((d) => {
-					const expanded = selected === d.id;
 					const isBusy = busy === d.id;
+					const rowContent = (
+						<>
+							<span className="qp-row-icon">
+								<KindIcon kind={d.kind} />
+							</span>
+							<span className="qp-row-text">
+								<span className="qp-row-name">{d.name}</span>
+								<span className="qp-row-sub">{statusText(d)}</span>
+							</span>
+							{isBusy && <LoaderCircle className="qp-row-spinner qp-spin" aria-hidden="true" />}
+						</>
+					);
 					return (
-						<li
-							key={d.id}
-							className={`qp-row ${expanded ? "expanded" : ""} ${d.connected ? "active" : ""}`}
-						>
-							<button
-								className="qp-row-main"
-								onClick={() => toggleRow(d.id)}
-								aria-expanded={expanded}
-							>
-								<span className="qp-row-icon">
-									<KindIcon kind={d.kind} />
-								</span>
-								<span className="qp-row-text">
-									<span className="qp-row-name">{d.name}</span>
-									<span className="qp-row-sub">{statusText(d)}</span>
-								</span>
-							</button>
-							{expanded && (
-								<div className="qp-row-actions">
-									{d.kind === "audio" && renderLooks(d)}
-									{!d.can_connect && (
-										<span className="qp-note">
-											{t("ui.bluetoothPanel.connectsOnItsOwnWhenItSTurnedOnAnd")}
-										</span>
-									)}
-									<div className="qp-btn-row">
-										{d.can_connect && (
-											<button
-												className={`qp-btn ${d.connected ? "" : "primary"}`}
-												disabled={isBusy}
-												onClick={() => void setConnected(d, !d.connected)}
-											>
-												{isBusy ? (
-													<LoaderCircle className="qp-spin" />
-												) : d.connected ? (
-													t("ui.bluetoothPanel.disconnect")
-												) : (
-													t("ui.bluetoothPanel.connect")
-												)}
-											</button>
-										)}
-										<button className="qp-btn" disabled={isBusy} onClick={() => void remove(d)}>
-											{t("common.remove")}
-										</button>
+						<li key={d.id} className={`qp-row ${d.connected ? "active" : ""}`}>
+							<div className="qp-row-line">
+								{d.can_connect ? (
+									<button
+										className="qp-row-main"
+										disabled={isBusy}
+										onClick={() => void setConnected(d, !d.connected)}
+										title={
+											d.connected
+												? t("ui.bluetoothPanel.disconnect")
+												: t("ui.bluetoothPanel.connect")
+										}
+									>
+										{rowContent}
+									</button>
+								) : (
+									<div
+										className="qp-row-main qp-row-static"
+										title={t("ui.bluetoothPanel.connectsOnItsOwnWhenItSTurnedOnAnd")}
+									>
+										{rowContent}
 									</div>
-								</div>
-							)}
+								)}
+								<button
+									type="button"
+									className="qp-row-menu-btn"
+									aria-label={t("ui.bluetoothPanel.deviceOptionsFor", { name: d.name })}
+									aria-haspopup="menu"
+									aria-expanded={menuFor === d.id}
+									disabled={isBusy}
+									onClick={(e) => toggleMenu(d.id, e.currentTarget)}
+								>
+									<EllipsisVertical aria-hidden="true" />
+								</button>
+							</div>
 							{error?.id === d.id && <div className="qp-error">{error.text}</div>}
 						</li>
 					);
@@ -429,7 +585,7 @@ export function BluetoothPanel({ enabled, onToggle, onBack, onPinChange }: Bluet
 	};
 
 	return (
-		<div className="qp" onClick={(e) => e.stopPropagation()}>
+		<div ref={qpRef} className="qp" onClick={(e) => e.stopPropagation()}>
 			<div className="qp-header">
 				<button
 					className="qp-icon-btn"
@@ -476,6 +632,7 @@ export function BluetoothPanel({ enabled, onToggle, onBack, onPinChange }: Bluet
 			<button className="qp-footer" onClick={() => invoke("open_bluetooth_settings")}>
 				{t("ui.bluetoothPanel.moreBluetoothSettings")}
 			</button>
+			{renderDeviceMenu()}
 		</div>
 	);
 }

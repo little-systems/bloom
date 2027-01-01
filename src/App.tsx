@@ -3550,7 +3550,7 @@ function App() {
 				return (
 					<div
 						key={id}
-						className={`cc-pill-tile ${wifiEnabled ? "active" : ""}`}
+						className={`cc-pill-tile cc-pill-tile--split ${wifiEnabled ? "active" : ""}`}
 						onClick={(e) => {
 							e.stopPropagation();
 							toggleWifi();
@@ -3621,7 +3621,7 @@ function App() {
 				return (
 					<div
 						key={id}
-						className={`cc-pill-tile ${bluetoothEnabled ? "active" : ""}`}
+						className={`cc-pill-tile cc-pill-tile--split ${bluetoothEnabled ? "active" : ""}`}
 						onClick={(e) => {
 							e.stopPropagation();
 							toggleBluetooth();
