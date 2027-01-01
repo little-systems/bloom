@@ -21,6 +21,13 @@ import { useSettingsSync } from "./hooks/useSettingsSync";
 import { useWindowMonitorContext } from "./hooks/useWindowMonitorContext";
 import { useOnboardingReveal } from "./hooks/useOnboardingReveal";
 import {
+	bindStartupReveal,
+	STARTUP_EASE,
+	STARTUP_SETTLE_MS,
+	STARTUP_TOUCH_MS,
+	STARTUP_TRAVEL_SECONDS
+} from "./startupAnimation";
+import {
 	DOCK_MONITOR_MODES_KEY,
 	DOCK_PER_MONITOR_APPS_KEY,
 	parseMonitorModes,
@@ -572,45 +579,25 @@ const Dock = memo(function Dock() {
 	const adaptiveWidth = (viewportWidth - 48 * scale) / scale;
 
 	useEffect(() => {
-		let cleared = false;
-
-		const checkVisibility = async (): Promise<boolean> => {
-			try {
-				const { getCurrentWebviewWindow } = await import("@tauri-apps/api/webviewWindow");
-				const visible = await getCurrentWebviewWindow().isVisible();
-				if (visible) {
-					setStartupAnimating(true);
-					setIsReady(true);
-					setTimeout(() => setIsImpacted(true), 280);
-					setTimeout(() => setIsExpanded(true), 350);
-					setTimeout(() => setStartupAnimating(false), 1500);
-					return true;
-				}
-			} catch (_) {}
-			return false;
-		};
-
-		// Keep polling until visible — no time cap, since the dock can be
-		// enabled at runtime from settings after any delay.
-		const interval = setInterval(async () => {
-			if (cleared) return;
-			if (await checkVisibility()) {
-				clearInterval(interval);
-				cleared = true;
-			}
-		}, 200);
-
-		// Also attempt immediately
-		checkVisibility().then((ok) => {
-			if (ok) {
-				clearInterval(interval);
-				cleared = true;
-			}
+		let cancelled = false;
+		let timers: ReturnType<typeof setTimeout>[] = [];
+		const stopReveal = bindStartupReveal("dock", () => {
+			if (cancelled) return;
+			setStartupAnimating(true);
+			setIsReady(true);
+			timers.push(
+				setTimeout(() => {
+					setIsImpacted(true);
+					setIsExpanded(true);
+				}, STARTUP_TOUCH_MS)
+			);
+			timers.push(setTimeout(() => setStartupAnimating(false), STARTUP_SETTLE_MS));
 		});
-
 		return () => {
-			clearInterval(interval);
-			cleared = true;
+			cancelled = true;
+			for (const timer of timers) clearTimeout(timer);
+			timers = [];
+			stopReveal();
 		};
 	}, []);
 
@@ -2970,7 +2957,7 @@ const Dock = memo(function Dock() {
 					}}
 					initial={{
 						y: -800,
-						opacity: 1,
+						opacity: 0,
 						width: 34,
 						height: 34,
 						borderTopLeftRadius: 17,
@@ -2987,11 +2974,13 @@ const Dock = memo(function Dock() {
 						borderTopRightRadius: (isImpacted || isExpanded) && !isHidden && isVisible ? 18 : 17,
 						borderBottomLeftRadius: (isImpacted || isExpanded) && !isHidden && isVisible ? 0 : 17,
 						borderBottomRightRadius: (isImpacted || isExpanded) && !isHidden && isVisible ? 0 : 17,
-						opacity: isVisible ? 1 : 0,
+						opacity: !isReady ? 0 : isVisible ? 1 : 0,
 						scale: scale
 					}}
 					transition={{
-						y: { type: "spring", stiffness: 400, damping: 35, mass: 0.8 },
+						y: startupAnimating
+							? { duration: STARTUP_TRAVEL_SECONDS, ease: STARTUP_EASE }
+							: { type: "spring", stiffness: 400, damping: 35, mass: 0.8 },
 						width: { type: "spring", stiffness: 250, damping: 22, mass: 0.8 },
 						height: { type: "spring", stiffness: 250, damping: 22, mass: 0.8 },
 						layout: isDragging ? { duration: 0 } : { type: "spring", stiffness: 300, damping: 25 },
@@ -2999,7 +2988,7 @@ const Dock = memo(function Dock() {
 						borderTopRightRadius: { type: "spring", stiffness: 500, damping: 30 },
 						borderBottomLeftRadius: { type: "spring", stiffness: 500, damping: 30 },
 						borderBottomRightRadius: { type: "spring", stiffness: 500, damping: 30 },
-						opacity: { type: "tween", duration: 0.2 },
+						opacity: { type: "tween", duration: startupAnimating ? 0.12 : 0.2 },
 						scale: { duration: 0 }
 					}}
 					style={{ originX: 0.5, originY: 1, minWidth: 34 }}

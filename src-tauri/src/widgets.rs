@@ -434,9 +434,9 @@ fn handle_host_event(app: &AppHandle, event: WidgetEvent) {
 /// cannot create two hosts. Never calls `save_setting`: persistence is queued to the worker, so a
 /// settings-changed listener cannot deadlock on the command lock held by its emitter.
 fn sync_from_settings(app: &AppHandle) {
-    // Wait for the startup barrier so widgets come up together with the notch/dock instead of
-    // popping in during boot. Startup::complete calls begin_after_startup -> sync_from_settings.
-    if !crate::startup::is_complete() {
+    // Wait for the startup reveal and its settling beat before the host pops widgets in, so
+    // settings events during boot cannot start widgets ahead of the notch/dock animation.
+    if !crate::startup::widgets_ready() {
         return;
     }
     let mut seed_layout: Option<WidgetLayout> = None;

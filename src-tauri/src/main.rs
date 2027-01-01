@@ -290,7 +290,8 @@ fn main() {
             widgets::widgets_close_gallery,
             widgets::widgets_set_size,
             startup::complete_startup,
-            startup::startup_complete
+            startup::startup_complete,
+            startup::startup_window_ready
         ])
         .setup(|app| {
             if let Err(error) = onboarding::initialize(app.handle()) {

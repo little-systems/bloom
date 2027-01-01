@@ -331,12 +331,19 @@ pub fn quantize_placement(
     slot_placement(display, kind, size, col, row)
 }
 
+/// Sub-pixel tolerance for gap checks. Placements are persisted as normalized `f32` coordinates
+/// and converted back to pixels, so a slot whose neighbor is exactly one gap away can come back a
+/// few thousandths of a pixel short; without tolerance that touching slot looks occupied and
+/// resizing or dragging a widget back into it fails.
+const CONFLICT_EPSILON_PX: f32 = 0.01;
+
 /// True when two widget footprints are closer than `gap` on both axes (they touch or overlap).
 pub fn rects_conflict(a: Rect, b: Rect, gap: f32) -> bool {
-    !(a.right() + gap <= b.x
-        || b.right() + gap <= a.x
-        || a.bottom() + gap <= b.y
-        || b.bottom() + gap <= a.y)
+    let eps = CONFLICT_EPSILON_PX;
+    !(a.right() + gap <= b.x + eps
+        || b.right() + gap <= a.x + eps
+        || a.bottom() + gap <= b.y + eps
+        || b.bottom() + gap <= a.y + eps)
 }
 
 /// Finds the free grid slot closest to `target`'s top-left corner. A slot is valid when it fits in
@@ -536,6 +543,42 @@ mod tests {
         assert!(col > 0 || row > 0);
         let rect = slot_rect(d, WidgetKind::Clock, WidgetSize::Square, col, row);
         assert!(!rects_conflict(rect, icon, 0.0));
+    }
+
+    #[test]
+    fn round_tripped_placements_can_touch_the_exact_gap() {
+        // 1536x864 at 100%: 4 px grid, 16 px gap, 164 px squares, 344 px tile. A tile at
+        // (0, 0) sits directly above two squares at row 45; their stored normalized placements
+        // round-trip to y = 195.99999 instead of 196.
+        let d = DisplayMetrics::new(0, 0, 1536, 864, 0, 0, 1536, 864, 1.0);
+        let tile_placement = slot_placement(d, WidgetKind::NowPlaying, WidgetSize::Tile, 0, 0);
+        let left_square = widget_rect_px(
+            d,
+            WidgetKind::Weather,
+            WidgetSize::Square,
+            &slot_placement(d, WidgetKind::Weather, WidgetSize::Square, 0, 45),
+        );
+        let right_square = widget_rect_px(
+            d,
+            WidgetKind::Photos,
+            WidgetSize::Square,
+            &slot_placement(d, WidgetKind::Photos, WidgetSize::Square, 45, 45),
+        );
+        let tile_rect =
+            widget_rect_px(d, WidgetKind::NowPlaying, WidgetSize::Tile, &tile_placement);
+        assert!(left_square.y < tile_rect.bottom() + d.gap_px());
+        assert!(!rects_conflict(tile_rect, left_square, d.gap_px()));
+        assert!(!rects_conflict(tile_rect, right_square, d.gap_px()));
+        let target = free_drag_rect(d, WidgetKind::NowPlaying, WidgetSize::Tile, 16.0, 16.0);
+        let (col, row) = nearest_free_slot(
+            d,
+            WidgetKind::NowPlaying,
+            WidgetSize::Tile,
+            target,
+            &[left_square, right_square],
+        )
+        .expect("the original top-left tile slot is still free");
+        assert_eq!((col, row), (0, 0));
     }
 
     #[test]
