@@ -340,7 +340,7 @@ pub fn rects_conflict(a: Rect, b: Rect, gap: f32) -> bool {
 }
 
 /// Finds the free grid slot closest to `target`'s top-left corner. A slot is valid when it fits in
-/// the work area and keeps at least the 12-DIP gap from every rectangle in `others`. Ties resolve
+/// the work area and keeps at least the 16-DIP gap from every rectangle in `others`. Ties resolve
 /// to the top-most then left-most slot.
 pub fn nearest_free_slot(
     display: DisplayMetrics,
@@ -349,6 +349,30 @@ pub fn nearest_free_slot(
     target: Rect,
     others: &[Rect],
 ) -> Option<(usize, usize)> {
+    nearest_free_slot_inner(display, kind, size, target, others, &[])
+}
+
+/// Like [`nearest_free_slot`], but also refuses slots overlapping any `blocked` rectangle (desktop
+/// icon cells, so widgets never hide desktop icons).
+pub fn nearest_free_slot_avoiding(
+    display: DisplayMetrics,
+    kind: WidgetKind,
+    size: WidgetSize,
+    target: Rect,
+    others: &[Rect],
+    blocked: &[Rect],
+) -> Option<(usize, usize)> {
+    nearest_free_slot_inner(display, kind, size, target, others, blocked)
+}
+
+fn nearest_free_slot_inner(
+    display: DisplayMetrics,
+    kind: WidgetKind,
+    size: WidgetSize,
+    target: Rect,
+    others: &[Rect],
+    blocked: &[Rect],
+) -> Option<(usize, usize)> {
     let (max_col, max_row) = max_slot(display, kind, size);
     let gap = display.gap_px();
     let mut best: Option<((f32, usize, usize), usize, usize)> = None;
@@ -356,6 +380,9 @@ pub fn nearest_free_slot(
         for col in 0..=max_col {
             let rect = slot_rect(display, kind, size, col, row);
             if others.iter().any(|other| rects_conflict(rect, *other, gap)) {
+                continue;
+            }
+            if blocked.iter().any(|icon| rects_conflict(rect, *icon, 0.0)) {
                 continue;
             }
             let dx = rect.x - target.x;
@@ -484,6 +511,31 @@ mod tests {
         assert_eq!(placed.y, 255.0);
         assert_eq!(placed.y - existing.bottom(), d.gap_px());
         assert!(!rects_conflict(placed, existing, d.gap_px()));
+    }
+
+    #[test]
+    fn nearest_free_slot_avoiding_skips_blocked_icon_cells() {
+        let d = display();
+        // Block the top-left corner where an icon column sits; the slot must move right.
+        let icon = Rect::new(
+            d.origin_x as f32 + d.margin_px(),
+            d.origin_y as f32 + d.margin_px(),
+            95.0,
+            141.0,
+        );
+        let target = Rect::new(icon.x, icon.y, 205.0, 205.0);
+        let (col, row) = nearest_free_slot_avoiding(
+            d,
+            WidgetKind::Clock,
+            WidgetSize::Square,
+            target,
+            &[],
+            &[icon],
+        )
+        .expect("a slot exists");
+        assert!(col > 0 || row > 0);
+        let rect = slot_rect(d, WidgetKind::Clock, WidgetSize::Square, col, row);
+        assert!(!rects_conflict(rect, icon, 0.0));
     }
 
     #[test]

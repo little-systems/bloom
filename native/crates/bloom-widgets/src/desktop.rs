@@ -2,17 +2,23 @@
 
 use std::ffi::c_void;
 
-use windows::core::{w, BOOL, PCWSTR, PWSTR};
+use windows::core::{w, Interface, BOOL, GUID, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Graphics::Gdi::{
-    CombineRgn, CreateRectRgn, DeleteObject, GetMonitorInfoW, MonitorFromPoint, SetWindowRgn,
-    MONITORINFO, MONITOR_DEFAULTTOPRIMARY, RGN_OR,
+    ClientToScreen, CombineRgn, CreateRectRgn, DeleteObject, GetMonitorInfoW, MonitorFromPoint,
+    SetWindowRgn, MONITORINFO, MONITOR_DEFAULTTOPRIMARY, RGN_OR,
 };
+use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IServiceProvider, CLSCTX_ALL};
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
+use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::Shell::{
+    IFolderView, IShellBrowser, IShellWindows, IUnknown_GetWindow, SID_STopLevelBrowser,
+    SVGIO_ALLVIEW, SWC_DESKTOP, SWFO_NEEDDISPATCH,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, FindWindowExW, FindWindowW, GetClassNameA, GetClassNameW, GetShellWindow,
     GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowThreadProcessId,
@@ -206,6 +212,90 @@ pub fn loword_x(lparam: LPARAM) -> i32 {
 
 pub fn hiword_y(lparam: LPARAM) -> i32 {
     ((lparam.0 >> 16) & 0xffff) as u16 as i16 as i32
+}
+
+/// Enables Windows 11 host-backdrop brush access for a window (needed by
+/// `Compositor::CreateHostBackdropBrush` on Win32 desktop windows). Returns false on older builds.
+pub fn enable_host_backdrop(hwnd: HWND) -> bool {
+    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_HOSTBACKDROPBRUSH};
+    let enabled = BOOL(1);
+    unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_HOSTBACKDROPBRUSH,
+            &enabled as *const BOOL as *const c_void,
+            std::mem::size_of::<BOOL>() as u32,
+        )
+        .is_ok()
+    }
+}
+
+/// Screen-space rectangles occupied by visible desktop icon cells on the primary desktop. Used so
+/// widget slots avoid covering desktop icons. Returns an empty list when icons are hidden or the
+/// shell view cannot be queried.
+pub fn desktop_icon_rects() -> Vec<Rect> {
+    const CLSID_SHELL_WINDOWS: GUID = GUID::from_u128(0x9ba05972_f6a8_11cf_a442_00a0c90a8f39);
+    unsafe {
+        let Ok(windows) =
+            CoCreateInstance::<_, IShellWindows>(&CLSID_SHELL_WINDOWS, None, CLSCTX_ALL)
+        else {
+            return Vec::new();
+        };
+        let mut hwnd = 0i32;
+        let empty = VARIANT::default();
+        let Ok(dispatch) =
+            windows.FindWindowSW(&empty, &empty, SWC_DESKTOP, &mut hwnd, SWFO_NEEDDISPATCH)
+        else {
+            return Vec::new();
+        };
+        let Ok(provider) = dispatch.cast::<IServiceProvider>() else {
+            return Vec::new();
+        };
+        let Ok(browser) = provider.QueryService::<IShellBrowser>(&SID_STopLevelBrowser) else {
+            return Vec::new();
+        };
+        let Ok(view) = browser.QueryActiveShellView() else {
+            return Vec::new();
+        };
+        let Ok(folder) = view.cast::<IFolderView>() else {
+            return Vec::new();
+        };
+        let Ok(view_hwnd) = IUnknown_GetWindow(&view) else {
+            return Vec::new();
+        };
+        if !IsWindowVisible(view_hwnd).as_bool() {
+            return Vec::new();
+        }
+        let mut origin = POINT::default();
+        if !ClientToScreen(view_hwnd, &mut origin).as_bool() {
+            return Vec::new();
+        }
+        let mut spacing = POINT::default();
+        if folder.GetSpacing(&mut spacing).is_err() || spacing.x <= 0 || spacing.y <= 0 {
+            spacing = folder.GetDefaultSpacing().unwrap_or(POINT { x: 96, y: 96 });
+        }
+        let cell_w = spacing.x.max(32) as f32;
+        let cell_h = spacing.y.max(32) as f32;
+        let Ok(count) = folder.ItemCount(SVGIO_ALLVIEW) else {
+            return Vec::new();
+        };
+        let mut rects = Vec::new();
+        for index in 0..count {
+            let Ok(pidl) = folder.Item(index) else {
+                continue;
+            };
+            if let Ok(position) = folder.GetItemPosition(pidl) {
+                rects.push(Rect::new(
+                    (origin.x + position.x) as f32,
+                    (origin.y + position.y) as f32,
+                    cell_w,
+                    cell_h,
+                ));
+            }
+            CoTaskMemFree(Some(pidl as *const c_void));
+        }
+        rects
+    }
 }
 
 /// Raw pointer round-trip for `GWLP_USERDATA`; kept here so host.rs stays free of `c_void` casts.

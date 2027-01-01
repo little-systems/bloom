@@ -55,6 +55,8 @@ pub struct Glass {
     gfx: Rc<Gfx>,
     pub root: ContainerVisual,
     props: CompositionPropertySet,
+    /// Host-backdrop blur layer behind the tint fill (hidden unless widget blur is on).
+    backdrop: Option<SpriteVisual>,
     fill: SpriteVisual,
     rim_shape: CompositionSpriteShape,
     rim: ShapeVisual,
@@ -88,6 +90,19 @@ impl Glass {
             Y: overlay.1,
         })?;
         body.SetClip(&c.CreateGeometricClipWithGeometry(&clip)?)?;
+
+        // Optional host-backdrop blur layer, clipped by the same rounded body geometry.
+        let backdrop = if let Some(brush) = gfx.backdrop_brush() {
+            let visual = c.CreateSpriteVisual()?;
+            visual.StartAnimation(h!("Offset"), &expr(h!("Vector3(g.x, g.y, 0)"))?)?;
+            visual.StartAnimation(h!("Size"), &expr(h!("Vector2(g.w, g.h)"))?)?;
+            visual.SetBrush(&brush)?;
+            visual.SetOpacity(0.0)?;
+            body.Children()?.InsertAtBottom(&visual)?;
+            Some(visual)
+        } else {
+            None
+        };
 
         // One flat surface fill; alpha comes from the theme brush colour itself.
         let fill = c.CreateSpriteVisual()?;
@@ -124,6 +139,7 @@ impl Glass {
             gfx: gfx.clone(),
             root,
             props,
+            backdrop,
             fill,
             rim_shape,
             rim: rim.clone(),
@@ -143,16 +159,30 @@ impl Glass {
         self.rim.SetSize(size)
     }
 
-    /// Applies the flat Bloom surface fill, opacity and border.
-    pub fn apply_theme(&self, palette: &Palette) -> Result<()> {
+    /// Applies the flat Bloom surface fill, opacity and border. When `blur` is on and the host
+    /// backdrop brush is available, the backdrop layer is shown and the tint fill gets thinner.
+    pub fn apply_theme(&self, palette: &Palette, blur: bool) -> Result<()> {
         let c = &self.gfx.compositor;
+        let blur_on = blur && self.backdrop.is_some();
+        if let Some(backdrop) = &self.backdrop {
+            backdrop.SetOpacity(if blur_on { 1.0 } else { 0.0 })?;
+        }
+        let fill_alpha = if blur_on {
+            (palette.opacity * 0.55).clamp(0.18, 0.62)
+        } else {
+            palette.opacity
+        };
         self.fill.SetBrush(&c.CreateColorBrushWithColor(ui_color(
             palette.bg.r,
             palette.bg.g,
             palette.bg.b,
-            palette.opacity,
+            fill_alpha,
         ))?)?;
-        let border = palette.border;
+        let border = if blur_on {
+            palette.text.fade((palette.border.a + 0.05).min(0.24))
+        } else {
+            palette.border
+        };
         self.rim_shape.SetStrokeBrush(
             &c.CreateColorBrushWithColor(ui_color(border.r, border.g, border.b, border.a))?,
         )?;
@@ -177,6 +207,87 @@ impl Glass {
 
     pub fn set_visible(&self, visible: bool) -> Result<()> {
         self.root.SetIsVisible(visible)
+    }
+
+    /// Prepares a hidden, slightly shrunken card for the startup pop-out animation.
+    pub fn prepare_pop_in(&self, shape: Shape, from_scale: f32) -> Result<()> {
+        self.root.SetCenterPoint(windows_numerics::Vector3 {
+            X: shape.x + shape.w / 2.0,
+            Y: shape.y + shape.h / 2.0,
+            Z: 0.0,
+        })?;
+        self.root.SetScale(windows_numerics::Vector3 {
+            X: from_scale,
+            Y: from_scale,
+            Z: 1.0,
+        })?;
+        self.root.SetOpacity(0.0)?;
+        Ok(())
+    }
+
+    /// Restores a fully visible, unscaled card if the startup animation could not be started.
+    pub fn cancel_pop_in(&self) -> Result<()> {
+        self.root.SetScale(windows_numerics::Vector3 {
+            X: 1.0,
+            Y: 1.0,
+            Z: 1.0,
+        })?;
+        self.root.SetOpacity(1.0)
+    }
+
+    /// Plays the staggered compositor pop-out (fade + scale with a subtle overshoot).
+    pub fn play_pop_in(&self, delay: std::time::Duration) -> Result<()> {
+        use windows::core::{h, Interface};
+        use windows_numerics::{Vector2, Vector3};
+        let c = &self.gfx.compositor;
+        let ease_out = c.CreateCubicBezierEasingFunction(
+            Vector2 { X: 0.22, Y: 1.0 },
+            Vector2 { X: 0.36, Y: 1.0 },
+        )?;
+        let ease_settle = c.CreateCubicBezierEasingFunction(
+            Vector2 { X: 0.4, Y: 0.0 },
+            Vector2 { X: 0.2, Y: 1.0 },
+        )?;
+        let scale = c.CreateVector3KeyFrameAnimation()?;
+        scale.InsertKeyFrameWithEasingFunction(
+            0.0,
+            Vector3 {
+                X: 0.82,
+                Y: 0.82,
+                Z: 1.0,
+            },
+            &ease_out,
+        )?;
+        scale.InsertKeyFrameWithEasingFunction(
+            0.62,
+            Vector3 {
+                X: 1.045,
+                Y: 1.045,
+                Z: 1.0,
+            },
+            &ease_out,
+        )?;
+        scale.InsertKeyFrameWithEasingFunction(
+            1.0,
+            Vector3 {
+                X: 1.0,
+                Y: 1.0,
+                Z: 1.0,
+            },
+            &ease_settle,
+        )?;
+        scale.SetDuration(span(std::time::Duration::from_millis(560)))?;
+        scale.SetDelayTime(span(delay))?;
+        let visual: windows::UI::Composition::Visual = self.root.cast()?;
+        visual.StartAnimation(h!("Scale"), &scale)?;
+
+        let fade = c.CreateScalarKeyFrameAnimation()?;
+        fade.InsertKeyFrame(0.0, 0.0)?;
+        fade.InsertKeyFrame(1.0, 1.0)?;
+        fade.SetDuration(span(std::time::Duration::from_millis(180)))?;
+        fade.SetDelayTime(span(delay))?;
+        visual.StartAnimation(h!("Opacity"), &fade)?;
+        Ok(())
     }
 
     /// Head for a shape. `None` jumps there; `Some(spring)` preserves position/velocity.

@@ -4,7 +4,7 @@
 //! WARP D3D11 device feeds a Direct2D device; `CompositionGraphicsDevice` turns drawings into
 //! composition surfaces. Content is painted once per state change and then moved by the compositor.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -28,6 +28,8 @@ pub struct Gfx {
     _device: ID2D1Device,
     _d3d: ID3D11Device,
     surfaces: CompositionGraphicsDevice,
+    backdrop_ready: Cell<bool>,
+    backdrop_brush: RefCell<Option<CompositionBrush>>,
 }
 
 /// WARP keeps painting on the CPU and avoids pulling in a hardware D2D driver device; the system
@@ -86,8 +88,20 @@ impl Gfx {
                 _device: device,
                 _d3d: d3d,
                 surfaces,
+                backdrop_ready: Cell::new(false),
+                backdrop_brush: RefCell::new(None),
             }))
         }
+    }
+
+    /// Lazily creates the shared host-backdrop blur brush used by blurred widget cards.
+    /// Returns `None` on systems where host backdrop or composition effects are unavailable.
+    pub fn backdrop_brush(&self) -> Option<CompositionBrush> {
+        if !self.backdrop_ready.replace(true) {
+            let brush = crate::backdrop::host_backdrop_blur(&self.compositor, 24.0).ok();
+            *self.backdrop_brush.borrow_mut() = brush;
+        }
+        self.backdrop_brush.borrow().clone()
     }
 
     pub fn layer(self: &Rc<Self>) -> Result<Layer> {

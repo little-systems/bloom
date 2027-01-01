@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
 	BatteryMedium,
+	Blend,
 	CalendarDays,
 	Clock3,
 	CloudSun,
@@ -45,6 +46,8 @@ interface WidgetsStatus {
 interface WidgetsTabProps {
 	widgetsEnabled: boolean;
 	toggleWidgets: () => void;
+	blurEnabled: boolean;
+	toggleBlur: () => void;
 }
 
 const WIDGET_META: Record<string, { icon: LucideIcon; labelKey: string }> = {
@@ -58,7 +61,12 @@ const WIDGET_META: Record<string, { icon: LucideIcon; labelKey: string }> = {
 	notes: { icon: StickyNote, labelKey: "settings.desktopWidgets.widgetNotes" }
 };
 
-export function WidgetsTab({ widgetsEnabled, toggleWidgets }: WidgetsTabProps) {
+export function WidgetsTab({
+	widgetsEnabled,
+	toggleWidgets,
+	blurEnabled,
+	toggleBlur
+}: WidgetsTabProps) {
 	useTranslation();
 	const [error, setError] = useState("");
 	const [widgets, setWidgets] = useState<WidgetInstance[]>([]);
@@ -136,7 +144,7 @@ export function WidgetsTab({ widgetsEnabled, toggleWidgets }: WidgetsTabProps) {
 					icon={Sparkles}
 					label={t("settings.desktopWidgets.gallery")}
 					desc={t("settings.desktopWidgets.galleryDesc")}
-					divider={widgetsEnabled && widgets.length > 0}
+					divider={true}
 				>
 					<button
 						type="button"
@@ -145,6 +153,18 @@ export function WidgetsTab({ widgetsEnabled, toggleWidgets }: WidgetsTabProps) {
 					>
 						{t("settings.desktopWidgets.addWidgets")}
 					</button>
+				</SettingRow>
+				<SettingRow
+					previewId="desktop-widgets-blur"
+					icon={Blend}
+					label={t("settings.desktopWidgets.blur")}
+					desc={t("settings.desktopWidgets.blurDesc")}
+					divider={false}
+				>
+					<label className="toggle-switch">
+						<input type="checkbox" checked={blurEnabled} onChange={toggleBlur} />
+						<span className="slider"></span>
+					</label>
 				</SettingRow>
 			</div>
 			{widgetsEnabled && widgets.length > 0 && (

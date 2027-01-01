@@ -36,9 +36,10 @@ static MEDIA_ICONS: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock:
 static MEDIA_ICONS_PENDING: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 static BUDS_BY_ID: OnceLock<Mutex<HashMap<String, BudsLevels>>> = OnceLock::new();
 
-const RELEVANT_SETTINGS: [&str; 13] = [
+const RELEVANT_SETTINGS: [&str; 14] = [
     ENABLED_KEY,
     LAYOUT_KEY,
+    "bloom-widgets-blur",
     "bloom-time-format-24h",
     "bloom-calendar-monday-first",
     "bloom-theme-mode",

@@ -72,24 +72,27 @@ fn layout_for(size: WidgetSize) -> Layout {
             Layout {
                 art: (14.0, 14.0, 172.0, 172.0),
                 art_radius: 21.0,
-                title: (202.0, 28.0, 155.0, 30.0),
-                title_size: 20.5,
+                // Apple Music-like type scale: semibold title · 1.33× the 15-DIP secondary line.
+                title: (202.0, 32.0, 155.0, 28.0),
+                title_size: 20.0,
                 title_fade: 12.0,
-                artist: (202.0, 58.0, 155.0, 20.0),
-                artist_size: 16.0,
-                eq: Some((366.75, 43.0, 24.0, 1.25)),
+                artist: (202.0, 60.0, 155.0, 20.0),
+                artist_size: 15.0,
+                eq: Some((366.75, 46.0, 24.0, 1.25)),
+                // Transport row: play ≈ 1.28× the optical height of each skip glyph (SF-like).
                 controls_y: 118.0,
-                prev_cx: 230.0,
+                prev_cx: 234.0,
                 play_cx: 300.0,
-                next_cx: 370.0,
-                skip_w: 38.0,
-                play_h: 32.0,
+                next_cx: 366.0,
+                skip_w: 42.0,
+                play_h: 28.0,
                 volume: VolumeRow {
-                    low: (211.0, 160.0, 20.0),
-                    high: (383.0, 160.0, 22.0),
-                    track: (224.0, 156.25, 143.0, 7.5),
+                    // Both speaker glyphs share one optical size; wave count alone encodes level.
+                    low: (212.0, 157.3, 21.0),
+                    high: (383.0, 157.3, 21.0),
+                    track: (226.0, 154.05, 140.0, 6.5),
                 },
-                hit_radius: 23.0,
+                hit_radius: 24.0,
                 empty: EmptyText {
                     art: (14.0, 14.0, 172.0, 172.0),
                     art_radius: 21.0,
@@ -114,11 +117,11 @@ fn layout_for(size: WidgetSize) -> Layout {
             artist_size: 12.0,
             eq: None,
             controls_y: 172.0,
-            prev_cx: 61.8,
+            prev_cx: 60.0,
             play_cx: 100.0,
-            next_cx: 138.2,
-            skip_w: 25.0,
-            play_h: 23.0,
+            next_cx: 140.0,
+            skip_w: 31.0,
+            play_h: 21.0,
             // Unused on the square: the volume row is omitted from painting and hit testing.
             volume: VolumeRow {
                 low: (0.0, 0.0, 0.0),
@@ -599,16 +602,16 @@ fn paint_volume_icon(
     ];
     fill_rounded_polygon(dc, gfx, &cone, ink, s * 0.04);
     for index in 0..waves {
-        let r = s * (0.30 + 0.18 * index as f32);
+        let r = s * (0.28 + 0.14 * index as f32);
         crate::paint::stroke_arc(
             dc,
             gfx,
             cx - s * 0.02,
             cy,
             r,
-            -48.0,
-            96.0,
-            (s * 0.10).max(1.2),
+            -46.0,
+            92.0,
+            (s * 0.095).max(1.2),
             ink,
         );
     }

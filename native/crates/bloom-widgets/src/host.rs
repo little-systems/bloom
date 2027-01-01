@@ -13,7 +13,6 @@ use std::time::{Duration, Instant};
 
 use windows::core::{w, Interface, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_EXCLUDED_FROM_PEEK};
 use windows::Win32::Graphics::Gdi::{ScreenToClient, UpdateWindow};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
@@ -51,19 +50,19 @@ use crate::battery_view::BatteryInfo;
 use crate::calendar::{move_month, next_minute_delay_ms, same_day, LocalTime};
 use crate::calendar_view::{self, CalAction, CalendarHit};
 use crate::desktop::{
-    desktop_above_anchor, hiword_y, is_capture_ui_present, load_window_pointer, loword_x,
-    minimize_windows_for_edit_mode, primary_display, raise_for_gallery, register_class,
-    restore_windows_after_edit_mode, send_to_desktop, set_full_region, set_union_region,
-    store_window_pointer,
+    desktop_above_anchor, enable_host_backdrop, hiword_y, is_capture_ui_present,
+    load_window_pointer, loword_x, minimize_windows_for_edit_mode, primary_display,
+    raise_for_gallery, register_class, restore_windows_after_edit_mode, send_to_desktop,
+    set_full_region, set_union_region, store_window_pointer,
 };
 use crate::devices::DeviceBattery;
 use crate::fonts;
 use crate::gallery_view::{self, GalleryHit};
 use crate::geometry::{
     default_new_position, design_scale, design_size_dip, free_drag_rect, legacy_widget_rect_px,
-    legacy_widget_size_dip, nearest_free_slot, quantize_placement, slot_placement, slot_rect,
-    to_design_coords, widget_rect_px, widget_size_dip, widget_size_px, DisplayMetrics, Rect,
-    GAP_DIP, LEGACY_GAP_DIP, LEGACY_LAYOUT_SCALE,
+    legacy_widget_size_dip, nearest_free_slot, nearest_free_slot_avoiding, quantize_placement,
+    slot_placement, slot_rect, to_design_coords, widget_rect_px, widget_size_dip, widget_size_px,
+    DisplayMetrics, Rect, GAP_DIP, LEGACY_GAP_DIP, LEGACY_LAYOUT_SCALE,
 };
 use crate::gfx::{Gfx, Layer};
 use crate::glass::{Glass, Shape};
@@ -572,6 +571,10 @@ pub(crate) struct Host {
     display: DisplayMetrics,
     shared: Arc<HostShared>,
     settings: WidgetSettings,
+    /// True when Windows enabled host-backdrop brush access for the show window.
+    backdrop_available: bool,
+    /// Screen-space desktop icon cells so widget slots never cover icons.
+    icon_rects: Vec<Rect>,
     layout: WidgetLayout,
     views: Vec<WidgetView>,
     gallery: GalleryState,
@@ -868,6 +871,14 @@ impl Host {
         Palette::from_settings(&self.settings)
     }
 
+    fn blur_active(&self) -> bool {
+        self.settings.blur && self.backdrop_available
+    }
+
+    fn refresh_desktop_icons(&mut self) {
+        self.icon_rects = crate::desktop::desktop_icon_rects();
+    }
+
     fn shape_for(&self, rect: Rect, radius_dip: f32) -> Shape {
         Shape {
             x: rect.x,
@@ -1053,7 +1064,7 @@ impl Host {
     fn create_view(&self, instance: &WidgetInstance) -> Result<WidgetView, String> {
         let palette = self.palette();
         let glass = err(Glass::new(&self.gfx, self.overlay_size()))?;
-        err(glass.apply_theme(&palette))?;
+        err(glass.apply_theme(&palette, self.blur_active()))?;
         let content = err(self.gfx.layer())?;
         err(glass.attach_content(&err(content.visual.cast::<Visual>())?))?;
         Ok(WidgetView {
@@ -1109,6 +1120,7 @@ impl Host {
         });
         let margin = GAP_DIP;
         let k = LEGACY_LAYOUT_SCALE;
+        let blocked = self.icon_rects.clone();
         let mut placed: Vec<Rect> = Vec::with_capacity(entries.len());
         for (id, kind, size, old_rect) in entries {
             let (old_w_dip, old_h_dip) = legacy_widget_size_dip(size);
@@ -1147,7 +1159,10 @@ impl Host {
                 new_w_dip * scale,
                 new_h_dip * scale,
             );
-            if let Some((col, row)) = nearest_free_slot(display, kind, size, target, &placed) {
+            if let Some((col, row)) =
+                nearest_free_slot_avoiding(display, kind, size, target, &placed, &blocked)
+                    .or_else(|| nearest_free_slot(display, kind, size, target, &placed))
+            {
                 let placement = slot_placement(display, kind, size, col, row);
                 self.layout.set_placement(&id, placement);
                 placed.push(slot_rect(display, kind, size, col, row));
@@ -1162,12 +1177,21 @@ impl Host {
     /// Resolves every widget in layout order onto the nearest non-overlapping grid slot, keeping
     /// the consistent 16-DIP gap. Also snaps older free/overlapping layouts on startup or sync.
     fn resolve_layout_overlaps(&mut self) {
+        self.refresh_desktop_icons();
+        let blocked = self.icon_rects.clone();
         let mut placed: Vec<Rect> = Vec::with_capacity(self.layout.widgets.len());
         for widget in &mut self.layout.widgets {
             let target = widget_rect_px(self.display, widget.kind, widget.size, &widget.placement);
-            if let Some((col, row)) =
-                nearest_free_slot(self.display, widget.kind, widget.size, target, &placed)
-            {
+            let slot = nearest_free_slot_avoiding(
+                self.display,
+                widget.kind,
+                widget.size,
+                target,
+                &placed,
+                &blocked,
+            )
+            .or_else(|| nearest_free_slot(self.display, widget.kind, widget.size, target, &placed));
+            if let Some((col, row)) = slot {
                 widget.placement = slot_placement(self.display, widget.kind, widget.size, col, row);
                 placed.push(slot_rect(self.display, widget.kind, widget.size, col, row));
             } else {
@@ -1241,7 +1265,7 @@ impl Host {
             }
             refresh_view_photo(&mut view, &instance.photo);
             view.glass
-                .apply_theme(&self.palette())
+                .apply_theme(&self.palette(), self.blur_active())
                 .map_err(|e| e.to_string())?;
             let shape = self.widget_shape(rect);
             err(view.glass.move_to(shape, [None; 5]))
@@ -1440,6 +1464,7 @@ impl Host {
         if self.gallery.open {
             return Ok(());
         }
+        self.refresh_desktop_icons();
         if self.text_edit.is_some() {
             self.finish_text_edit(true, true)?;
         }
@@ -1650,9 +1675,11 @@ impl Host {
                 widget_rect_px(self.display, kind, size, &initial)
             }
         };
+        self.refresh_desktop_icons();
         let others: Vec<Rect> = self.views.iter().map(|view| view.rect).collect();
-        let (col, row) = nearest_free_slot(self.display, kind, size, target, &others)
-            .ok_or_else(|| "No room on the desktop for another widget".to_string())?;
+        let (col, row) =
+            nearest_free_slot_avoiding(self.display, kind, size, target, &others, &self.icon_rects)
+                .ok_or_else(|| "No room on the desktop for another widget".to_string())?;
         let placement = slot_placement(self.display, kind, size, col, row);
         self.layout.add(kind, size, placement);
         self.sync_views().map_err(|e| format!("sync views: {e}"))?;
@@ -2449,10 +2476,12 @@ impl Host {
             .filter(|(other_index, _)| *other_index != index)
             .map(|(_, view)| view.rect)
             .collect();
-        // Snap to the nearest slot that leaves the consistent gap; if the desktop is full, return
-        // to the widget's previous slot instead of overlapping.
+        // Snap to the nearest slot that leaves the consistent gap and keeps desktop icons visible;
+        // if the desktop is full, return to the widget's previous slot instead of overlapping.
+        self.refresh_desktop_icons();
+        let blocked = self.icon_rects.clone();
         let (placement, rect, moved) = if let Some((col, row)) =
-            nearest_free_slot(self.display, kind, size, target, &others)
+            nearest_free_slot_avoiding(self.display, kind, size, target, &others, &blocked)
         {
             let placement = slot_placement(self.display, kind, size, col, row);
             let moved = placement != drag.original;
@@ -2530,7 +2559,10 @@ impl Host {
             .filter(|(other_index, _)| *other_index != index)
             .map(|(_, view)| view.rect)
             .collect();
-        let Some((col, row)) = nearest_free_slot(self.display, kind, size, target, &others) else {
+        self.refresh_desktop_icons();
+        let Some((col, row)) =
+            nearest_free_slot_avoiding(self.display, kind, size, target, &others, &self.icon_rects)
+        else {
             return Ok(());
         };
         let placement = slot_placement(self.display, kind, size, col, row);
@@ -2875,6 +2907,7 @@ impl Host {
         }
         let old_overlay = self.overlay_size();
         self.display = display;
+        self.refresh_desktop_icons();
         let overlay = self.overlay_size();
         unsafe {
             let flags = SWP_NOZORDER | SWP_NOACTIVATE;
@@ -3292,6 +3325,8 @@ fn run_inner(
 
     store_window_pointer(show, shared_ptr);
     store_window_pointer(input, shared_ptr);
+    // Enables host-backdrop brush access on Windows 11; harmless (returns false) on older builds.
+    let backdrop_available = enable_host_backdrop(show);
     FOREGROUND_TARGET.store(input.0 as isize, Ordering::SeqCst);
     let foreground_hook = unsafe {
         SetWinEventHook(
@@ -3316,22 +3351,10 @@ fn run_inner(
         )
     };
 
-    let on = windows::core::BOOL(1);
     unsafe {
-        // Keep the widgets out of taskbar window peeks; the surface is a flat DirectComposition
-        // card fill (no host-backdrop blur).
-        let _ = DwmSetWindowAttribute(
-            show,
-            DWMWA_EXCLUDED_FROM_PEEK,
-            &on as *const _ as *const _,
-            std::mem::size_of::<windows::core::BOOL>() as u32,
-        );
-        let _ = DwmSetWindowAttribute(
-            input,
-            DWMWA_EXCLUDED_FROM_PEEK,
-            &on as *const _ as *const _,
-            std::mem::size_of::<windows::core::BOOL>() as u32,
-        );
+        // Do not mark the widget surface DWMWA_EXCLUDED_FROM_PEEK: Windows' Show Desktop gesture
+        // renders a desktop-peek frame, and excluding the widgets makes them vanish for a frame
+        // (a visible flash) before reappearing once the animation ends.
         let _ = SetLayeredWindowAttributes(show, COLORREF(0), 255, LWA_ALPHA);
     }
 
@@ -3364,6 +3387,8 @@ fn run_inner(
         display,
         shared: shared.clone(),
         settings,
+        backdrop_available,
+        icon_rects: Vec::new(),
         layout: config.layout.clone(),
         views: Vec::new(),
         gallery: GalleryState {
@@ -3414,18 +3439,42 @@ fn run_inner(
         _target: Box::new(target),
     };
 
+    host.refresh_desktop_icons();
     let migrated = host.migrate_legacy_layout();
     host.resolve_layout_overlaps();
     host.publish_layout();
     host.sync_views()?;
     host.refresh_region();
 
+    // Prepare the staggered pop-in before the window becomes visible so the first frame never
+    // flashes fully-formed cards at the top of the z-order.
+    for view in &host.views {
+        let shape = host.widget_shape(view.rect);
+        let _ = view.glass.prepare_pop_in(shape, 0.82);
+    }
+    send_to_desktop(show);
+    send_to_desktop(input);
     unsafe {
         let _ = ShowWindow(show, SW_SHOWNOACTIVATE);
         let _ = ShowWindow(input, SW_SHOWNOACTIVATE);
     }
     send_to_desktop(show);
     send_to_desktop(input);
+    // Re-assert backdrop access once the window is visible; some Windows builds only honour
+    // DWMWA_USE_HOSTBACKDROPBRUSH after the HWND has been shown.
+    host.backdrop_available = enable_host_backdrop(show);
+    for view in &host.views {
+        let _ = view.glass.apply_theme(&host.palette(), host.blur_active());
+    }
+    for (index, view) in host.views.iter().enumerate() {
+        if view
+            .glass
+            .play_pop_in(Duration::from_millis(index as u64 * 45))
+            .is_err()
+        {
+            let _ = view.glass.cancel_pop_in();
+        }
+    }
     // Startup often races Explorer/Bloom's AppBars being created and raised; schedule the same
     // finite settle passes used after a foreground change so widgets land above the desktop
     // shell even when the desktop was not focused when Bloom started.

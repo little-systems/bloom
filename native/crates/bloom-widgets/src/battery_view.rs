@@ -74,31 +74,6 @@ pub fn paint_colored_ring(
     }
 }
 
-/// Neutral ring helper still used by the gallery preview.
-#[allow(clippy::too_many_arguments)]
-pub fn paint_ring(
-    dc: &ID2D1DeviceContext,
-    gfx: &Gfx,
-    cx: f32,
-    cy: f32,
-    r: f32,
-    stroke: f32,
-    fraction: Option<f32>,
-    palette: Palette,
-) {
-    paint_colored_ring(
-        dc,
-        gfx,
-        cx,
-        cy,
-        r,
-        stroke,
-        fraction,
-        palette.ink(0.14),
-        palette.ink(0.92),
-    );
-}
-
 fn ring_color(level: u8, charging: bool) -> Color {
     if level <= 20 && !charging {
         Color::rgb(1.0, 0.27, 0.23)

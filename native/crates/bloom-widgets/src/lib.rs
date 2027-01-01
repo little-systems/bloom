@@ -22,6 +22,8 @@ pub mod settings;
 pub mod text_edit;
 
 #[cfg(windows)]
+mod backdrop;
+#[cfg(windows)]
 mod battery_view;
 #[cfg(windows)]
 mod calendar_view;

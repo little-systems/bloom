@@ -58,7 +58,7 @@ pub struct PreviewCtx<'a> {
     pub dc: &'a ID2D1DeviceContext,
     pub dw: &'a IDWriteFactory,
     pub gfx: &'a Gfx,
-    /// Card rectangle in gallery DIPs; for ghosts this is `(0, 0, GHOST_W, GHOST_H)`.
+    /// Item rectangle in gallery DIPs; for ghosts this is `(0, 0, GHOST_W, GHOST_H)`.
     pub rect: Rect,
     /// True when painting the small drag ghost instead of a gallery card preview.
     pub is_ghost: bool,
@@ -76,8 +76,6 @@ pub struct WidgetDescriptor {
     /// Footprints the widget can render. Future plugins may opt out of one of the two sizes.
     pub sizes: &'static [WidgetSize],
     pub paint: fn(&WidgetPaintCtx),
-    pub preview: fn(&PreviewCtx),
-    pub ghost: fn(&PreviewCtx),
 }
 
 const BOTH_SIZES: &[WidgetSize] = &[WidgetSize::Square, WidgetSize::Tile];
@@ -91,8 +89,6 @@ pub static WIDGETS: &[WidgetDescriptor] = &[
         default_size: WidgetSize::Square,
         sizes: BOTH_SIZES,
         paint: crate::clock_view::paint,
-        preview: crate::gallery_view::preview_clock,
-        ghost: crate::gallery_view::ghost_clock,
     },
     WidgetDescriptor {
         kind: WidgetKind::Calendar,
@@ -101,8 +97,6 @@ pub static WIDGETS: &[WidgetDescriptor] = &[
         default_size: WidgetSize::Tile,
         sizes: BOTH_SIZES,
         paint: crate::calendar_view::paint,
-        preview: crate::gallery_view::preview_calendar,
-        ghost: crate::gallery_view::ghost_calendar,
     },
     WidgetDescriptor {
         kind: WidgetKind::Battery,
@@ -111,8 +105,6 @@ pub static WIDGETS: &[WidgetDescriptor] = &[
         default_size: WidgetSize::Square,
         sizes: BOTH_SIZES,
         paint: crate::battery_view::paint,
-        preview: crate::gallery_view::preview_battery,
-        ghost: crate::gallery_view::ghost_battery,
     },
     WidgetDescriptor {
         kind: WidgetKind::Weather,
@@ -121,8 +113,6 @@ pub static WIDGETS: &[WidgetDescriptor] = &[
         default_size: WidgetSize::Square,
         sizes: BOTH_SIZES,
         paint: crate::weather_view::paint,
-        preview: crate::gallery_view::preview_weather,
-        ghost: crate::gallery_view::ghost_weather,
     },
     WidgetDescriptor {
         kind: WidgetKind::NowPlaying,
@@ -131,8 +121,6 @@ pub static WIDGETS: &[WidgetDescriptor] = &[
         default_size: WidgetSize::Tile,
         sizes: BOTH_SIZES,
         paint: crate::media_view::paint,
-        preview: crate::gallery_view::preview_now_playing,
-        ghost: crate::gallery_view::ghost_now_playing,
     },
     WidgetDescriptor {
         kind: WidgetKind::Photos,
@@ -141,8 +129,6 @@ pub static WIDGETS: &[WidgetDescriptor] = &[
         default_size: WidgetSize::Square,
         sizes: BOTH_SIZES,
         paint: crate::photo_view::paint,
-        preview: crate::gallery_view::preview_photos,
-        ghost: crate::gallery_view::ghost_photos,
     },
     WidgetDescriptor {
         kind: WidgetKind::Todo,
@@ -151,8 +137,6 @@ pub static WIDGETS: &[WidgetDescriptor] = &[
         default_size: WidgetSize::Square,
         sizes: BOTH_SIZES,
         paint: crate::todo_view::paint,
-        preview: crate::gallery_view::preview_todo,
-        ghost: crate::gallery_view::ghost_todo,
     },
     WidgetDescriptor {
         kind: WidgetKind::Notes,
@@ -161,8 +145,6 @@ pub static WIDGETS: &[WidgetDescriptor] = &[
         default_size: WidgetSize::Square,
         sizes: BOTH_SIZES,
         paint: crate::notes_view::paint,
-        preview: crate::gallery_view::preview_notes,
-        ghost: crate::gallery_view::ghost_notes,
     },
 ];
 

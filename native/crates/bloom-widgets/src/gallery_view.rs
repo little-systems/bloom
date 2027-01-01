@@ -4,33 +4,45 @@
 //! widgets and dock) attached directly to the top of the dock, with rounded top corners and a
 //! square bottom edge that meets the dock. No backdrop blur or gradients.
 //!
-//! Cards, labels and previews are driven by [`crate::registry`] so new and future plugin widgets
-//! appear here automatically.
+//! Items and previews are driven by [`crate::registry`] so new and future plugin widgets appear
+//! here automatically. Each preview is rendered by the widget's real painter with neutral sample
+//! data (never the user's current media, weather, photos or notes), so it stays private while
+//! matching exactly what the widget looks like on the desktop.
 
-use windows::Win32::Graphics::Direct2D::ID2D1DeviceContext;
-use windows::Win32::Graphics::DirectWrite::IDWriteFactory;
+use std::mem::ManuallyDrop;
 
-use crate::calendar::{format_clock, LocalTime, MONTHS, WEEKDAYS_SHORT_SUN0};
-use crate::geometry::Rect;
-use crate::gfx::Gfx;
-use crate::layout::WidgetKind;
-use crate::paint::{
-    calendar_icon, chevron, fill_circle, fill_round, line, stroke_ring, stroke_round, text, Align,
+use windows::core::Interface;
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+use windows::Win32::Graphics::Direct2D::{
+    ID2D1DeviceContext, ID2D1Geometry, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_LAYER_OPTIONS1_NONE,
+    D2D1_LAYER_PARAMETERS1, D2D1_ROUNDED_RECT,
 };
-use crate::registry::{self, PreviewCtx};
-use crate::settings::WidgetSettings;
+use windows::Win32::Graphics::DirectWrite::IDWriteFactory;
+use windows_numerics::Matrix3x2;
+
+use crate::battery_view::BatteryInfo;
+use crate::calendar::LocalTime;
+use crate::geometry::{widget_size_dip, Rect};
+use crate::gfx::Gfx;
+use crate::layout::{WidgetKind, WidgetSize};
+use crate::media::MediaData;
+use crate::media_view::MediaInteraction;
+use crate::paint::{fill_round, stroke_round, text, Align};
+use crate::registry::{self, PreviewCtx, WidgetPaintCtx};
+use crate::settings::{WeatherData, WidgetSettings};
 use crate::theme::Palette;
 
-pub const COLUMNS: usize = 3;
+pub const COLUMNS: usize = 4;
 pub const PAD: f32 = 18.0;
-pub const CARD_W: f32 = 140.0;
-pub const CARD_H: f32 = 116.0;
+pub const CARD_W: f32 = 152.0;
+pub const CARD_H: f32 = 142.0;
 pub const CARD_GAP: f32 = 12.0;
-pub const CARD_Y: f32 = 58.0;
+pub const CARD_Y: f32 = 54.0;
+const PREVIEW_H: f32 = 120.0;
 pub const PANEL_RADIUS: f32 = 18.0;
 pub const GHOST_W: f32 = 132.0;
 pub const GHOST_H: f32 = 88.0;
-const BOTTOM_PAD: f32 = 18.0;
+const BOTTOM_PAD: f32 = 16.0;
 const DONE_W: f32 = 52.0;
 const DONE_H: f32 = 24.0;
 
@@ -91,86 +103,178 @@ pub fn hit_gallery(x: f32, y: f32) -> GalleryHit {
     GalleryHit::Panel
 }
 
-fn paint_disc_icon(dc: &ID2D1DeviceContext, gfx: &Gfx, cx: f32, cy: f32, r: f32, palette: Palette) {
-    stroke_ring(dc, gfx, cx, cy, r, (r * 0.11).max(1.6), palette.ink(0.62));
-    stroke_ring(
-        dc,
-        gfx,
-        cx,
-        cy,
-        r * 0.60,
-        (r * 0.07).max(1.0),
-        palette.ink(0.28),
-    );
-    fill_circle(dc, cx, cy, r * 0.17, palette.ink(0.78));
+/// Runs `draw` clipped to a rounded rectangle, falling back to unclipped drawing if the D2D
+/// factory or layer cannot be created.
+fn with_rounded_clip(dc: &ID2D1DeviceContext, rect: Rect, radius: f32, draw: impl FnOnce()) {
+    unsafe {
+        let Ok(factory) = dc.GetFactory() else {
+            draw();
+            return;
+        };
+        let rounded = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F {
+                left: rect.x,
+                top: rect.y,
+                right: rect.right(),
+                bottom: rect.bottom(),
+            },
+            radiusX: radius,
+            radiusY: radius,
+        };
+        let Ok(geometry) = factory.CreateRoundedRectangleGeometry(&rounded) else {
+            draw();
+            return;
+        };
+        let Ok(mask) = geometry.cast::<ID2D1Geometry>() else {
+            draw();
+            return;
+        };
+        let Ok(layer) = dc.CreateLayer(None) else {
+            draw();
+            return;
+        };
+        let params = D2D1_LAYER_PARAMETERS1 {
+            contentBounds: rounded.rect,
+            geometricMask: ManuallyDrop::new(Some(mask)),
+            maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+            maskTransform: Matrix3x2 {
+                M11: 1.0,
+                M12: 0.0,
+                M21: 0.0,
+                M22: 1.0,
+                M31: 0.0,
+                M32: 0.0,
+            },
+            opacity: 1.0,
+            opacityBrush: ManuallyDrop::new(None),
+            layerOptions: D2D1_LAYER_OPTIONS1_NONE,
+        };
+        dc.PushLayer(&params, &layer);
+        draw();
+        dc.PopLayer();
+    }
 }
 
-fn paint_photo_icon(
-    dc: &ID2D1DeviceContext,
-    gfx: &Gfx,
-    cx: f32,
-    cy: f32,
-    w: f32,
-    h: f32,
-    palette: Palette,
-) {
-    let x = cx - w / 2.0;
-    let y = cy - h / 2.0;
-    stroke_round(dc, x, y, w, h, 6.0, 1.8, palette.ink(0.62));
-    fill_circle(
-        dc,
-        x + w * 0.70,
-        y + h * 0.30,
-        (w * 0.07).max(2.4),
-        palette.ink(0.70),
+/// Paints the widget's actual painter as a miniature card inside the preview/ghost area.
+fn paint_widget_thumbnail(ctx: &PreviewCtx, kind: WidgetKind) {
+    let descriptor = registry::manifest(kind);
+    let size = descriptor.default_size;
+    let (dip_w, dip_h) = widget_size_dip(kind, size);
+    let (avail_x, avail_y, avail_w, avail_h) = if ctx.is_ghost {
+        (ctx.rect.x + 14.0, 8.0, ctx.rect.w - 28.0, 46.0)
+    } else {
+        let r = ctx.rect;
+        // Preview fills the item above the caption; the thumbnail itself is the main visual.
+        (r.x + 2.0, r.y + 2.0, r.w - 4.0, PREVIEW_H)
+    };
+    let scale = (avail_w / dip_w).min(avail_h / dip_h);
+    let pw = dip_w * scale;
+    let ph = dip_h * scale;
+    let px = avail_x + (avail_w - pw) / 2.0;
+    let py = avail_y + (avail_h - ph) / 2.0;
+    let radius = 22.0 * scale;
+    let palette = ctx.palette;
+    fill_round(
+        ctx.dc,
+        px,
+        py,
+        pw,
+        ph,
+        radius,
+        palette.bg.fade(palette.opacity),
     );
-    line(
-        dc,
-        gfx,
-        x + w * 0.14,
-        y + h * 0.82,
-        x + w * 0.40,
-        y + h * 0.48,
-        1.8,
-        palette.ink(0.62),
-    );
-    line(
-        dc,
-        gfx,
-        x + w * 0.40,
-        y + h * 0.48,
-        x + w * 0.58,
-        y + h * 0.68,
-        1.8,
-        palette.ink(0.62),
-    );
-    line(
-        dc,
-        gfx,
-        x + w * 0.58,
-        y + h * 0.68,
-        x + w * 0.72,
-        y + h * 0.55,
-        1.8,
-        palette.ink(0.62),
-    );
-    line(
-        dc,
-        gfx,
-        x + w * 0.72,
-        y + h * 0.55,
-        x + w * 0.86,
-        y + h * 0.82,
-        1.8,
-        palette.ink(0.62),
-    );
-}
+    stroke_round(ctx.dc, px, py, pw, ph, radius, 1.0, palette.border);
 
-fn paint_plus(dc: &ID2D1DeviceContext, gfx: &Gfx, cx: f32, cy: f32, radius: f32, palette: Palette) {
-    fill_circle(dc, cx, cy, radius, palette.ink(0.07));
-    let p = radius * 0.42;
-    line(dc, gfx, cx - p, cy, cx + p, cy, 1.7, palette.ink(0.80));
-    line(dc, gfx, cx, cy - p, cx, cy + p, 1.7, palette.ink(0.80));
+    let clip_rect = Rect::new(px, py, pw, ph);
+    with_rounded_clip(ctx.dc, clip_rect, radius, || unsafe {
+        let (design_w, design_h) = match size {
+            WidgetSize::Square => (200.0, 200.0),
+            WidgetSize::Tile => (412.0, 200.0),
+        };
+        let sx = pw / design_w;
+        let sy = ph / design_h;
+        let mut base = Matrix3x2::default();
+        ctx.dc.GetTransform(&mut base);
+        let transform = Matrix3x2 {
+            M11: base.M11 * sx,
+            M12: base.M12,
+            M21: base.M21,
+            M22: base.M22 * sy,
+            M31: base.M31 + base.M11 * px + base.M21 * py,
+            M32: base.M32 + base.M12 * px + base.M22 * py,
+        };
+        ctx.dc.SetTransform(&transform);
+        let interaction = MediaInteraction::default();
+
+        // Neutral sample data only: previews never read the user's media, weather location,
+        // photos or personal notes/tasks.
+        let mut preview_settings = ctx.settings.clone();
+        preview_settings.weather = WeatherData {
+            temperature: Some(if preview_settings.weather.unit_fahrenheit {
+                64.0
+            } else {
+                18.0
+            }),
+            unit_fahrenheit: preview_settings.weather.unit_fahrenheit,
+            condition: "weather.conditions.partlyCloudy".to_string(),
+            city: String::new(),
+        };
+        let battery = BatteryInfo {
+            percent: Some(85),
+            charging: false,
+            plugged_in: false,
+        };
+        let media = MediaData {
+            title: "Morning Light".to_string(),
+            artist: "Bloom".to_string(),
+            playing: true,
+            has_media: true,
+            ..Default::default()
+        };
+        let visualizer = [0.45, 0.78, 0.32, 0.68, 0.5];
+        let todo_state = serde_json::json!({
+            "items": [
+                { "text": "Plan the week", "done": true },
+                { "text": "Buy groceries", "done": false },
+                { "text": "Call Alex", "done": false }
+            ]
+        });
+        let notes_state = serde_json::json!({ "text": "Ideas for this week…" });
+        let null_state = serde_json::Value::Null;
+        let state = match kind {
+            WidgetKind::Todo => &todo_state,
+            WidgetKind::Notes => &notes_state,
+            _ => &null_state,
+        };
+        let paint_ctx = WidgetPaintCtx {
+            dc: ctx.dc,
+            dw: ctx.dw,
+            gfx: ctx.gfx,
+            size,
+            settings: &preview_settings,
+            now: ctx.now,
+            hover: None,
+            year: ctx.now.year,
+            month: ctx.now.month,
+            battery,
+            battery_devices: &[],
+            media: &media,
+            media_image: None,
+            media_image_cover: false,
+            visualizer: &visualizer,
+            volume: 0.6,
+            media_interaction: &interaction,
+            photo: None,
+            photo_focus: [0.5, 0.5],
+            photo_zoom: 1.0,
+            state,
+            edit: None,
+        };
+        (descriptor.paint)(&paint_ctx);
+        ctx.dc.SetTransform(&base);
+    });
+    // Redraw the border above the clipped content so Photos (which fills the canvas) keeps a rim.
+    stroke_round(ctx.dc, px, py, pw, ph, radius, 1.0, palette.border);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -215,7 +319,7 @@ pub fn paint_gallery(
         dw,
         "Widgets",
         PAD,
-        13.0,
+        11.0,
         220.0,
         22.0,
         15.0,
@@ -228,8 +332,8 @@ pub fn paint_gallery(
         dw,
         "Drag out or click to add · right-click a widget resizes",
         PAD,
-        34.0,
-        330.0,
+        31.0,
+        380.0,
         16.0,
         10.5,
         500,
@@ -265,38 +369,18 @@ pub fn paint_gallery(
         let kind = descriptor.kind;
         let r = card_rect(kind);
         let is_hovered = hovered == Some(kind);
-        fill_round(
-            dc,
-            r.x,
-            r.y,
-            r.w,
-            r.h,
-            14.0,
-            palette.ink(if is_hovered { 0.10 } else { 0.05 }),
-        );
-        stroke_round(
-            dc,
-            r.x,
-            r.y,
-            r.w,
-            r.h,
-            14.0,
-            1.0,
-            palette.ink(if is_hovered { 0.18 } else { 0.06 }),
-        );
-        text(
-            dc,
-            dw,
-            descriptor.name,
-            r.x + 8.0,
-            r.y + CARD_H - 32.0,
-            r.w - 16.0,
-            22.0,
-            11.0,
-            600,
-            palette.ink(0.92),
-            Align::Center,
-        );
+        if is_hovered {
+            // Only a soft hover backdrop: the thumbnail is the item, with just its caption below.
+            fill_round(
+                dc,
+                r.x - 4.0,
+                r.y - 4.0,
+                r.w + 8.0,
+                r.h + 8.0,
+                15.0,
+                palette.ink(0.07),
+            );
+        }
         let preview = PreviewCtx {
             dc,
             dw,
@@ -307,7 +391,20 @@ pub fn paint_gallery(
             settings,
             palette,
         };
-        (descriptor.preview)(&preview);
+        paint_widget_thumbnail(&preview, kind);
+        text(
+            dc,
+            dw,
+            descriptor.name,
+            r.x + 2.0,
+            r.y + r.h - 20.0,
+            r.w - 4.0,
+            18.0,
+            11.0,
+            500,
+            palette.ink(if is_hovered { 0.96 } else { 0.82 }),
+            Align::Center,
+        );
     }
 }
 
@@ -347,402 +444,7 @@ pub fn paint_ghost(
         settings,
         palette,
     };
-    (descriptor.ghost)(&ctx);
-}
-
-// ── Gallery card previews and drag ghosts (one pair per registered widget) ───────────────────
-
-pub fn preview_clock(ctx: &PreviewCtx) {
-    let r = ctx.rect;
-    let palette = ctx.palette;
-    let time = format_clock(ctx.now.hour, ctx.now.minute, ctx.settings.time24h);
-    text(
-        ctx.dc,
-        ctx.dw,
-        &time,
-        r.x + 8.0,
-        r.y + 10.0,
-        r.w - 16.0,
-        40.0,
-        26.0,
-        600,
-        palette.ink(0.95),
-        Align::Center,
-    );
-    let date = format!(
-        "{}, {} {}",
-        WEEKDAYS_SHORT_SUN0[ctx.now.weekday as usize % 7],
-        MONTHS[(ctx.now.month.clamp(1, 12) - 1) as usize],
-        ctx.now.day
-    );
-    text(
-        ctx.dc,
-        ctx.dw,
-        &date,
-        r.x + 8.0,
-        r.y + 51.0,
-        r.w - 16.0,
-        18.0,
-        9.5,
-        500,
-        palette.muted(),
-        Align::Center,
-    );
-}
-
-pub fn ghost_clock(ctx: &PreviewCtx) {
-    let r = ctx.rect;
-    let time = format_clock(ctx.now.hour, ctx.now.minute, ctx.settings.time24h);
-    text(
-        ctx.dc,
-        ctx.dw,
-        &time,
-        14.0,
-        14.0,
-        r.w - 28.0,
-        42.0,
-        26.0,
-        600,
-        ctx.palette.ink(0.95),
-        Align::Left,
-    );
-}
-
-pub fn preview_calendar(ctx: &PreviewCtx) {
-    let r = ctx.rect;
-    let palette = ctx.palette;
-    let cx = r.x + r.w / 2.0;
-    calendar_icon(
-        ctx.dc,
-        ctx.gfx,
-        cx - 17.0,
-        r.y + 18.0,
-        34.0,
-        30.0,
-        palette.ink(0.88),
-    );
-    let month = format!(
-        "{} {}",
-        MONTHS[(ctx.now.month.clamp(1, 12) - 1) as usize],
-        ctx.now.year
-    );
-    text(
-        ctx.dc,
-        ctx.dw,
-        &month,
-        r.x + 8.0,
-        r.y + 52.0,
-        r.w - 16.0,
-        18.0,
-        9.5,
-        500,
-        palette.muted(),
-        Align::Center,
-    );
-}
-
-pub fn ghost_calendar(ctx: &PreviewCtx) {
-    let r = ctx.rect;
-    calendar_icon(
-        ctx.dc,
-        ctx.gfx,
-        16.0,
-        20.0,
-        34.0,
-        30.0,
-        ctx.palette.ink(0.90),
-    );
-    chevron(
-        ctx.dc,
-        ctx.gfx,
-        r.w - 22.0,
-        34.0,
-        10.0,
-        1.0,
-        1.9,
-        ctx.palette.ink(0.55),
-    );
-}
-
-pub fn preview_battery(ctx: &PreviewCtx) {
-    let r = ctx.rect;
-    let palette = ctx.palette;
-    let cx = r.x + r.w / 2.0;
-    let cy = r.y + 38.0;
-    crate::battery_view::paint_ring(ctx.dc, ctx.gfx, cx, cy, 23.0, 5.0, Some(0.85), palette);
-    text(
-        ctx.dc,
-        ctx.dw,
-        "85%",
-        cx - 30.0,
-        cy - 13.0,
-        60.0,
-        26.0,
-        13.5,
-        600,
-        palette.ink(0.95),
-        Align::Center,
-    );
-}
-
-pub fn ghost_battery(ctx: &PreviewCtx) {
-    text(
-        ctx.dc,
-        ctx.dw,
-        "85%",
-        14.0,
-        16.0,
-        ctx.rect.w - 28.0,
-        40.0,
-        26.0,
-        600,
-        ctx.palette.ink(0.95),
-        Align::Left,
-    );
-}
-
-pub fn preview_weather(ctx: &PreviewCtx) {
-    let r = ctx.rect;
-    let palette = ctx.palette;
-    text(
-        ctx.dc,
-        ctx.dw,
-        "18°",
-        r.x + 10.0,
-        r.y + 8.0,
-        r.w - 20.0,
-        42.0,
-        26.0,
-        600,
-        palette.ink(0.95),
-        Align::Center,
-    );
-    text(
-        ctx.dc,
-        ctx.dw,
-        "Partly Cloudy",
-        r.x + 8.0,
-        r.y + 51.0,
-        r.w - 16.0,
-        18.0,
-        9.5,
-        500,
-        palette.muted(),
-        Align::Center,
-    );
-}
-
-pub fn ghost_weather(ctx: &PreviewCtx) {
-    text(
-        ctx.dc,
-        ctx.dw,
-        "18°",
-        14.0,
-        16.0,
-        ctx.rect.w - 28.0,
-        42.0,
-        26.0,
-        600,
-        ctx.palette.ink(0.95),
-        Align::Left,
-    );
-}
-
-pub fn preview_now_playing(ctx: &PreviewCtx) {
-    let r = ctx.rect;
-    let cx = r.x + r.w / 2.0;
-    let palette = ctx.palette;
-    paint_disc_icon(ctx.dc, ctx.gfx, cx, r.y + 34.0, 19.0, palette);
-    fill_round(
-        ctx.dc,
-        cx - 32.0,
-        r.y + 58.0,
-        64.0,
-        5.0,
-        2.5,
-        palette.ink(0.22),
-    );
-    fill_round(
-        ctx.dc,
-        cx - 21.0,
-        r.y + 68.0,
-        42.0,
-        5.0,
-        2.5,
-        palette.ink(0.11),
-    );
-}
-
-pub fn ghost_now_playing(ctx: &PreviewCtx) {
-    paint_disc_icon(ctx.dc, ctx.gfx, 30.0, 32.0, 16.0, ctx.palette);
-}
-
-pub fn preview_photos(ctx: &PreviewCtx) {
-    let r = ctx.rect;
-    let cx = r.x + r.w / 2.0;
-    let palette = ctx.palette;
-    paint_photo_icon(ctx.dc, ctx.gfx, cx, r.y + 33.0, 50.0, 38.0, palette);
-    text(
-        ctx.dc,
-        ctx.dw,
-        "Your Pictures",
-        r.x + 8.0,
-        r.y + 52.0,
-        r.w - 16.0,
-        18.0,
-        9.0,
-        500,
-        palette.muted(),
-        Align::Center,
-    );
-}
-
-pub fn ghost_photos(ctx: &PreviewCtx) {
-    paint_photo_icon(ctx.dc, ctx.gfx, 34.0, 32.0, 38.0, 30.0, ctx.palette);
-}
-
-/// Mini checklist shared by the To-Do card preview and ghost.
-fn paint_todo_preview(ctx: &PreviewCtx, x: f32, y: f32, width: f32, rows: &[(bool, f32)]) {
-    let palette = ctx.palette;
-    let cx = x + width - 9.0;
-    paint_plus(ctx.dc, ctx.gfx, cx, y + 0.0, 5.5, palette);
-    for (index, (done, bar)) in rows.iter().enumerate() {
-        let row_y = y + 16.0 + index as f32 * 13.0;
-        let bx = x;
-        if *done {
-            fill_round(ctx.dc, bx, row_y - 3.5, 7.0, 7.0, 2.0, palette.ink(0.76));
-        } else {
-            stroke_round(
-                ctx.dc,
-                bx,
-                row_y - 3.5,
-                7.0,
-                7.0,
-                2.0,
-                1.1,
-                palette.ink(0.34),
-            );
-        }
-        fill_round(
-            ctx.dc,
-            bx + 11.0,
-            row_y - 1.6,
-            bar.min(width - 22.0),
-            3.2,
-            1.6,
-            palette.ink(if *done { 0.24 } else { 0.55 }),
-        );
-    }
-}
-
-pub fn preview_todo(ctx: &PreviewCtx) {
-    let r = ctx.rect;
-    let palette = ctx.palette;
-    text(
-        ctx.dc,
-        ctx.dw,
-        "To-Do",
-        r.x + 16.0,
-        r.y + 8.0,
-        r.w - 48.0,
-        18.0,
-        10.5,
-        600,
-        palette.ink(0.86),
-        Align::Left,
-    );
-    paint_todo_preview(
-        ctx,
-        r.x + 17.0,
-        r.y + 21.0,
-        r.w - 34.0,
-        &[(true, 52.0), (false, 66.0), (false, 44.0)],
-    );
-}
-
-pub fn ghost_todo(ctx: &PreviewCtx) {
-    paint_todo_preview(ctx, 16.0, 19.0, 72.0, &[(true, 44.0), (false, 52.0)]);
-}
-
-pub fn preview_notes(ctx: &PreviewCtx) {
-    let r = ctx.rect;
-    let palette = ctx.palette;
-    let left = r.x + 18.0;
-    let right = r.x + r.w - 18.0;
-    text(
-        ctx.dc,
-        ctx.dw,
-        "Notes",
-        left,
-        r.y + 9.0,
-        80.0,
-        16.0,
-        9.0,
-        600,
-        palette.ink(0.52),
-        Align::Left,
-    );
-    line(
-        ctx.dc,
-        ctx.gfx,
-        left,
-        r.y + 28.0,
-        right,
-        r.y + 28.0,
-        1.0,
-        palette.ink(0.10),
-    );
-    for (index, fraction) in [0.78_f32, 0.56, 0.68].into_iter().enumerate() {
-        fill_round(
-            ctx.dc,
-            left,
-            r.y + 38.0 + index as f32 * 12.0,
-            (right - left) * fraction,
-            4.2,
-            2.1,
-            palette.ink(0.58 - index as f32 * 0.08),
-        );
-    }
-}
-
-pub fn ghost_notes(ctx: &PreviewCtx) {
-    let palette = ctx.palette;
-    let left = 14.0;
-    let right = ctx.rect.w - 14.0;
-    text(
-        ctx.dc,
-        ctx.dw,
-        "Notes",
-        left,
-        9.0,
-        80.0,
-        14.0,
-        8.5,
-        600,
-        palette.ink(0.48),
-        Align::Left,
-    );
-    line(
-        ctx.dc,
-        ctx.gfx,
-        left,
-        26.0,
-        right,
-        26.0,
-        1.0,
-        palette.ink(0.10),
-    );
-    for (index, fraction) in [0.70_f32, 0.48].into_iter().enumerate() {
-        fill_round(
-            ctx.dc,
-            left,
-            34.0 + index as f32 * 11.0,
-            (right - left) * fraction,
-            3.8,
-            1.9,
-            palette.ink(0.52 - index as f32 * 0.08),
-        );
-    }
+    paint_widget_thumbnail(&ctx, kind);
 }
 
 #[cfg(test)]
@@ -750,9 +452,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn gallery_fits_cards_in_three_columns_and_hits_them() {
+    fn gallery_fits_items_in_four_columns_and_hits_them() {
         let (width, height) = panel_size(registry::all().len());
-        assert_eq!((width, height), (480.0, 448.0));
+        assert_eq!((width, height), (680.0, 366.0));
         for descriptor in registry::all() {
             let r = card_rect(descriptor.kind);
             assert!(r.right() <= width - PAD + 0.01);
@@ -767,12 +469,13 @@ mod tests {
 
     #[test]
     fn panel_grows_by_rows_for_more_widgets() {
-        let (w1, h1) = panel_size(3);
-        let (w2, h2) = panel_size(4);
-        let (_w3, h3) = panel_size(7);
-        assert_eq!(w1, w2);
-        assert!(h2 > h1);
-        assert!(h3 > h2);
+        let (w4, h4) = panel_size(4);
+        let (w5, h5) = panel_size(5);
+        let (_w8, h8) = panel_size(8);
+        let (_w9, h9) = panel_size(9);
+        assert_eq!(w4, w5);
+        assert!(h5 > h4);
+        assert!(h9 > h8);
     }
 
     #[test]

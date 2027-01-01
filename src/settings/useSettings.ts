@@ -165,6 +165,9 @@ export function useSettings() {
 	const [widgetsEnabled, setWidgetsEnabled] = useState(
 		() => localStorage.getItem("bloom-widgets-enabled") === "true"
 	);
+	const [widgetsBlur, setWidgetsBlur] = useState(
+		() => localStorage.getItem("bloom-widgets-blur") === "true"
+	);
 	const [timeFormat24h, setTimeFormat24h] = useState(
 		() => localStorage.getItem("bloom-time-format-24h") === "true"
 	);
@@ -896,6 +899,12 @@ export function useSettings() {
 		saveSetting("bloom-widgets-enabled", String(next));
 	};
 
+	const toggleWidgetsBlur = () => {
+		const next = !widgetsBlur;
+		setWidgetsBlur(next);
+		saveSetting("bloom-widgets-blur", String(next));
+	};
+
 	const toggleTempUnit = () => {
 		const next = !tempUnitFahrenheit;
 		setTempUnitFahrenheit(next);
@@ -1295,6 +1304,8 @@ export function useSettings() {
 		toggleUpdateIndicator,
 		widgetsEnabled,
 		toggleWidgets,
+		widgetsBlur,
+		toggleWidgetsBlur,
 		scale,
 		handleScaleChange,
 		cornersEnabled,

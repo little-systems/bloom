@@ -394,6 +394,8 @@ function SettingsApp() {
 						<WidgetsTab
 							widgetsEnabled={settings.widgetsEnabled}
 							toggleWidgets={settings.toggleWidgets}
+							blurEnabled={settings.widgetsBlur}
+							toggleBlur={settings.toggleWidgetsBlur}
 						/>
 					)}
 					{activeTab === "overlays" && (

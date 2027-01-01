@@ -54,6 +54,8 @@ pub struct WidgetSettings {
     pub brightness: f32,
     /// Cached weather data written by Bloom's weather hook.
     pub weather: WeatherData,
+    /// `bloom-widgets-blur` (default off): frosted host-backdrop blur behind widget cards.
+    pub blur: bool,
 }
 
 impl Default for WidgetSettings {
@@ -67,6 +69,7 @@ impl Default for WidgetSettings {
             saturation: 0.5,
             brightness: 0.15,
             weather: WeatherData::default(),
+            blur: false,
         }
     }
 }
@@ -111,6 +114,7 @@ impl WidgetSettings {
             saturation: parse_unit(get("bloom-theme-saturation"), default.saturation),
             brightness: parse_unit(get("bloom-theme-brightness"), default.brightness),
             weather,
+            blur: get("bloom-widgets-blur").as_deref() == Some("true"),
         }
     }
 }
@@ -160,6 +164,15 @@ mod tests {
         assert!((settings.opacity - 0.8).abs() < 0.001);
         assert!((settings.saturation - 0.5).abs() < 0.001);
         assert!((settings.brightness - 0.15).abs() < 0.001);
+        assert!(!settings.blur);
+    }
+
+    #[test]
+    fn reads_widget_blur_setting() {
+        let settings = settings_from_pairs(&[("bloom-widgets-blur", "true")]);
+        assert!(settings.blur);
+        let off = settings_from_pairs(&[("bloom-widgets-blur", "false")]);
+        assert!(!off.blur);
     }
 
     #[test]
