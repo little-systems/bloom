@@ -550,7 +550,8 @@
 			"putTheDeviceInPairingModeFirst": "Put the device in pairing mode first",
 			"disconnecting": "Disconnecting…",
 			"connecting": "Connecting…",
-			"connectedValue1": "Connected · {{value1}}%"
+			"connectedValue1": "Connected · {{value1}}%",
+			"deviceOptionsFor": "Options for {{name}}"
 		},
 		"soundPanel": {
 			"title": "Sound",

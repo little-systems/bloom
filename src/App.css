@@ -2228,6 +2228,32 @@ img {
 	color: var(--bloom-bg-expanded, black);
 }
 
+/* Wi-Fi and Bluetooth toggle on the left half; the whole right half opens
+   their list, not just the small chevron. */
+.cc-pill-tile--split {
+	position: relative;
+	padding-right: 34px;
+}
+
+.cc-pill-tile--split .cc-pill-more {
+	position: absolute;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	width: 20%;
+	min-width: 36px;
+	height: auto;
+	margin: 0;
+	padding: 0 8px 0 0;
+	box-sizing: border-box;
+	justify-content: flex-end;
+	border-radius: 0 999px 999px 0;
+}
+
+.cc-pill-tile--split .cc-pill-more:hover {
+	background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
 /* Circular Actions Row: uniform 38px bubbles, gaps tuned by count */
 .cc-circular-actions-row {
 	--cc-bubble: 38px;

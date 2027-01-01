@@ -146,6 +146,7 @@ export async function applyTheme(
 		root.style.setProperty("--bloom-border", "rgba(0, 0, 0, 0.12)");
 		root.style.setProperty("--bloom-group-bg", "rgba(0, 0, 0, 0.04)");
 		root.style.setProperty("--bloom-accent", "#007aff");
+		root.style.setProperty("--bloom-danger", "#d70015");
 		root.style.setProperty("--bloom-scrollbar-thumb", "rgba(0, 0, 0, 0.15)");
 		root.classList.add("light-mode");
 		root.classList.remove("dark-mode");
@@ -174,6 +175,7 @@ export async function applyTheme(
 			isLight ? "rgba(0, 0, 0, 0.04)" : "rgba(255, 255, 255, 0.04)"
 		);
 		root.style.setProperty("--bloom-accent", customColor);
+		root.style.setProperty("--bloom-danger", isLight ? "#d70015" : "#ff6961");
 		root.style.setProperty(
 			"--bloom-scrollbar-thumb",
 			isLight ? "rgba(0, 0, 0, 0.15)" : "rgba(255, 255, 255, 0.15)"
@@ -213,6 +215,7 @@ export async function applyTheme(
 				isLight ? "rgba(0, 0, 0, 0.04)" : "rgba(255, 255, 255, 0.04)"
 			);
 			root.style.setProperty("--bloom-accent", accentHex);
+			root.style.setProperty("--bloom-danger", isLight ? "#d70015" : "#ff6961");
 			root.style.setProperty(
 				"--bloom-scrollbar-thumb",
 				isLight ? "rgba(0, 0, 0, 0.15)" : "rgba(255, 255, 255, 0.15)"
@@ -240,6 +243,7 @@ export async function applyTheme(
 		root.style.setProperty("--bloom-border", "rgba(255, 255, 255, 0.1)");
 		root.style.setProperty("--bloom-group-bg", "rgba(255, 255, 255, 0.04)");
 		root.style.setProperty("--bloom-accent", "#007aff");
+		root.style.setProperty("--bloom-danger", "#ff6961");
 		root.style.setProperty("--bloom-scrollbar-thumb", "rgba(255, 255, 255, 0.1)");
 		root.classList.add("dark-mode");
 		root.classList.remove("light-mode");

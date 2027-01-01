@@ -663,6 +663,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.bluetoothPanel.disconnecting` | Disconnecting… |
 | `ui.bluetoothPanel.connecting` | Connecting… |
 | `ui.bluetoothPanel.connectedValue1` | Connected · {{value1}}% |
+| `ui.bluetoothPanel.deviceOptionsFor` | Options for {{name}} |
 
 ## Sound Panel
 
