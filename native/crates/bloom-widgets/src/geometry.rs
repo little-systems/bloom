@@ -582,6 +582,30 @@ mod tests {
     }
 
     #[test]
+    fn click_added_widgets_never_spawn_over_existing_widgets() {
+        let d = display();
+        // Occupied slots around the middle where default_new_position tends to aim.
+        let existing: Vec<Rect> = vec![
+            slot_rect(d, WidgetKind::Calendar, WidgetSize::Tile, 54, 2),
+            slot_rect(d, WidgetKind::Clock, WidgetSize::Square, 54, 47),
+            slot_rect(d, WidgetKind::Weather, WidgetSize::Square, 0, 2),
+            slot_rect(d, WidgetKind::Battery, WidgetSize::Square, 144, 2),
+        ];
+        for kind in WidgetKind::ALL {
+            for size in [WidgetSize::Square, WidgetSize::Tile] {
+                let target = widget_rect_px(d, kind, size, &default_new_position(existing.len()));
+                let (col, row) = nearest_free_slot_avoiding(d, kind, size, target, &existing, &[])
+                    .or_else(|| nearest_free_slot(d, kind, size, target, &existing))
+                    .expect("desktop has room for a widget");
+                let rect = slot_rect(d, kind, size, col, row);
+                assert!(existing
+                    .iter()
+                    .all(|other| !rects_conflict(rect, *other, d.gap_px())));
+            }
+        }
+    }
+
+    #[test]
     fn nearest_free_slot_keeps_the_gap_beside_a_neighbor() {
         // Shallow work area so there is no closer free slot below the existing widget.
         let d = DisplayMetrics::new(0, 0, 1920, 400, 0, 0, 1920, 350, 1.25);

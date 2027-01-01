@@ -1726,11 +1726,25 @@ impl Host {
             }
         };
         self.refresh_desktop_icons();
-        let others: Vec<Rect> = self.views.iter().map(|view| view.rect).collect();
+        // Resolve against every widget currently on the desktop so a click-added widget can never
+        // land on top of an existing one, even when the default spawn point is already occupied.
+        let others: Vec<Rect> = self
+            .layout
+            .widgets
+            .iter()
+            .map(|widget| widget_rect_px(self.display, widget.kind, widget.size, &widget.placement))
+            .collect();
         let (col, row) =
             nearest_free_slot_avoiding(self.display, kind, size, target, &others, &self.icon_rects)
+                .or_else(|| nearest_free_slot(self.display, kind, size, target, &others))
                 .ok_or_else(|| "No room on the desktop for another widget".to_string())?;
         let placement = slot_placement(self.display, kind, size, col, row);
+        let rect = slot_rect(self.display, kind, size, col, row);
+        debug_assert!(others.iter().all(|other| !crate::geometry::rects_conflict(
+            rect,
+            *other,
+            self.display.gap_px()
+        )));
         self.layout.add(kind, size, placement);
         self.sync_views().map_err(|e| format!("sync views: {e}"))?;
         self.refresh_region();
@@ -2566,9 +2580,10 @@ impl Host {
         Ok(())
     }
 
-    /// Right-click toggles a widget between its square and wide-tile footprints.
+    /// Right-click toggles a widget between its square and wide-tile footprints while edit mode
+    /// (the widget library) is open. Outside edit mode widgets never resize from a right-click.
     fn on_widget_right_click(&mut self, x: f32, y: f32) -> Result<(), String> {
-        if self.drag.is_some() {
+        if !self.gallery.open || self.drag.is_some() {
             return Ok(());
         }
         let Some(index) = self.view_at(x, y) else {
@@ -2890,7 +2905,10 @@ impl Host {
             }
             InputEvent::RUp(x, y) => {
                 let (fx, fy) = (x as f32, y as f32);
-                if self.drag.is_none() && self.photo_pan.is_none() && self.view_at(fx, fy).is_some()
+                if self.gallery.open
+                    && self.drag.is_none()
+                    && self.photo_pan.is_none()
+                    && self.view_at(fx, fy).is_some()
                 {
                     self.on_widget_right_click(fx, fy)
                 } else {
