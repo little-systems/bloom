@@ -1,14 +1,13 @@
-//! Sticky Notes widget: a warm note sheet on the widget card that becomes an inline editor when
-//! clicked. Text wraps to the sheet width and is stored in `WidgetInstance::state` as
+//! Notes widget: a clean, theme-native quick note on the widget card that becomes an inline
+//! editor when clicked. Text wraps to the card width and is stored in `WidgetInstance::state` as
 //! `{ "text": "..." }`.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use windows::Win32::Graphics::DirectWrite::IDWriteFactory;
 
-use crate::geometry::Rect;
 use crate::layout::WidgetSize;
-use crate::paint::{fill_round, stroke_round, text, text_width, Align, Color};
+use crate::paint::{fill_round, line, text, text_width, Align};
 use crate::registry::WidgetPaintCtx;
 use crate::text_edit::{TextEdit, TextTarget};
 use crate::theme::Palette;
@@ -33,41 +32,36 @@ impl NotesState {
     }
 }
 
-struct Sheet {
-    rect: Rect,
+struct Layout {
+    width: f32,
+    pad: f32,
+    header_y: f32,
+    divider_y: f32,
+    body_y: f32,
     text_size: f32,
     line_height: f32,
-    pad: f32,
 }
 
-fn sheet_for(size: WidgetSize) -> Sheet {
+fn layout_for(size: WidgetSize) -> Layout {
     match size {
-        WidgetSize::Square => Sheet {
-            rect: Rect::new(10.0, 10.0, 180.0, 180.0),
-            text_size: 13.5,
-            line_height: 18.5,
-            pad: 16.0,
-        },
-        WidgetSize::Tile => Sheet {
-            rect: Rect::new(18.0, 10.0, 376.0, 180.0),
-            text_size: 15.0,
-            line_height: 20.5,
+        WidgetSize::Square => Layout {
+            width: 200.0,
             pad: 18.0,
+            header_y: 13.0,
+            divider_y: 31.0,
+            body_y: 39.0,
+            text_size: 14.0,
+            line_height: 19.5,
         },
-    }
-}
-
-fn sheet_colors(palette: Palette) -> (Color, Color) {
-    if palette.dark {
-        (
-            Color::rgb(0.98, 0.82, 0.36).fade(0.24),
-            Color::rgb(1.0, 0.90, 0.60).fade(0.18),
-        )
-    } else {
-        (
-            Color::rgb(0.99, 0.90, 0.52).fade(0.88),
-            Color::rgb(0.55, 0.38, 0.02).fade(0.12),
-        )
+        WidgetSize::Tile => Layout {
+            width: 412.0,
+            pad: 22.0,
+            header_y: 13.0,
+            divider_y: 31.0,
+            body_y: 39.0,
+            text_size: 15.5,
+            line_height: 21.5,
+        },
     }
 }
 
@@ -181,57 +175,95 @@ fn caret_position(
     (x, line_index)
 }
 
-/// True when a host-client point (already mapped into design space) is on the note sheet.
-pub fn hit_notes(size: WidgetSize, x: f32, y: f32) -> bool {
-    let sheet = sheet_for(size);
-    sheet.rect.contains(x, y)
+/// True when a host-client point (already mapped into design space) is on the note card.
+pub fn hit_notes(_size: WidgetSize, x: f32, y: f32) -> bool {
+    (0.0..200.0).contains(&y) && (0.0..412.0).contains(&x)
+}
+
+/// Maps a click on the note body to the nearest character offset in `text`.
+pub fn caret_from_point(
+    dw: &IDWriteFactory,
+    size: WidgetSize,
+    text: &str,
+    x: f32,
+    y: f32,
+) -> usize {
+    let layout = layout_for(size);
+    let chars: Vec<char> = text.chars().collect();
+    let max_width = layout.width - layout.pad * 2.0;
+    let lines = wrap_chars(dw, &chars, layout.text_size, 500, max_width);
+    let line_index = ((y - layout.body_y) / layout.line_height).floor().max(0.0) as usize;
+    if line_index >= lines.len() {
+        return chars.len();
+    }
+    let line = &lines[line_index];
+    let target_x = x - layout.pad;
+    let mut best_offset = 0usize;
+    let mut best_distance = f32::INFINITY;
+    for offset in 0..=line.chars.len() {
+        let prefix: String = line.chars[..offset].iter().collect();
+        let width = text_width(dw, &prefix, layout.text_size, 500);
+        let distance = (width - target_x).abs();
+        if distance < best_distance {
+            best_distance = distance;
+            best_offset = offset;
+        }
+    }
+    (line.start + best_offset).min(chars.len())
+}
+
+fn paint_header(ctx: &WidgetPaintCtx, palette: Palette, layout: &Layout, editing: bool) {
+    text(
+        ctx.dc,
+        ctx.dw,
+        "Notes",
+        layout.pad,
+        layout.header_y,
+        110.0,
+        16.0,
+        9.5,
+        600,
+        palette.ink(if editing { 0.62 } else { 0.46 }),
+        Align::Left,
+    );
+    line(
+        ctx.dc,
+        ctx.gfx,
+        layout.pad,
+        layout.divider_y,
+        layout.width - layout.pad,
+        layout.divider_y,
+        1.0,
+        palette.ink(if editing { 0.14 } else { 0.08 }),
+    );
 }
 
 pub fn paint(ctx: &WidgetPaintCtx) {
     let palette = Palette::from_settings(ctx.settings);
     let state = NotesState::from_value(ctx.state);
-    let sheet = sheet_for(ctx.size);
-    let (fill, border) = sheet_colors(palette);
-    fill_round(
-        ctx.dc,
-        sheet.rect.x,
-        sheet.rect.y,
-        sheet.rect.w,
-        sheet.rect.h,
-        18.0,
-        fill,
-    );
-    stroke_round(
-        ctx.dc,
-        sheet.rect.x,
-        sheet.rect.y,
-        sheet.rect.w,
-        sheet.rect.h,
-        18.0,
-        1.0,
-        border,
-    );
-    let x0 = sheet.rect.x + sheet.pad;
-    let y0 = sheet.rect.y + sheet.pad;
-    let text_w = sheet.rect.w - sheet.pad * 2.0;
-    let text_h = sheet.rect.h - sheet.pad * 2.0;
-    let max_lines = ((text_h / sheet.line_height).floor() as usize).max(1);
+    let layout = layout_for(ctx.size);
+    let x0 = layout.pad;
+    let y0 = layout.body_y;
+    let text_w = layout.width - layout.pad * 2.0;
+    let text_h = 200.0 - layout.body_y - layout.pad;
+    let max_lines = ((text_h / layout.line_height).floor() as usize).max(1);
     let editing = ctx
         .edit
         .filter(|edit| edit.target == TextTarget::Notes)
         .map(|edit| {
             (
                 edit,
-                wrap_chars(ctx.dw, &edit.chars, sheet.text_size, 500, text_w),
+                wrap_chars(ctx.dw, &edit.chars, layout.text_size, 500, text_w),
             )
         });
+    paint_header(ctx, palette, &layout, editing.is_some());
 
     if let Some((edit, lines)) = &editing {
-        let (caret_x, caret_line) = caret_position(ctx.dw, edit, lines, x0, sheet.text_size);
+        let (caret_x, caret_line) = caret_position(ctx.dw, edit, lines, x0, layout.text_size);
         let first_line = (caret_line + 1).saturating_sub(max_lines);
         for (visible_index, line) in lines.iter().skip(first_line).take(max_lines).enumerate() {
             let line_text: String = line.chars.iter().collect();
-            let y = y0 + visible_index as f32 * sheet.line_height;
+            let y = y0 + visible_index as f32 * layout.line_height;
             text(
                 ctx.dc,
                 ctx.dw,
@@ -239,20 +271,20 @@ pub fn paint(ctx: &WidgetPaintCtx) {
                 x0,
                 y,
                 text_w,
-                sheet.line_height,
-                sheet.text_size,
+                layout.line_height,
+                layout.text_size,
                 500,
                 palette.ink(0.94),
                 Align::Left,
             );
         }
         if caret_line >= first_line && caret_line - first_line < max_lines {
-            let y = y0 + (caret_line - first_line) as f32 * sheet.line_height;
-            let caret_h = sheet.text_size * 1.15;
+            let y = y0 + (caret_line - first_line) as f32 * layout.line_height;
+            let caret_h = layout.text_size * 1.15;
             fill_round(
                 ctx.dc,
                 caret_x.clamp(x0, x0 + text_w),
-                y + (sheet.line_height - caret_h) / 2.0,
+                y + (layout.line_height - caret_h) / 2.0,
                 1.7,
                 caret_h,
                 0.85,
@@ -266,23 +298,23 @@ pub fn paint(ctx: &WidgetPaintCtx) {
         text(
             ctx.dc,
             ctx.dw,
-            "Click to write a note…",
+            "Write a note…",
             x0,
             y0,
             text_w,
-            sheet.line_height,
-            sheet.text_size - 0.5,
+            layout.line_height,
+            layout.text_size - 0.5,
             500,
-            palette.muted(),
+            palette.ink(0.36),
             Align::Left,
         );
         return;
     }
     let chars: Vec<char> = state.text.chars().collect();
-    let lines = wrap_chars(ctx.dw, &chars, sheet.text_size, 500, text_w);
+    let lines = wrap_chars(ctx.dw, &chars, layout.text_size, 500, text_w);
     for (index, line) in lines.iter().take(max_lines).enumerate() {
         let line_text: String = line.chars.iter().collect();
-        let y = y0 + index as f32 * sheet.line_height;
+        let y = y0 + index as f32 * layout.line_height;
         text(
             ctx.dc,
             ctx.dw,
@@ -290,20 +322,11 @@ pub fn paint(ctx: &WidgetPaintCtx) {
             x0,
             y,
             text_w,
-            sheet.line_height,
-            sheet.text_size,
+            layout.line_height,
+            layout.text_size,
             500,
             palette.ink(0.94),
             Align::Left,
         );
     }
-}
-
-/// Preview/ghost helpers use the same sticky palette so the library card reads like a note.
-pub fn sheet_fill(palette: Palette) -> Color {
-    sheet_colors(palette).0
-}
-
-pub fn sheet_border(palette: Palette) -> Color {
-    sheet_colors(palette).1
 }

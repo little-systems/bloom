@@ -109,11 +109,9 @@ fn send_visualizer_to_host(bands: [f32; 5]) {
     }
     if let Ok(slot) = host_slot().lock() {
         if let Some(handle) = slot.as_ref().filter(|handle| handle.is_running()) {
-            let has_player = handle
-                .layout()
-                .widgets
-                .iter()
-                .any(|widget| widget.kind == WidgetKind::NowPlaying);
+            let has_player = handle.layout().widgets.iter().any(|widget| {
+                widget.kind == WidgetKind::NowPlaying && widget.size == WidgetSize::Tile
+            });
             if has_player {
                 let _ = handle.send(bloom_widgets::Command::SetVisualizer(bands));
             }

@@ -667,70 +667,80 @@ pub fn ghost_todo(ctx: &PreviewCtx) {
 pub fn preview_notes(ctx: &PreviewCtx) {
     let r = ctx.rect;
     let palette = ctx.palette;
-    let sheet = Rect::new(r.x + 16.0, r.y + 10.0, r.w - 32.0, 66.0);
-    fill_round(
+    let left = r.x + 18.0;
+    let right = r.x + r.w - 18.0;
+    text(
         ctx.dc,
-        sheet.x,
-        sheet.y,
-        sheet.w,
-        sheet.h,
-        10.0,
-        crate::notes_view::sheet_fill(palette),
+        ctx.dw,
+        "Notes",
+        left,
+        r.y + 9.0,
+        80.0,
+        16.0,
+        9.0,
+        600,
+        palette.ink(0.52),
+        Align::Left,
     );
-    stroke_round(
+    line(
         ctx.dc,
-        sheet.x,
-        sheet.y,
-        sheet.w,
-        sheet.h,
-        10.0,
+        ctx.gfx,
+        left,
+        r.y + 28.0,
+        right,
+        r.y + 28.0,
         1.0,
-        crate::notes_view::sheet_border(palette),
+        palette.ink(0.10),
     );
-    for (index, fraction) in [0.72_f32, 0.52, 0.64].into_iter().enumerate() {
+    for (index, fraction) in [0.78_f32, 0.56, 0.68].into_iter().enumerate() {
         fill_round(
             ctx.dc,
-            sheet.x + 11.0,
-            sheet.y + 15.0 + index as f32 * 12.0,
-            (sheet.w - 22.0) * fraction,
-            4.0,
-            2.0,
-            palette.ink(0.50 - index as f32 * 0.06),
+            left,
+            r.y + 38.0 + index as f32 * 12.0,
+            (right - left) * fraction,
+            4.2,
+            2.1,
+            palette.ink(0.58 - index as f32 * 0.08),
         );
     }
 }
 
 pub fn ghost_notes(ctx: &PreviewCtx) {
     let palette = ctx.palette;
-    let sheet = Rect::new(14.0, 10.0, 100.0, 42.0);
-    fill_round(
+    let left = 14.0;
+    let right = ctx.rect.w - 14.0;
+    text(
         ctx.dc,
-        sheet.x,
-        sheet.y,
-        sheet.w,
-        sheet.h,
+        ctx.dw,
+        "Notes",
+        left,
         9.0,
-        crate::notes_view::sheet_fill(palette),
+        80.0,
+        14.0,
+        8.5,
+        600,
+        palette.ink(0.48),
+        Align::Left,
     );
-    stroke_round(
+    line(
         ctx.dc,
-        sheet.x,
-        sheet.y,
-        sheet.w,
-        sheet.h,
-        9.0,
+        ctx.gfx,
+        left,
+        26.0,
+        right,
+        26.0,
         1.0,
-        crate::notes_view::sheet_border(palette),
+        palette.ink(0.10),
     );
-    for (index, fraction) in [0.68_f32, 0.46].into_iter().enumerate() {
+    for (index, fraction) in [0.70_f32, 0.48].into_iter().enumerate() {
         fill_round(
             ctx.dc,
-            sheet.x + 9.0,
-            sheet.y + 11.0 + index as f32 * 11.0,
-            (sheet.w - 18.0) * fraction,
-            3.6,
-            1.8,
-            palette.ink(0.50),
+            left,
+            34.0 + index as f32 * 11.0,
+            (right - left) * fraction,
+            3.8,
+            1.9,
+            palette.ink(0.52 - index as f32 * 0.08),
         );
     }
 }

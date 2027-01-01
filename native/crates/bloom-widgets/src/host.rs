@@ -29,7 +29,7 @@ use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+    GetKeyState, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, DispatchMessageW, GetCursorPos, GetForegroundWindow,
@@ -411,6 +411,38 @@ fn now_local() -> LocalTime {
     }
 }
 
+/// Reads Unicode text from the Windows clipboard for Ctrl+V in To-Do/Notes inline editors.
+fn read_clipboard_text() -> Option<String> {
+    use windows::Win32::Foundation::HGLOBAL;
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
+    };
+    use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+    use windows::Win32::System::Ole::CF_UNICODETEXT;
+    let format = CF_UNICODETEXT.0 as u32;
+    unsafe {
+        if IsClipboardFormatAvailable(format).is_err() || OpenClipboard(None).is_err() {
+            return None;
+        }
+        let result = (|| {
+            let handle = GetClipboardData(format).ok()?;
+            let hglobal = HGLOBAL(handle.0);
+            let ptr = GlobalLock(hglobal) as *const u16;
+            if ptr.is_null() {
+                return None;
+            }
+            let len = GlobalSize(hglobal) / 2;
+            let slice = std::slice::from_raw_parts(ptr, len);
+            let end = slice.iter().position(|unit| *unit == 0).unwrap_or(len);
+            let text = String::from_utf16_lossy(&slice[..end]);
+            let _ = GlobalUnlock(hglobal);
+            Some(text)
+        })();
+        let _ = CloseClipboard();
+        result
+    }
+}
+
 fn read_battery() -> BatteryInfo {
     let mut status = SYSTEM_POWER_STATUS::default();
     if unsafe { GetSystemPowerStatus(&mut status) }.is_err() {
@@ -561,6 +593,7 @@ pub(crate) struct Host {
     visualizer_target: [f32; 5],
     visualizer_velocity: [f32; 5],
     visualizer_at: Option<Instant>,
+    visualizer_last_paint: Option<Instant>,
     /// System output volume (`0.0..=1.0`, muted = 0) shown by the classic volume row.
     volume: f32,
     /// Interactive Now Playing hover/press/drag state.
@@ -1914,6 +1947,34 @@ impl Host {
         }
     }
 
+    /// Moves the caret to the clicked position for fields that support point-to-caret mapping.
+    fn reposition_text_caret(&mut self, x: f32, y: f32) -> Result<(), String> {
+        let Some(edit) = self.text_edit.as_ref() else {
+            return Ok(());
+        };
+        if edit.target != TextTarget::Notes {
+            return Ok(());
+        }
+        let Some(index) = self.view_index(&edit.widget_id) else {
+            return Ok(());
+        };
+        let view = &self.views[index];
+        let scale = self.display.scale;
+        let lx = (x - view.rect.x) / scale;
+        let ly = (y - view.rect.y) / scale;
+        let (dx, dy) = to_design_coords(view.size, lx, ly);
+        let id = view.id.clone();
+        let size = view.size;
+        let cursor = {
+            let text: String = edit.chars.iter().collect();
+            notes_view::caret_from_point(&self.gfx.dwrite, size, &text, dx, dy)
+        };
+        if let Some(edit) = self.text_edit.as_mut() {
+            edit.cursor = cursor;
+        }
+        self.repaint_view_by_id(&id)
+    }
+
     /// True when a host-client point lies inside the currently edited field (so clicking there
     /// during editing keeps the caret position instead of committing and reopening the editor).
     fn edit_click_inside(&self, x: f32, y: f32) -> bool {
@@ -2037,6 +2098,30 @@ impl Host {
     }
 
     fn handle_text_key(&mut self, vk: u32) -> Result<(), String> {
+        if vk == 0x56 && unsafe { GetKeyState(0x11) } < 0 {
+            let Some(text) = read_clipboard_text() else {
+                return Ok(());
+            };
+            {
+                let Some(edit) = self.text_edit.as_mut() else {
+                    return Ok(());
+                };
+                if edit.target == TextTarget::Notes {
+                    edit.insert_str(&text);
+                } else {
+                    let single_line: String = text
+                        .chars()
+                        .map(|ch| if ch == '\n' || ch == '\r' { ' ' } else { ch })
+                        .collect();
+                    edit.insert_str(&single_line);
+                }
+            }
+            if let Some(edit) = &self.text_edit {
+                let id = edit.widget_id.clone();
+                self.repaint_view_by_id(&id)?;
+            }
+            return Ok(());
+        }
         {
             let Some(edit) = self.text_edit.as_mut() else {
                 return Ok(());
@@ -2241,7 +2326,13 @@ impl Host {
             let (dx, dy) = to_design_coords(size, lx, ly);
             if notes_view::hit_notes(size, dx, dy) {
                 let state = NotesState::from_value(&self.views[index].state);
-                return self.begin_text_edit(&id, TextTarget::Notes, &state.text);
+                self.begin_text_edit(&id, TextTarget::Notes, &state.text)?;
+                let cursor =
+                    notes_view::caret_from_point(&self.gfx.dwrite, size, &state.text, dx, dy);
+                if let Some(edit) = self.text_edit.as_mut() {
+                    edit.cursor = cursor;
+                }
+                return self.repaint_view_by_id(&id);
             }
         }
         Ok(())
@@ -2675,7 +2766,7 @@ impl Host {
                 }
                 if self.text_edit.is_some() {
                     if self.edit_click_inside(fx, fy) {
-                        return Ok(());
+                        return self.reposition_text_caret(fx, fy);
                     }
                     self.finish_text_edit(true, false)?;
                 }
@@ -2867,6 +2958,14 @@ impl Host {
     /// Bloom's Framer spring (stiffness 600, damping 30, mass 0.5) so bars feel fluid rather than
     /// jumping with every audio frame.
     fn advance_visualizer(&mut self, target: [f32; 5]) -> Result<(), String> {
+        // The square player has no visualizer, so live audio frames must not repaint it.
+        let has_tile_eq = self
+            .views
+            .iter()
+            .any(|view| view.kind == WidgetKind::NowPlaying && view.size == WidgetSize::Tile);
+        if !has_tile_eq || !self.media.has_media || !self.media.playing {
+            return Ok(());
+        }
         let clamped = target.map(|value| {
             if value.is_finite() {
                 value.clamp(0.18, 1.0)
@@ -2900,9 +2999,16 @@ impl Host {
             .iter()
             .zip(self.visualizer.iter())
             .any(|(old, new)| (old - new).abs() > 0.0005);
-        if changed && self.media.has_media && self.media.playing {
+        // Cap visualizer repaints at ~30 fps even if the audio worker emits faster frames.
+        let due = self
+            .visualizer_last_paint
+            .is_none_or(|last| now.duration_since(last) >= Duration::from_millis(28));
+        if changed && due {
+            self.visualizer_last_paint = Some(now);
             for index in 0..self.views.len() {
-                if self.views[index].kind == WidgetKind::NowPlaying {
+                if self.views[index].kind == WidgetKind::NowPlaying
+                    && self.views[index].size == WidgetSize::Tile
+                {
                     let view = &self.views[index];
                     self.paint_view(view)?;
                 }
@@ -2957,6 +3063,7 @@ impl Host {
                         self.visualizer_target = [0.18; 5];
                         self.visualizer_velocity = [0.0; 5];
                         self.visualizer_at = None;
+                        self.visualizer_last_paint = None;
                     }
                     if !self.media.has_media {
                         self.reset_media_interaction();
@@ -3283,6 +3390,7 @@ fn run_inner(
         visualizer_target: [0.18; 5],
         visualizer_velocity: [0.0; 5],
         visualizer_at: None,
+        visualizer_last_paint: None,
         volume: 0.5,
         media_hover: None,
         media_pressed: None,
