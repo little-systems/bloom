@@ -1,8 +1,10 @@
 //! Native widget library painter and hit geometry.
 //!
 //! Styled like Bloom's Add App popup: a flat theme-coloured card (same background token as the
-//! widgets and dock) attached directly to the top of the dock, with rounded top corners and a
-//! square bottom edge that meets the dock. No backdrop blur or gradients.
+//! widgets and dock). When the dock is at least as wide as the panel it attaches directly to the
+//! dock with rounded top corners and a square bottom edge; when the dock is narrower the panel
+//! floats above it with all four corners rounded and a small gap, without shrinking its width. No
+//! backdrop blur or gradients.
 //!
 //! Items and previews are driven by [`crate::registry`] so new and future plugin widgets appear
 //! here automatically. Each preview is rendered by the widget's real painter with neutral sample
@@ -48,6 +50,8 @@ pub const GHOST_H: f32 = 88.0;
 const BOTTOM_PAD: f32 = 18.0;
 const DONE_W: f32 = 52.0;
 const DONE_H: f32 = 24.0;
+/// Gap above the dock when the panel is wider than the dock and floats as its own card.
+pub const FLOATING_DOCK_GAP_DIP: f32 = 8.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GalleryHit {
@@ -96,6 +100,13 @@ pub fn panel_size() -> (f32, f32) {
 
 fn library_size() -> (f32, f32) {
     panel_size()
+}
+
+/// True when the dock is narrower than the library panel. The panel then floats with rounded
+/// bottom corners and a small gap instead of ending in unattached square edges beyond the dock.
+/// `None` (dock width not reported, e.g. a standalone host) keeps the attached layout.
+pub fn overhangs_dock(dock_width_dip: Option<f32>) -> bool {
+    dock_width_dip.is_some_and(|dock| dock + 0.5 < panel_size().0)
 }
 
 pub fn card_rect(kind: WidgetKind) -> Rect {
@@ -311,33 +322,58 @@ pub fn paint_gallery(
     settings: &WidgetSettings,
     hovered: Option<WidgetKind>,
     done_hover: bool,
+    floating_over_dock: bool,
 ) {
     let palette = Palette::from_settings(settings);
     let (width, height) = library_size();
 
-    // Flat surface matching the widget cards and dock (no blur/gradient). The rounded rectangle
-    // extends below the painted layer so the bottom corners are clipped square where the panel
-    // meets the top of the dock, just like the Add App popup.
-    let overlay = PANEL_RADIUS;
-    fill_round(
-        dc,
-        0.0,
-        0.0,
-        width,
-        height + overlay,
-        PANEL_RADIUS,
-        palette.bg.fade(palette.opacity),
-    );
-    stroke_round(
-        dc,
-        0.0,
-        0.0,
-        width,
-        height + overlay,
-        PANEL_RADIUS,
-        1.0,
-        palette.border,
-    );
+    if floating_over_dock {
+        // The dock is narrower than the library: end as a floating card with all four corners
+        // rounded so the panel's bottom edge never sticks out past the dock with square corners.
+        fill_round(
+            dc,
+            0.0,
+            0.0,
+            width,
+            height,
+            PANEL_RADIUS,
+            palette.bg.fade(palette.opacity),
+        );
+        stroke_round(
+            dc,
+            0.0,
+            0.0,
+            width,
+            height,
+            PANEL_RADIUS,
+            1.0,
+            palette.border,
+        );
+    } else {
+        // Flat surface matching the widget cards and dock (no blur/gradient). The rounded
+        // rectangle extends below the painted layer so the bottom corners are clipped square
+        // where the panel meets the top of the dock, just like the Add App popup.
+        let overlay = PANEL_RADIUS;
+        fill_round(
+            dc,
+            0.0,
+            0.0,
+            width,
+            height + overlay,
+            PANEL_RADIUS,
+            palette.bg.fade(palette.opacity),
+        );
+        stroke_round(
+            dc,
+            0.0,
+            0.0,
+            width,
+            height + overlay,
+            PANEL_RADIUS,
+            1.0,
+            palette.border,
+        );
+    }
 
     text(
         dc,
@@ -503,6 +539,15 @@ mod tests {
             );
         }
         assert_eq!(hit_gallery(5.0, 40.0), GalleryHit::Panel);
+    }
+
+    #[test]
+    fn narrower_dock_floats_the_panel_without_shrinking_it() {
+        let (panel_width, _) = panel_size();
+        assert!(!overhangs_dock(None));
+        assert!(!overhangs_dock(Some(panel_width)));
+        assert!(overhangs_dock(Some(panel_width - 1.0)));
+        assert!(overhangs_dock(Some(0.0)));
     }
 
     #[test]

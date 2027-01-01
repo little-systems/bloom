@@ -20,13 +20,13 @@ use windows::Win32::UI::Shell::{
     SVGIO_ALLVIEW, SWC_DESKTOP, SWFO_NEEDDISPATCH,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FindWindowExW, FindWindowW, GetClassNameA, GetClassNameW, GetShellWindow,
-    GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowThreadProcessId,
-    IsIconic, IsWindow, IsWindowVisible, LoadCursorW, RegisterClassExW, SetWindowLongPtrW,
-    SetWindowPos, ShowWindow, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, GWL_EXSTYLE, GW_HWNDPREV,
-    HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, IDC_ARROW, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOOWNERZORDER, SWP_NOSIZE, SW_MINIMIZE, SW_RESTORE, WNDCLASSEXW, WNDPROC, WS_EX_APPWINDOW,
-    WS_EX_TOOLWINDOW,
+    EnumWindows, FindWindowExW, FindWindowW, GetClassNameA, GetClassNameW, GetForegroundWindow,
+    GetShellWindow, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW,
+    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, LoadCursorW, RegisterClassExW,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA,
+    GWL_EXSTYLE, GW_HWNDPREV, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, IDC_ARROW, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SW_MINIMIZE, SW_RESTORE, WNDCLASSEXW, WNDPROC,
+    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 
 use crate::geometry::{DisplayMetrics, Rect};
@@ -191,6 +191,31 @@ pub fn send_to_desktop(hwnd: HWND) {
             0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
         );
+    }
+}
+
+/// True when the foreground window is the desktop shell or another window owned by this process
+/// (dock, notch, overlay, or the widget host itself). The gallery panel should only stay raised
+/// above the shell band in that state; a normal app focused via Alt+Tab (or a capture tool) must
+/// cover the panel instead of having it float on top.
+pub fn foreground_is_desktop_or_own() -> bool {
+    unsafe {
+        let foreground = GetForegroundWindow();
+        if foreground.0.is_null() {
+            return true;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(foreground, Some(&mut pid));
+        if pid == std::process::id() {
+            return true;
+        }
+        let mut class = [0u16; 64];
+        let len = GetClassNameW(foreground, &mut class);
+        let class = String::from_utf16_lossy(&class[..len.max(0) as usize]);
+        matches!(
+            class.as_str(),
+            "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+        )
     }
 }
 

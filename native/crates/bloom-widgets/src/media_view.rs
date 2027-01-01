@@ -3,12 +3,13 @@
 
 use windows::core::Interface;
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U,
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED,
+    D2D1_FIGURE_END_CLOSED, D2D1_FILL_MODE_WINDING, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
-    ID2D1DeviceContext, ID2D1Geometry, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_OPTIONS_NONE,
-    D2D1_BITMAP_PROPERTIES1, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_LAYER_OPTIONS1_NONE,
-    D2D1_LAYER_PARAMETERS1, D2D1_ROUNDED_RECT,
+    ID2D1Brush, ID2D1DeviceContext, ID2D1Geometry, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+    D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1, D2D1_INTERPOLATION_MODE_LINEAR,
+    D2D1_LAYER_OPTIONS1_NONE, D2D1_LAYER_PARAMETERS1, D2D1_ROUNDED_RECT,
 };
 use windows::Win32::Graphics::DirectWrite::IDWriteFactory;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -18,8 +19,7 @@ use crate::gfx::Gfx;
 use crate::layout::WidgetSize;
 use crate::media::MediaData;
 use crate::paint::{
-    fill_circle, fill_round, fill_rounded_polygon, line, stroke_round, text, text_fade, text_width,
-    Align,
+    fill_round, fill_rounded_polygon, line, stroke_round, text, text_fade, text_width, Align,
 };
 use crate::photo::ImageFrame;
 use crate::settings::WidgetSettings;
@@ -309,51 +309,82 @@ unsafe fn draw_bitmap_in_rounded_box(
     dc.PopLayer();
 }
 
-/// SF Symbols `music.note` used by Bloom's classic album-art placeholder.
+/// SF Symbols `music.note` used by Bloom's classic album-art placeholder and widget previews.
+/// Traces the same outline as `src/icons/sf/music.note.svg` (viewBox 15.3711 × 25.5762) so the
+/// placeholder matches Bloom's music-note icon instead of an approximation.
 fn paint_music_note(
     dc: &ID2D1DeviceContext,
-    gfx: &Gfx,
     cx: f32,
     cy: f32,
     size: f32,
     color: crate::paint::Color,
 ) {
-    let s = size;
-    fill_circle(dc, cx - s * 0.18, cy + s * 0.34, s * 0.25, color);
-    fill_round(
-        dc,
-        cx + s * 0.02,
-        cy - s * 0.46,
-        s * 0.14,
-        s * 0.82,
-        s * 0.07,
-        color,
-    );
-    let flag = [
-        Vector2 {
-            X: cx + s * 0.16,
-            Y: cy - s * 0.46,
-        },
-        Vector2 {
-            X: cx + s * 0.52,
-            Y: cy - s * 0.26,
-        },
-        Vector2 {
-            X: cx + s * 0.52,
-            Y: cy + s * 0.06,
-        },
-        Vector2 {
-            X: cx + s * 0.16,
-            Y: cy - s * 0.14,
-        },
-    ];
-    fill_rounded_polygon(dc, gfx, &flag, color, s * 0.04);
+    const VIEW_W: f32 = 15.3711;
+    const VIEW_H: f32 = 25.5762;
+    if color.a <= 0.0 || size <= 0.0 {
+        return;
+    }
+    let scale = size / VIEW_H;
+    let origin_x = cx - VIEW_W * scale / 2.0;
+    let origin_y = cy - VIEW_H * scale / 2.0;
+    let point = |x: f32, y: f32| Vector2 {
+        X: origin_x + x * scale,
+        Y: origin_y + y * scale,
+    };
+    let cubic = |x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32| D2D1_BEZIER_SEGMENT {
+        point1: point(x1, y1),
+        point2: point(x2, y2),
+        point3: point(x, y),
+    };
+    unsafe {
+        let Ok(factory) = dc.GetFactory() else {
+            return;
+        };
+        let Ok(geometry) = factory.CreatePathGeometry() else {
+            return;
+        };
+        let Ok(sink) = geometry.Open() else {
+            return;
+        };
+        let Ok(brush) = dc.CreateSolidColorBrush(
+            &D2D1_COLOR_F {
+                r: color.r,
+                g: color.g,
+                b: color.b,
+                a: color.a,
+            },
+            None,
+        ) else {
+            return;
+        };
+        sink.SetFillMode(D2D1_FILL_MODE_WINDING);
+        sink.BeginFigure(point(15.0098, 6.2207), D2D1_FIGURE_BEGIN_FILLED);
+        sink.AddLine(point(15.0098, 1.5625));
+        sink.AddBezier(&cubic(
+            15.0098, 0.9375, 14.5117, 0.527344, 13.8965, 0.654297,
+        ));
+        sink.AddLine(point(7.58789, 2.03125));
+        sink.AddBezier(&cubic(6.8457, 2.1875, 6.44531, 2.59766, 6.44531, 3.25195));
+        sink.AddLine(point(6.47461, 17.1387));
+        sink.AddBezier(&cubic(6.5332, 17.793, 6.21094, 18.2324, 5.63477, 18.3496));
+        sink.AddLine(point(3.63281, 18.7695));
+        sink.AddBezier(&cubic(1.16211, 19.2773, 0.0, 20.5176, 0.0, 22.3926));
+        sink.AddBezier(&cubic(0.0, 24.2676, 1.43555, 25.5762, 3.48633, 25.5762));
+        sink.AddBezier(&cubic(5.3125, 25.5762, 8.00781, 24.248, 8.00781, 20.6445));
+        sink.AddLine(point(8.00781, 9.23828));
+        sink.AddBezier(&cubic(8.00781, 8.53516, 8.1543, 8.36914, 8.79883, 8.22266));
+        sink.AddLine(point(14.375, 7.00195));
+        sink.AddBezier(&cubic(14.7656, 6.91406, 15.0098, 6.62109, 15.0098, 6.2207));
+        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+        if sink.Close().is_ok() {
+            dc.FillGeometry(&geometry, &brush, None::<&ID2D1Brush>);
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn paint_album_box(
     dc: &ID2D1DeviceContext,
-    gfx: &Gfx,
     x: f32,
     y: f32,
     w: f32,
@@ -411,7 +442,6 @@ fn paint_album_box(
         let alpha = if active { 0.55 } else { 0.34 };
         paint_music_note(
             dc,
-            gfx,
             x + w / 2.0,
             y + h / 2.0,
             w.min(h) * 0.34,
@@ -667,7 +697,6 @@ pub fn paint_media(
         let e = &l.empty;
         paint_album_box(
             dc,
-            gfx,
             e.art.0,
             e.art.1,
             e.art.2,
@@ -718,7 +747,6 @@ pub fn paint_media(
     let (aw, ah) = (aw * art_scale, ah * art_scale);
     paint_album_box(
         dc,
-        gfx,
         art_cx - aw / 2.0,
         art_cy - ah / 2.0,
         aw,

@@ -50,10 +50,10 @@ use crate::battery_view::BatteryInfo;
 use crate::calendar::{move_month, next_minute_delay_ms, same_day, LocalTime};
 use crate::calendar_view::{self, CalAction, CalendarHit};
 use crate::desktop::{
-    desktop_above_anchor, enable_host_backdrop, hiword_y, is_capture_ui_present,
-    load_window_pointer, loword_x, minimize_windows_for_edit_mode, primary_display,
-    raise_for_gallery, register_class, restore_windows_after_edit_mode, send_to_desktop,
-    set_full_region, set_union_region, store_window_pointer,
+    desktop_above_anchor, enable_host_backdrop, foreground_is_desktop_or_own, hiword_y,
+    is_capture_ui_present, load_window_pointer, loword_x, minimize_windows_for_edit_mode,
+    primary_display, raise_for_gallery, register_class, restore_windows_after_edit_mode,
+    send_to_desktop, set_full_region, set_union_region, store_window_pointer,
 };
 use crate::devices::DeviceBattery;
 use crate::fonts;
@@ -545,6 +545,8 @@ struct GalleryState {
     /// True while a Snipping Tool capture is active: the panel is hidden and the host is demoted
     /// to the desktop layer so the capture overlay works and widgets can be captured cleanly.
     capture_hidden: bool,
+    /// True while the edit-mode host is currently raised above the always-on-top dock/notch band.
+    raised: bool,
     hovered: Option<WidgetKind>,
     close_hover: bool,
     drag: Option<GalleryDrag>,
@@ -573,6 +575,9 @@ pub(crate) struct Host {
     settings: WidgetSettings,
     /// True when Windows enabled host-backdrop brush access for the show window.
     backdrop_available: bool,
+    /// Dock bar width in DIPs reported by the shell, used to float the library panel when the
+    /// dock is narrower; `None` keeps the attached square-bottom layout.
+    dock_width_dip: Option<f32>,
     /// Screen-space desktop icon cells so widget slots never cover icons.
     icon_rects: Vec<Rect>,
     layout: WidgetLayout,
@@ -893,6 +898,10 @@ impl Host {
         self.shape_for(rect, WIDGET_RADIUS_DIP)
     }
 
+    fn gallery_floats(&self) -> bool {
+        gallery_view::overhangs_dock(self.dock_width_dip)
+    }
+
     fn gallery_panel_rect(&self) -> Rect {
         let (w_dip, h_dip) = gallery_view::panel_size();
         let scale = self.display.scale;
@@ -901,7 +910,11 @@ impl Host {
         let screen_left = self.display.origin_x as f32;
         let screen_bottom = (self.display.origin_y + self.display.height) as f32;
         let dock_top = screen_bottom - GALLERY_DOCK_HEIGHT_DIP * scale;
-        let bottom = dock_top + GALLERY_DOCK_OVERLAP_DIP * scale;
+        let bottom = if self.gallery_floats() {
+            dock_top - gallery_view::FLOATING_DOCK_GAP_DIP * scale
+        } else {
+            dock_top + GALLERY_DOCK_OVERLAP_DIP * scale
+        };
         Rect::new(
             (screen_left + (self.display.width as f32 - w) / 2.0).round(),
             (bottom - h).round(),
@@ -1034,8 +1047,18 @@ impl Host {
         let close_hover = self.gallery.close_hover;
         let gfx = &self.gfx;
         let (w, h) = gallery_view::panel_size();
+        let floating = self.gallery_floats();
         err(self.gallery.content.paint(w, h, scale, |dc| {
-            gallery_view::paint_gallery(dc, &gfx.dwrite, gfx, &now, settings, hovered, close_hover)
+            gallery_view::paint_gallery(
+                dc,
+                &gfx.dwrite,
+                gfx,
+                &now,
+                settings,
+                hovered,
+                close_hover,
+                floating,
+            )
         }))
     }
 
@@ -1506,6 +1529,7 @@ impl Host {
         set_full_region(self.input, self.display.width, self.display.height);
         raise_for_gallery(self.show);
         raise_for_gallery(self.input);
+        self.gallery.raised = true;
         unsafe {
             let _ = UpdateWindow(self.input);
             // The Tauri dock/notch stay always-on-top and can re-raise themselves; keep the edit
@@ -1520,7 +1544,8 @@ impl Host {
 
     /// While a Snipping Tool capture is open, hide the library panel and demote the host to the
     /// desktop layer so the capture overlay appears above the widgets and can be used; restore the
-    /// raised edit-mode host as soon as the capture UI goes away.
+    /// panel as soon as the capture UI goes away, only raising it again when the desktop is
+    /// foreground.
     fn refresh_gallery_capture_state(&mut self) -> Result<(), String> {
         if !self.gallery.open {
             return Ok(());
@@ -1557,6 +1582,7 @@ impl Host {
                 .map_err(|e| e.to_string())?;
             send_to_desktop(self.show);
             send_to_desktop(self.input);
+            self.gallery.raised = false;
         } else {
             self.gallery.capture_hidden = false;
             self.position_gallery_layer()?;
@@ -1572,13 +1598,36 @@ impl Host {
                 .SetIsVisible(true)
                 .map_err(|e| e.to_string())?;
             self.raise_gallery_layers()?;
-            raise_for_gallery(self.show);
-            raise_for_gallery(self.input);
+            // Restore on the desktop layer first. The panel only rises back above the shell band
+            // when the desktop (or Bloom itself) owns the foreground; if a capture tool or another
+            // app is focused after the screenshot, that app must cover the panel instead.
+            self.sync_gallery_z_order();
             unsafe {
                 let _ = UpdateWindow(self.input);
             }
         }
         Ok(())
+    }
+
+    /// Keeps the edit-mode host above the always-on-top dock/notch band only while the desktop or
+    /// Bloom itself is foreground. When another app (or capture UI) takes focus, the host drops to
+    /// the desktop layer so the focused window covers the library instead of the library sticking
+    /// over it after Alt+Tab or a screenshot.
+    fn sync_gallery_z_order(&mut self) {
+        if !self.gallery.open {
+            return;
+        }
+        if self.gallery.capture_hidden || !foreground_is_desktop_or_own() {
+            if self.gallery.raised {
+                send_to_desktop(self.show);
+                send_to_desktop(self.input);
+                self.gallery.raised = false;
+            }
+            return;
+        }
+        raise_for_gallery(self.show);
+        raise_for_gallery(self.input);
+        self.gallery.raised = true;
     }
 
     fn close_gallery(&mut self) -> Result<(), String> {
@@ -1597,6 +1646,7 @@ impl Host {
         let _ = self.gallery.content.visual.SetIsVisible(false);
         self.gallery.open = false;
         self.gallery.capture_hidden = false;
+        self.gallery.raised = false;
         self.gallery_press = None;
         self.reset_media_interaction();
         self.set_cursor_mode(0);
@@ -2677,16 +2727,14 @@ impl Host {
             InputEvent::KeepGalleryTop => {
                 if self.gallery.open {
                     self.refresh_gallery_capture_state()?;
-                    if !self.gallery.capture_hidden {
-                        raise_for_gallery(self.show);
-                        raise_for_gallery(self.input);
-                    }
+                    self.sync_gallery_z_order();
                 }
                 Ok(())
             }
             InputEvent::Reassert { followups } => {
                 if self.gallery.open {
                     self.refresh_gallery_capture_state()?;
+                    self.sync_gallery_z_order();
                 } else {
                     send_to_desktop(self.show);
                     send_to_desktop(self.input);
@@ -2958,13 +3006,7 @@ impl Host {
             if let Some(drag) = &self.gallery.drag {
                 self.paint_ghost(drag.kind)?;
             }
-            if self.gallery.capture_hidden {
-                send_to_desktop(self.show);
-                send_to_desktop(self.input);
-            } else {
-                raise_for_gallery(self.show);
-                raise_for_gallery(self.input);
-            }
+            self.sync_gallery_z_order();
         } else {
             send_to_desktop(self.show);
             send_to_desktop(self.input);
@@ -3085,6 +3127,26 @@ impl Host {
             }
             Command::SetSettings(settings) => {
                 self.apply_settings(settings)?;
+                Ok(false)
+            }
+            Command::SetDockWidth(width) => {
+                let width = if width.is_finite() {
+                    width.max(0.0)
+                } else {
+                    0.0
+                };
+                if self.dock_width_dip != Some(width) {
+                    self.dock_width_dip = Some(width);
+                    if self.gallery.open {
+                        self.gallery.panel_rect = self.gallery_panel_rect();
+                        self.paint_gallery()?;
+                        self.position_gallery_layer()?;
+                        if !self.gallery.capture_hidden {
+                            self.raise_gallery_layers()?;
+                        }
+                        self.refresh_region();
+                    }
+                }
                 Ok(false)
             }
             Command::SetMedia(media) => {
@@ -3388,6 +3450,7 @@ fn run_inner(
         shared: shared.clone(),
         settings,
         backdrop_available,
+        dock_width_dip: None,
         icon_rects: Vec::new(),
         layout: config.layout.clone(),
         views: Vec::new(),
@@ -3396,6 +3459,7 @@ fn run_inner(
             ghost,
             open: false,
             capture_hidden: false,
+            raised: false,
             hovered: None,
             close_hover: false,
             drag: None,

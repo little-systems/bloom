@@ -206,12 +206,17 @@ pub async fn update_dock_rect(
 ) {
     let label = window.label().to_string();
     let changed = store_webview_scale(&label, scale);
+    let width = rect.width.max(0) as f32;
     update_window_state(&label, |state| {
         state.dock_rect = Some(rect);
         if let Some(rect) = overlap_rect {
             state.dock_overlap_rect = Some(rect);
         }
     });
+    // Keep the edit-mode library's dock attachment in step if the dock width changes while open.
+    if crate::widgets::widgets_status_impl().gallery_open {
+        crate::widgets::set_dock_width(width);
+    }
     if changed {
         crate::monitors::notify_webview_scale_changed(&app, &label);
     }

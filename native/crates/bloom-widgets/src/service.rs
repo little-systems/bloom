@@ -46,6 +46,9 @@ pub enum Command {
     SetLayout(WidgetLayout),
     /// Apply theme and clock/calendar/weather settings.
     SetSettings(WidgetSettings),
+    /// Width of the host shell's dock bar in DIPs. The library panel floats with rounded bottom
+    /// corners when the dock is narrower than the panel; zero means there is no dock.
+    SetDockWidth(f32),
     /// Update the Now Playing snapshot from the shell's media worker.
     SetMedia(MediaData),
     /// Update the five live visualizer bands (`0.18..=1.0`) from the shell's audio worker.

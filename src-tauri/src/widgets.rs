@@ -730,6 +730,28 @@ pub fn widgets_status() -> WidgetsStatus {
     widgets_status_impl()
 }
 
+/// Dock bar width in DIPs for the display whose dock is active, or zero when the dock is off.
+fn active_dock_width_dip(app: &AppHandle) -> Option<f32> {
+    if !crate::utils::dock_enabled() {
+        return Some(0.0);
+    }
+    let label = crate::monitors::active_dock_label(app)?;
+    crate::state::window_state(&label)
+        .dock_rect
+        .map(|rect| rect.width.max(0) as f32)
+}
+
+/// Tells the widget host how wide the dock bar is so the library panel floats with rounded
+/// bottom corners instead of overhanging a narrower dock with square edges.
+pub fn set_dock_width(width_dip: f32) {
+    let width = if width_dip.is_finite() {
+        width_dip.max(0.0)
+    } else {
+        0.0
+    };
+    let _ = with_host(|handle| handle.send(bloom_widgets::Command::SetDockWidth(width)));
+}
+
 /// Shows the desktop and opens the native widget library (desktop edit mode). Enables desktop
 /// widgets first when they were off, so the Settings button and dock menu entry always work.
 #[tauri::command]
@@ -743,6 +765,9 @@ pub fn widgets_open_gallery(app: AppHandle) -> Result<(), String> {
         // The settings-changed listener normally starts the host synchronously; call sync again so
         // this command does not depend on listener delivery order.
         sync_from_settings(&app);
+    }
+    if let Some(width) = active_dock_width_dip(&app) {
+        set_dock_width(width);
     }
     with_host(|handle| handle.send(bloom_widgets::Command::OpenGallery))
 }
