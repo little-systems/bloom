@@ -21,6 +21,22 @@ use windows::Win32::System::WinRT::Composition::*;
 use windows::UI::Composition::*;
 use windows_numerics::{Matrix3x2, Vector2};
 
+use crate::settings::BlurStyle;
+
+struct BackdropCache {
+    ready: Cell<bool>,
+    brush: RefCell<Option<CompositionBrush>>,
+}
+
+impl BackdropCache {
+    fn new() -> Self {
+        Self {
+            ready: Cell::new(false),
+            brush: RefCell::new(None),
+        }
+    }
+}
+
 pub struct Gfx {
     pub compositor: Compositor,
     pub dwrite: IDWriteFactory,
@@ -28,8 +44,8 @@ pub struct Gfx {
     _device: ID2D1Device,
     _d3d: ID3D11Device,
     surfaces: CompositionGraphicsDevice,
-    backdrop_ready: Cell<bool>,
-    backdrop_brush: RefCell<Option<CompositionBrush>>,
+    backdrop_frosted: BackdropCache,
+    backdrop_liquid: BackdropCache,
 }
 
 /// WARP keeps painting on the CPU and avoids pulling in a hardware D2D driver device; the system
@@ -88,20 +104,28 @@ impl Gfx {
                 _device: device,
                 _d3d: d3d,
                 surfaces,
-                backdrop_ready: Cell::new(false),
-                backdrop_brush: RefCell::new(None),
+                backdrop_frosted: BackdropCache::new(),
+                backdrop_liquid: BackdropCache::new(),
             }))
         }
     }
 
-    /// Lazily creates the shared host-backdrop blur brush used by blurred widget cards.
-    /// Returns `None` on systems where host backdrop or composition effects are unavailable.
-    pub fn backdrop_brush(&self) -> Option<CompositionBrush> {
-        if !self.backdrop_ready.replace(true) {
-            let brush = crate::backdrop::host_backdrop_blur(&self.compositor, 24.0).ok();
-            *self.backdrop_brush.borrow_mut() = brush;
+    /// Lazily creates the shared host-backdrop brush for a glass style. Returns `None` when glass
+    /// is off or the system cannot provide host backdrop/composition effects.
+    pub fn backdrop_brush(&self, style: BlurStyle) -> Option<CompositionBrush> {
+        let (cache, sigma, saturation) = match style {
+            BlurStyle::Off => return None,
+            BlurStyle::Frosted => (&self.backdrop_frosted, 24.0, None),
+            // Liquid glass: stronger blur plus saturation so wallpaper colors stay vivid through
+            // the much thinner theme tint.
+            BlurStyle::Liquid => (&self.backdrop_liquid, 28.0, Some(1.55)),
+        };
+        if !cache.ready.replace(true) {
+            let brush =
+                crate::backdrop::host_backdrop_blur(&self.compositor, sigma, saturation).ok();
+            *cache.brush.borrow_mut() = brush;
         }
-        self.backdrop_brush.borrow().clone()
+        cache.brush.borrow().clone()
     }
 
     pub fn layer(self: &Rc<Self>) -> Result<Layer> {

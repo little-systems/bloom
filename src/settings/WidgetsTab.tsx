@@ -19,6 +19,7 @@ import {
 import { t, useTranslation } from "../i18n";
 import { listen } from "../tauriEvent";
 import { SettingRow } from "./SettingRow";
+import { SettingsSelect } from "./SettingsSelect";
 
 type WidgetSize = "square" | "tile";
 
@@ -46,8 +47,8 @@ interface WidgetsStatus {
 interface WidgetsTabProps {
 	widgetsEnabled: boolean;
 	toggleWidgets: () => void;
-	blurEnabled: boolean;
-	toggleBlur: () => void;
+	blurStyle: string;
+	onBlurStyleChange: (value: string) => void;
 }
 
 const WIDGET_META: Record<string, { icon: LucideIcon; labelKey: string }> = {
@@ -64,8 +65,8 @@ const WIDGET_META: Record<string, { icon: LucideIcon; labelKey: string }> = {
 export function WidgetsTab({
 	widgetsEnabled,
 	toggleWidgets,
-	blurEnabled,
-	toggleBlur
+	blurStyle,
+	onBlurStyleChange
 }: WidgetsTabProps) {
 	useTranslation();
 	const [error, setError] = useState("");
@@ -161,10 +162,16 @@ export function WidgetsTab({
 					desc={t("settings.desktopWidgets.blurDesc")}
 					divider={false}
 				>
-					<label className="toggle-switch">
-						<input type="checkbox" checked={blurEnabled} onChange={toggleBlur} />
-						<span className="slider"></span>
-					</label>
+					<SettingsSelect
+						value={blurStyle}
+						ariaLabel={t("settings.desktopWidgets.blur")}
+						options={[
+							{ value: "off", label: t("settings.desktopWidgets.blurOff") },
+							{ value: "frosted", label: t("settings.desktopWidgets.blurFrosted") },
+							{ value: "liquid", label: t("settings.desktopWidgets.blurLiquid") }
+						]}
+						onChange={onBlurStyleChange}
+					/>
 				</SettingRow>
 			</div>
 			{widgetsEnabled && widgets.length > 0 && (

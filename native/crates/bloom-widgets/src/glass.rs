@@ -14,6 +14,7 @@ use windows_numerics::Vector2;
 
 use crate::gfx::Gfx;
 use crate::motion::{Animated, Spring};
+use crate::settings::BlurStyle;
 use crate::theme::Palette;
 
 /// Card rectangle in host-window physical pixels. `r` is the corner radius.
@@ -55,9 +56,11 @@ pub struct Glass {
     gfx: Rc<Gfx>,
     pub root: ContainerVisual,
     props: CompositionPropertySet,
-    /// Host-backdrop blur layer behind the tint fill (hidden unless widget blur is on).
+    /// Host-backdrop blur layer behind the tint fill (hidden unless widget glass is on).
     backdrop: Option<SpriteVisual>,
     fill: SpriteVisual,
+    /// Diagonal specular highlight shown only for liquid glass.
+    sheen: SpriteVisual,
     rim_shape: CompositionSpriteShape,
     rim: ShapeVisual,
     body: ContainerVisual,
@@ -91,17 +94,15 @@ impl Glass {
         })?;
         body.SetClip(&c.CreateGeometricClipWithGeometry(&clip)?)?;
 
-        // Optional host-backdrop blur layer, clipped by the same rounded body geometry.
-        let backdrop = if let Some(brush) = gfx.backdrop_brush() {
+        // Host-backdrop layer clipped by the same rounded body geometry; its brush is assigned by
+        // `apply_theme` depending on the selected glass style.
+        let backdrop = {
             let visual = c.CreateSpriteVisual()?;
             visual.StartAnimation(h!("Offset"), &expr(h!("Vector3(g.x, g.y, 0)"))?)?;
             visual.StartAnimation(h!("Size"), &expr(h!("Vector2(g.w, g.h)"))?)?;
-            visual.SetBrush(&brush)?;
             visual.SetOpacity(0.0)?;
             body.Children()?.InsertAtBottom(&visual)?;
             Some(visual)
-        } else {
-            None
         };
 
         // One flat surface fill; alpha comes from the theme brush colour itself.
@@ -109,6 +110,27 @@ impl Glass {
         fill.StartAnimation(h!("Offset"), &expr(h!("Vector3(g.x, g.y, 0)"))?)?;
         fill.StartAnimation(h!("Size"), &expr(h!("Vector2(g.w, g.h)"))?)?;
         body.Children()?.InsertAtTop(&fill)?;
+
+        // Diagonal specular sheen between the tint fill and the widget content: gives liquid glass
+        // its bright top-left reflection without washing out text.
+        let sheen = c.CreateSpriteVisual()?;
+        sheen.StartAnimation(h!("Offset"), &expr(h!("Vector3(g.x, g.y, 0)"))?)?;
+        sheen.StartAnimation(h!("Size"), &expr(h!("Vector2(g.w, g.h)"))?)?;
+        let sheen_brush = c.CreateLinearGradientBrush()?;
+        sheen_brush.SetMappingMode(CompositionMappingMode::Relative)?;
+        sheen_brush.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+        sheen_brush.SetEndPoint(Vector2 { X: 0.78, Y: 1.0 })?;
+        let stops = sheen_brush.ColorStops()?;
+        for (offset, alpha) in [(0.0_f32, 0.34_f32), (0.28, 0.08), (0.58, 0.0), (1.0, 0.05)] {
+            stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(
+                offset,
+                ui_color(1.0, 1.0, 1.0, alpha),
+            )?)?;
+        }
+        let sheen_brush: CompositionBrush = sheen_brush.cast()?;
+        sheen.SetBrush(&sheen_brush)?;
+        sheen.SetOpacity(0.0)?;
+        body.Children()?.InsertAbove(&sheen, &fill)?;
 
         // 1px border inside the shape, matching Bloom's --bloom-border.
         let rim = c.CreateShapeVisual()?;
@@ -141,6 +163,7 @@ impl Glass {
             props,
             backdrop,
             fill,
+            sheen,
             rim_shape,
             rim: rim.clone(),
             body,
@@ -159,18 +182,28 @@ impl Glass {
         self.rim.SetSize(size)
     }
 
-    /// Applies the flat Bloom surface fill, opacity and border. When `blur` is on and the host
-    /// backdrop brush is available, the backdrop layer is shown and the tint fill gets thinner.
-    pub fn apply_theme(&self, palette: &Palette, blur: bool) -> Result<()> {
+    /// Applies the Bloom surface fill, opacity, border and glass style. Falls back to the flat
+    /// surface whenever the requested host-backdrop brush is unavailable.
+    pub fn apply_theme(&self, palette: &Palette, style: BlurStyle) -> Result<()> {
         let c = &self.gfx.compositor;
-        let blur_on = blur && self.backdrop.is_some();
-        if let Some(backdrop) = &self.backdrop {
-            backdrop.SetOpacity(if blur_on { 1.0 } else { 0.0 })?;
-        }
-        let fill_alpha = if blur_on {
-            (palette.opacity * 0.55).clamp(0.18, 0.62)
+        let brush = self.gfx.backdrop_brush(style);
+        let active = if brush.is_some() {
+            style
         } else {
-            palette.opacity
+            BlurStyle::Off
+        };
+        if let Some(backdrop) = &self.backdrop {
+            if let Some(brush) = &brush {
+                backdrop.SetBrush(brush)?;
+            }
+            backdrop.SetOpacity(if active == BlurStyle::Off { 0.0 } else { 1.0 })?;
+        }
+        let fill_alpha = match active {
+            BlurStyle::Off => palette.opacity,
+            BlurStyle::Frosted => (palette.opacity * 0.55).clamp(0.18, 0.62),
+            // Liquid glass keeps the backdrop clear and colorful; the sheen and bright rim carry
+            // the glass read instead of a heavy gray tint.
+            BlurStyle::Liquid => (palette.opacity * 0.18).clamp(0.05, 0.24),
         };
         self.fill.SetBrush(&c.CreateColorBrushWithColor(ui_color(
             palette.bg.r,
@@ -178,14 +211,19 @@ impl Glass {
             palette.bg.b,
             fill_alpha,
         ))?)?;
-        let border = if blur_on {
-            palette.text.fade((palette.border.a + 0.05).min(0.24))
-        } else {
-            palette.border
+        let border = match active {
+            BlurStyle::Off => palette.border,
+            BlurStyle::Frosted => palette.text.fade((palette.border.a + 0.05).min(0.24)),
+            BlurStyle::Liquid => palette.text.fade(if palette.dark { 0.30 } else { 0.18 }),
         };
         self.rim_shape.SetStrokeBrush(
             &c.CreateColorBrushWithColor(ui_color(border.r, border.g, border.b, border.a))?,
         )?;
+        self.sheen.SetOpacity(if active == BlurStyle::Liquid {
+            1.0
+        } else {
+            0.0
+        })?;
         Ok(())
     }
 

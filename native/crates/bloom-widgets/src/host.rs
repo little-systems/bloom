@@ -74,7 +74,7 @@ use crate::notes_view::{self, NotesState};
 use crate::photo::{self, ImageFrame};
 use crate::registry::{self, WidgetPaintCtx};
 use crate::service::{Command, StartConfig, WidgetEvent};
-use crate::settings::WidgetSettings;
+use crate::settings::{BlurStyle, WidgetSettings};
 use crate::text_edit::{TextEdit, TextTarget};
 use crate::theme::Palette;
 use crate::todo_view::{self, TodoHit, TodoState};
@@ -871,8 +871,12 @@ impl Host {
         Palette::from_settings(&self.settings)
     }
 
-    fn blur_active(&self) -> bool {
-        self.settings.blur && self.backdrop_available
+    fn backdrop_style(&self) -> BlurStyle {
+        if self.backdrop_available {
+            self.settings.blur_style
+        } else {
+            BlurStyle::Off
+        }
     }
 
     fn refresh_desktop_icons(&mut self) {
@@ -894,7 +898,7 @@ impl Host {
     }
 
     fn gallery_panel_rect(&self) -> Rect {
-        let (w_dip, h_dip) = gallery_view::panel_size(registry::all().len());
+        let (w_dip, h_dip) = gallery_view::panel_size();
         let scale = self.display.scale;
         let w = w_dip * scale;
         let h = h_dip * scale;
@@ -1033,7 +1037,7 @@ impl Host {
         let hovered = self.gallery.hovered;
         let close_hover = self.gallery.close_hover;
         let gfx = &self.gfx;
-        let (w, h) = gallery_view::panel_size(registry::all().len());
+        let (w, h) = gallery_view::panel_size();
         err(self.gallery.content.paint(w, h, scale, |dc| {
             gallery_view::paint_gallery(dc, &gfx.dwrite, gfx, &now, settings, hovered, close_hover)
         }))
@@ -1064,7 +1068,7 @@ impl Host {
     fn create_view(&self, instance: &WidgetInstance) -> Result<WidgetView, String> {
         let palette = self.palette();
         let glass = err(Glass::new(&self.gfx, self.overlay_size()))?;
-        err(glass.apply_theme(&palette, self.blur_active()))?;
+        err(glass.apply_theme(&palette, self.backdrop_style()))?;
         let content = err(self.gfx.layer())?;
         err(glass.attach_content(&err(content.visual.cast::<Visual>())?))?;
         Ok(WidgetView {
@@ -1265,7 +1269,7 @@ impl Host {
             }
             refresh_view_photo(&mut view, &instance.photo);
             view.glass
-                .apply_theme(&self.palette(), self.blur_active())
+                .apply_theme(&self.palette(), self.backdrop_style())
                 .map_err(|e| e.to_string())?;
             let shape = self.widget_shape(rect);
             err(view.glass.move_to(shape, [None; 5]))
@@ -3464,7 +3468,9 @@ fn run_inner(
     // DWMWA_USE_HOSTBACKDROPBRUSH after the HWND has been shown.
     host.backdrop_available = enable_host_backdrop(show);
     for view in &host.views {
-        let _ = view.glass.apply_theme(&host.palette(), host.blur_active());
+        let _ = view
+            .glass
+            .apply_theme(&host.palette(), host.backdrop_style());
     }
     for (index, view) in host.views.iter().enumerate() {
         if view

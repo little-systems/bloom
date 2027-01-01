@@ -26,6 +26,30 @@ impl ThemeMode {
     }
 }
 
+/// Glass treatment behind widget cards (`bloom-widgets-blur`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BlurStyle {
+    #[default]
+    Off,
+    /// Soft frosted backdrop with a moderate theme tint.
+    Frosted,
+    /// Clearer, color-boosted backdrop with a diagonal specular sheen and brighter rim.
+    Liquid,
+}
+
+impl BlurStyle {
+    pub fn from_setting(value: Option<&str>) -> Self {
+        match value
+            .map(|text| text.trim().to_ascii_lowercase())
+            .as_deref()
+        {
+            Some("liquid" | "liquid-glass" | "liquidglass") => BlurStyle::Liquid,
+            Some("true" | "on" | "frosted" | "blur") => BlurStyle::Frosted,
+            _ => BlurStyle::Off,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct WeatherData {
     /// Cached temperature in the user's chosen unit (`bloom-weather-cached-temp`).
@@ -54,8 +78,8 @@ pub struct WidgetSettings {
     pub brightness: f32,
     /// Cached weather data written by Bloom's weather hook.
     pub weather: WeatherData,
-    /// `bloom-widgets-blur` (default off): frosted host-backdrop blur behind widget cards.
-    pub blur: bool,
+    /// `bloom-widgets-blur` (default off): host-backdrop glass treatment behind widget cards.
+    pub blur_style: BlurStyle,
 }
 
 impl Default for WidgetSettings {
@@ -69,7 +93,7 @@ impl Default for WidgetSettings {
             saturation: 0.5,
             brightness: 0.15,
             weather: WeatherData::default(),
-            blur: false,
+            blur_style: BlurStyle::Off,
         }
     }
 }
@@ -114,7 +138,7 @@ impl WidgetSettings {
             saturation: parse_unit(get("bloom-theme-saturation"), default.saturation),
             brightness: parse_unit(get("bloom-theme-brightness"), default.brightness),
             weather,
-            blur: get("bloom-widgets-blur").as_deref() == Some("true"),
+            blur_style: BlurStyle::from_setting(get("bloom-widgets-blur").as_deref()),
         }
     }
 }
@@ -164,15 +188,19 @@ mod tests {
         assert!((settings.opacity - 0.8).abs() < 0.001);
         assert!((settings.saturation - 0.5).abs() < 0.001);
         assert!((settings.brightness - 0.15).abs() < 0.001);
-        assert!(!settings.blur);
+        assert_eq!(settings.blur_style, BlurStyle::Off);
     }
 
     #[test]
-    fn reads_widget_blur_setting() {
-        let settings = settings_from_pairs(&[("bloom-widgets-blur", "true")]);
-        assert!(settings.blur);
+    fn reads_widget_glass_setting() {
+        let frosted = settings_from_pairs(&[("bloom-widgets-blur", "true")]);
+        assert_eq!(frosted.blur_style, BlurStyle::Frosted);
+        let named = settings_from_pairs(&[("bloom-widgets-blur", "frosted")]);
+        assert_eq!(named.blur_style, BlurStyle::Frosted);
+        let liquid = settings_from_pairs(&[("bloom-widgets-blur", "liquid")]);
+        assert_eq!(liquid.blur_style, BlurStyle::Liquid);
         let off = settings_from_pairs(&[("bloom-widgets-blur", "false")]);
-        assert!(!off.blur);
+        assert_eq!(off.blur_style, BlurStyle::Off);
     }
 
     #[test]

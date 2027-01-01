@@ -32,17 +32,20 @@ use crate::registry::{self, PreviewCtx, WidgetPaintCtx};
 use crate::settings::{WeatherData, WidgetSettings};
 use crate::theme::Palette;
 
-pub const COLUMNS: usize = 4;
-pub const PAD: f32 = 18.0;
-pub const CARD_W: f32 = 152.0;
+/// Five square-preview columns; a tile widget spans two columns so it stays the same preview
+/// height as a square widget (masonry-style library grid).
+pub const COLUMNS: usize = 5;
+pub const PAD: f32 = 20.0;
+/// One column width; a square preview fills it at `PREVIEW_H` tall.
+pub const COL_W: f32 = 120.0;
+pub const PREVIEW_H: f32 = 120.0;
 pub const CARD_H: f32 = 142.0;
-pub const CARD_GAP: f32 = 12.0;
+pub const CARD_GAP: f32 = 16.0;
 pub const CARD_Y: f32 = 54.0;
-const PREVIEW_H: f32 = 120.0;
 pub const PANEL_RADIUS: f32 = 18.0;
 pub const GHOST_W: f32 = 132.0;
 pub const GHOST_H: f32 = 88.0;
-const BOTTOM_PAD: f32 = 16.0;
+const BOTTOM_PAD: f32 = 18.0;
 const DONE_W: f32 = 52.0;
 const DONE_H: f32 = 24.0;
 
@@ -54,32 +57,53 @@ pub enum GalleryHit {
     Outside,
 }
 
-/// Panel size in DIPs for `count` widget cards; grows by rows as widgets are added.
-pub fn panel_size(count: usize) -> (f32, f32) {
-    let rows = count.div_ceil(COLUMNS).max(1);
-    let width = PAD * 2.0 + COLUMNS as f32 * CARD_W + (COLUMNS.saturating_sub(1)) as f32 * CARD_GAP;
-    let height =
-        CARD_Y + rows as f32 * CARD_H + (rows.saturating_sub(1)) as f32 * CARD_GAP + BOTTOM_PAD;
-    (width, height)
+/// Places every registered widget left-to-right on full rows. Square widgets take one column;
+/// tiles take two columns plus the inter-column gap, keeping every preview the same height while
+/// tiles stay true to their wide desktop footprint.
+fn item_layout() -> Vec<(WidgetKind, Rect)> {
+    let mut items = Vec::with_capacity(registry::all().len());
+    let mut col = 0usize;
+    let mut row = 0usize;
+    for descriptor in registry::all() {
+        let span = if descriptor.default_size == WidgetSize::Tile {
+            2
+        } else {
+            1
+        };
+        if col + span > COLUMNS {
+            col = 0;
+            row += 1;
+        }
+        let x = PAD + col as f32 * (COL_W + CARD_GAP);
+        let y = CARD_Y + row as f32 * (CARD_H + CARD_GAP);
+        let w = span as f32 * COL_W + (span.saturating_sub(1)) as f32 * CARD_GAP;
+        items.push((descriptor.kind, Rect::new(x, y, w, CARD_H)));
+        col += span;
+    }
+    items
+}
+
+/// Panel size in DIPs for the current registry; height follows the packed rows.
+pub fn panel_size() -> (f32, f32) {
+    let items = item_layout();
+    let bottom = items
+        .iter()
+        .map(|(_, rect)| rect.bottom())
+        .fold(CARD_Y + CARD_H, f32::max);
+    let width = PAD * 2.0 + COLUMNS as f32 * COL_W + (COLUMNS.saturating_sub(1)) as f32 * CARD_GAP;
+    (width, bottom + BOTTOM_PAD)
 }
 
 fn library_size() -> (f32, f32) {
-    panel_size(registry::all().len())
+    panel_size()
 }
 
 pub fn card_rect(kind: WidgetKind) -> Rect {
-    let index = registry::all()
-        .iter()
-        .position(|descriptor| descriptor.kind == kind)
-        .unwrap_or(0);
-    let col = (index % COLUMNS) as f32;
-    let row = (index / COLUMNS) as f32;
-    Rect::new(
-        PAD + col * (CARD_W + CARD_GAP),
-        CARD_Y + row * (CARD_H + CARD_GAP),
-        CARD_W,
-        CARD_H,
-    )
+    item_layout()
+        .into_iter()
+        .find(|(candidate, _)| *candidate == kind)
+        .map(|(_, rect)| rect)
+        .unwrap_or_default()
 }
 
 fn done_rect() -> Rect {
@@ -164,8 +188,9 @@ fn paint_widget_thumbnail(ctx: &PreviewCtx, kind: WidgetKind) {
         (ctx.rect.x + 14.0, 8.0, ctx.rect.w - 28.0, 46.0)
     } else {
         let r = ctx.rect;
-        // Preview fills the item above the caption; the thumbnail itself is the main visual.
-        (r.x + 2.0, r.y + 2.0, r.w - 4.0, PREVIEW_H)
+        // Preview fills the item above the caption: square items are COL_W×PREVIEW_H, tiles span
+        // two columns and fit their 344×164 ratio within the same height.
+        (r.x, r.y, r.w, PREVIEW_H)
     };
     let scale = (avail_w / dip_w).min(avail_h / dip_h);
     let pw = dip_w * scale;
@@ -397,7 +422,7 @@ pub fn paint_gallery(
             dw,
             descriptor.name,
             r.x + 2.0,
-            r.y + r.h - 20.0,
+            r.y + PREVIEW_H + 2.0,
             r.w - 4.0,
             18.0,
             11.0,
@@ -452,9 +477,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn gallery_fits_items_in_four_columns_and_hits_them() {
-        let (width, height) = panel_size(registry::all().len());
-        assert_eq!((width, height), (680.0, 366.0));
+    fn masonry_grid_spans_tiles_two_columns_and_hits_them() {
+        let (width, height) = panel_size();
+        assert_eq!((width, height), (704.0, 372.0));
+        let clock = card_rect(WidgetKind::Clock);
+        let calendar = card_rect(WidgetKind::Calendar);
+        let battery = card_rect(WidgetKind::Battery);
+        let weather = card_rect(WidgetKind::Weather);
+        assert_eq!(clock.w, COL_W);
+        assert_eq!(calendar.w, COL_W * 2.0 + CARD_GAP);
+        assert_eq!(calendar.x, clock.right() + CARD_GAP);
+        assert_eq!(battery.x, calendar.right() + CARD_GAP);
+        assert_eq!(weather.x, battery.right() + CARD_GAP);
+        assert_eq!(clock.y, weather.y);
+        let now_playing = card_rect(WidgetKind::NowPlaying);
+        assert_eq!(now_playing.w, COL_W * 2.0 + CARD_GAP);
+        assert_eq!(now_playing.y, clock.y + CARD_H + CARD_GAP);
         for descriptor in registry::all() {
             let r = card_rect(descriptor.kind);
             assert!(r.right() <= width - PAD + 0.01);
@@ -468,22 +506,11 @@ mod tests {
     }
 
     #[test]
-    fn panel_grows_by_rows_for_more_widgets() {
-        let (w4, h4) = panel_size(4);
-        let (w5, h5) = panel_size(5);
-        let (_w8, h8) = panel_size(8);
-        let (_w9, h9) = panel_size(9);
-        assert_eq!(w4, w5);
-        assert!(h5 > h4);
-        assert!(h9 > h8);
-    }
-
-    #[test]
     fn done_button_hit_and_outside() {
         let done = done_rect();
         assert_eq!(hit_gallery(done.x + 4.0, done.y + 4.0), GalleryHit::Close);
         assert_eq!(hit_gallery(-1.0, 20.0), GalleryHit::Outside);
-        let (width, height) = panel_size(registry::all().len());
+        let (width, height) = panel_size();
         assert_eq!(hit_gallery(width + 5.0, 20.0), GalleryHit::Outside);
         assert_eq!(hit_gallery(20.0, height + 5.0), GalleryHit::Outside);
     }
