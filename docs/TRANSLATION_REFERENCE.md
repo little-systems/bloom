@@ -275,11 +275,8 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.desktopWidgets.gallery` | Widget Library |
 | `settings.desktopWidgets.galleryDesc` | Show the desktop and open the widget library. Drag widgets out, arrange them, then click Done. |
 | `settings.desktopWidgets.addWidgets` | Add Widgets… |
-| `settings.desktopWidgets.blur` | Widget Glass |
-| `settings.desktopWidgets.blurDesc` | Glass treatment behind widgets. Uses a little more GPU while visible. |
-| `settings.desktopWidgets.blurOff` | Off |
-| `settings.desktopWidgets.blurFrosted` | Frosted |
-| `settings.desktopWidgets.blurLiquid` | Liquid Glass |
+| `settings.desktopWidgets.blur` | Widget Blur |
+| `settings.desktopWidgets.blurDesc` | Frosted blur behind widgets. Uses a little more GPU while visible. |
 | `settings.desktopWidgets.onDesktop` | On your desktop |
 | `settings.desktopWidgets.widgetClock` | Clock |
 | `settings.desktopWidgets.widgetCalendar` | Calendar |

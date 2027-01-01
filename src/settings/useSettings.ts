@@ -167,9 +167,7 @@ export function useSettings() {
 	);
 	const [widgetsBlur, setWidgetsBlur] = useState(() => {
 		const value = (localStorage.getItem("bloom-widgets-blur") ?? "").toLowerCase();
-		if (value === "liquid" || value === "liquid-glass") return "liquid";
-		if (value === "true" || value === "on" || value === "frosted") return "frosted";
-		return "off";
+		return value === "true" || value === "on" || value === "frosted" || value === "blur";
 	});
 	const [timeFormat24h, setTimeFormat24h] = useState(
 		() => localStorage.getItem("bloom-time-format-24h") === "true"
@@ -902,11 +900,10 @@ export function useSettings() {
 		saveSetting("bloom-widgets-enabled", String(next));
 	};
 
-	const handleWidgetsBlurChange = (value: string) => {
-		const normalized =
-			value === "liquid" ? "liquid" : value === "frosted" ? "frosted" : "off";
-		setWidgetsBlur(normalized);
-		saveSetting("bloom-widgets-blur", normalized === "off" ? "false" : normalized);
+	const toggleWidgetsBlur = () => {
+		const next = !widgetsBlur;
+		setWidgetsBlur(next);
+		saveSetting("bloom-widgets-blur", String(next));
 	};
 
 	const toggleTempUnit = () => {
@@ -1309,7 +1306,7 @@ export function useSettings() {
 		widgetsEnabled,
 		toggleWidgets,
 		widgetsBlur,
-		handleWidgetsBlurChange,
+		toggleWidgetsBlur,
 		scale,
 		handleScaleChange,
 		cornersEnabled,

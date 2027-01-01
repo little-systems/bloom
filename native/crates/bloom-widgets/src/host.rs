@@ -74,7 +74,7 @@ use crate::notes_view::{self, NotesState};
 use crate::photo::{self, ImageFrame};
 use crate::registry::{self, WidgetPaintCtx};
 use crate::service::{Command, StartConfig, WidgetEvent};
-use crate::settings::{BlurStyle, WidgetSettings};
+use crate::settings::WidgetSettings;
 use crate::text_edit::{TextEdit, TextTarget};
 use crate::theme::Palette;
 use crate::todo_view::{self, TodoHit, TodoState};
@@ -871,12 +871,8 @@ impl Host {
         Palette::from_settings(&self.settings)
     }
 
-    fn backdrop_style(&self) -> BlurStyle {
-        if self.backdrop_available {
-            self.settings.blur_style
-        } else {
-            BlurStyle::Off
-        }
+    fn blur_active(&self) -> bool {
+        self.settings.blur && self.backdrop_available
     }
 
     fn refresh_desktop_icons(&mut self) {
@@ -1068,7 +1064,7 @@ impl Host {
     fn create_view(&self, instance: &WidgetInstance) -> Result<WidgetView, String> {
         let palette = self.palette();
         let glass = err(Glass::new(&self.gfx, self.overlay_size()))?;
-        err(glass.apply_theme(&palette, self.backdrop_style()))?;
+        err(glass.apply_theme(&palette, self.blur_active()))?;
         let content = err(self.gfx.layer())?;
         err(glass.attach_content(&err(content.visual.cast::<Visual>())?))?;
         Ok(WidgetView {
@@ -1269,7 +1265,7 @@ impl Host {
             }
             refresh_view_photo(&mut view, &instance.photo);
             view.glass
-                .apply_theme(&self.palette(), self.backdrop_style())
+                .apply_theme(&self.palette(), self.blur_active())
                 .map_err(|e| e.to_string())?;
             let shape = self.widget_shape(rect);
             err(view.glass.move_to(shape, [None; 5]))
@@ -3468,9 +3464,7 @@ fn run_inner(
     // DWMWA_USE_HOSTBACKDROPBRUSH after the HWND has been shown.
     host.backdrop_available = enable_host_backdrop(show);
     for view in &host.views {
-        let _ = view
-            .glass
-            .apply_theme(&host.palette(), host.backdrop_style());
+        let _ = view.glass.apply_theme(&host.palette(), host.blur_active());
     }
     for (index, view) in host.views.iter().enumerate() {
         if view

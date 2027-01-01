@@ -79,13 +79,14 @@ fn layout_for(size: WidgetSize) -> Layout {
                 artist: (202.0, 60.0, 155.0, 20.0),
                 artist_size: 15.0,
                 eq: Some((366.75, 46.0, 24.0, 1.25)),
-                // Transport row: play ≈ 1.28× the optical height of each skip glyph (SF-like).
+                // Keep the larger skip glyphs; play/pause is two DIPs taller than before so the
+                // middle control reads as the primary button instead of looking smaller.
                 controls_y: 118.0,
                 prev_cx: 234.0,
                 play_cx: 300.0,
                 next_cx: 366.0,
                 skip_w: 42.0,
-                play_h: 28.0,
+                play_h: 30.0,
                 volume: VolumeRow {
                     // Both speaker glyphs share one optical size; wave count alone encodes level.
                     low: (212.0, 157.3, 21.0),
@@ -121,7 +122,7 @@ fn layout_for(size: WidgetSize) -> Layout {
             play_cx: 100.0,
             next_cx: 140.0,
             skip_w: 31.0,
-            play_h: 21.0,
+            play_h: 23.0,
             // Unused on the square: the volume row is omitted from painting and hit testing.
             volume: VolumeRow {
                 low: (0.0, 0.0, 0.0),
@@ -844,4 +845,28 @@ pub fn paint(ctx: &crate::registry::WidgetPaintCtx) {
         ctx.volume,
         ctx.media_interaction,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transport_buttons_keep_large_skips_with_taller_play_pause() {
+        for size in [WidgetSize::Tile, WidgetSize::Square] {
+            let l = layout_for(size);
+            // Restore the earlier large skip glyphs and keep play/pause slightly taller.
+            assert!(l.play_h > l.skip_w * 0.52);
+            // Equal centre spacing keeps play/pause visually centred between the skip buttons.
+            let left = l.play_cx - l.prev_cx;
+            let right = l.next_cx - l.play_cx;
+            assert!((left - right).abs() < 0.001);
+        }
+        let tile = layout_for(WidgetSize::Tile);
+        assert_eq!(tile.skip_w, 42.0);
+        assert_eq!(tile.play_h, 30.0);
+        let square = layout_for(WidgetSize::Square);
+        assert_eq!(square.skip_w, 31.0);
+        assert_eq!(square.play_h, 23.0);
+    }
 }

@@ -21,8 +21,6 @@ use windows::Win32::System::WinRT::Composition::*;
 use windows::UI::Composition::*;
 use windows_numerics::{Matrix3x2, Vector2};
 
-use crate::settings::BlurStyle;
-
 struct BackdropCache {
     ready: Cell<bool>,
     brush: RefCell<Option<CompositionBrush>>,
@@ -45,7 +43,6 @@ pub struct Gfx {
     _d3d: ID3D11Device,
     surfaces: CompositionGraphicsDevice,
     backdrop_frosted: BackdropCache,
-    backdrop_liquid: BackdropCache,
 }
 
 /// WARP keeps painting on the CPU and avoids pulling in a hardware D2D driver device; the system
@@ -105,24 +102,16 @@ impl Gfx {
                 _d3d: d3d,
                 surfaces,
                 backdrop_frosted: BackdropCache::new(),
-                backdrop_liquid: BackdropCache::new(),
             }))
         }
     }
 
-    /// Lazily creates the shared host-backdrop brush for a glass style. Returns `None` when glass
-    /// is off or the system cannot provide host backdrop/composition effects.
-    pub fn backdrop_brush(&self, style: BlurStyle) -> Option<CompositionBrush> {
-        let (cache, sigma, saturation) = match style {
-            BlurStyle::Off => return None,
-            BlurStyle::Frosted => (&self.backdrop_frosted, 24.0, None),
-            // Liquid glass: stronger blur plus saturation so wallpaper colors stay vivid through
-            // the much thinner theme tint.
-            BlurStyle::Liquid => (&self.backdrop_liquid, 28.0, Some(1.55)),
-        };
+    /// Lazily creates the shared frosted host-backdrop blur brush. Returns `None` when the system
+    /// cannot provide host backdrop/composition effects so callers fall back to the flat fill.
+    pub fn backdrop_brush(&self) -> Option<CompositionBrush> {
+        let cache = &self.backdrop_frosted;
         if !cache.ready.replace(true) {
-            let brush =
-                crate::backdrop::host_backdrop_blur(&self.compositor, sigma, saturation).ok();
+            let brush = crate::backdrop::host_backdrop_blur(&self.compositor, 24.0).ok();
             *cache.brush.borrow_mut() = brush;
         }
         cache.brush.borrow().clone()
