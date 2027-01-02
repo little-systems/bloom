@@ -655,67 +655,62 @@ fn is_pwa_shortcut_for(app: &AppInfo, name: &str, host_exe: &str) -> bool {
             .is_some_and(|exe| exe.eq_ignore_ascii_case(host_exe))
 }
 
+/// Launches a shell target through the desktop shell (`Shell.Application`) on a fresh STA
+/// thread. Explorer performs the launch outside Bloom's process tree/job and console, so an app
+/// opened from the dock survives a Bloom rebuild and does not write its logs into Bloom's
+/// terminal. Returns an error when Shell.Application/ShellExecute fails so the caller can fall
+/// back to a direct ShellExecuteW.
+fn launch_via_shell_application(target: &str) -> Result<(), String> {
+    let target = target.to_string();
+    let failure = target.clone();
+    std::thread::spawn(move || {
+        use windows::core::BSTR;
+        use windows::Win32::System::Com::{
+            CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
+        };
+        use windows::Win32::System::Variant::VARIANT;
+        use windows::Win32::UI::Shell::{IShellDispatch2, Shell};
+
+        let com_initialized = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok() };
+        let result = unsafe {
+            (|| -> windows::core::Result<()> {
+                let shell: IShellDispatch2 = CoCreateInstance(&Shell, None, CLSCTX_ALL)?;
+                let empty = VARIANT::default();
+                let show = VARIANT::from(1i32); // SW_SHOWNORMAL
+                shell.ShellExecute(&BSTR::from(target.as_str()), &empty, &empty, &empty, &show)
+            })()
+        };
+        if com_initialized {
+            unsafe { CoUninitialize() };
+        }
+        result.map_err(|error| format!("Shell.Application launch failed for {target}: {error}"))
+    })
+    .join()
+    .unwrap_or_else(|_| {
+        Err(format!(
+            "Shell.Application launch thread panicked for {failure}"
+        ))
+    })
+}
+
 /// Opens a file path, shortcut, or shell application id through the shell.
 fn launch_path(path: &str) {
-    unsafe {
-        use windows::Win32::UI::Shell::ShellExecuteW;
-        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-        let wide_open: Vec<u16> = "open".encode_utf16().chain(std::iter::once(0)).collect();
-
-        // Shortcuts and shell app ids must be launched through the shell itself so
-        // that arguments (Chrome/Edge PWAs) and package identities (Store apps) survive.
-        let shell_target = if path.to_lowercase().ends_with(".lnk") {
-            Some(path.to_string())
-        } else if is_aumid_path(path) {
-            let id = path.trim().trim_start_matches("shell:AppsFolder\\");
-            Some(format!("shell:AppsFolder\\{}", id))
-        } else {
-            None
-        };
-
-        if let Some(target) = shell_target {
-            let wide_target: Vec<u16> = target.encode_utf16().chain(std::iter::once(0)).collect();
-            let res = ShellExecuteW(
-                None,
-                windows::core::PCWSTR(wide_open.as_ptr()),
-                windows::core::PCWSTR(wide_target.as_ptr()),
-                None,
-                None,
-                SW_SHOWNORMAL,
-            );
-            if res.0 as usize <= 32 {
-                eprintln!("Failed to open {}: error code {}", target, res.0 as usize);
-            }
-            return;
-        }
-
-        if let Some(uwp_cmd) = crate::commands::get_uwp_launch_cmd(path) {
-            let wide_cmd: Vec<u16> = uwp_cmd.encode_utf16().chain(std::iter::once(0)).collect();
-
-            let res = ShellExecuteW(
-                None,
-                windows::core::PCWSTR(wide_open.as_ptr()),
-                windows::core::PCWSTR(wide_cmd.as_ptr()),
-                None,
-                None,
-                SW_SHOWNORMAL,
-            );
-
-            if res.0 as usize <= 32 {
-                eprintln!(
-                    "Failed to open UWP app {}: error code {}",
-                    uwp_cmd, res.0 as usize
-                );
-            }
-            return;
-        }
-
+    // Shortcuts and shell app ids must be launched through the shell itself so
+    // that arguments (Chrome/Edge PWAs) and package identities (Store apps) survive.
+    let target = if path.to_lowercase().ends_with(".lnk") {
+        path.to_string()
+    } else if is_aumid_path(path) {
+        let id = path.trim().trim_start_matches("shell:AppsFolder\\");
+        format!("shell:AppsFolder\\{}", id)
+    } else if let Some(uwp_cmd) = crate::commands::get_uwp_launch_cmd(path) {
+        uwp_cmd
+    } else {
         use std::path::Path;
         // AppsFolder entries of classic programs can be saved as a path under a
         // known-folder GUID (`{7C5A40EF-…}\\Steam\\Steam.exe`), which
         // ShellExecute cannot open. Resolve it to the real file first.
         let mut final_path = if path.starts_with('{') {
-            crate::tray::resolve_path(path)
+            unsafe { crate::tray::resolve_path(path) }
                 .filter(|resolved| Path::new(resolved).exists())
                 .unwrap_or_else(|| path.to_string())
         } else {
@@ -727,27 +722,30 @@ fn launch_path(path: &str) {
         if let Some(moved) = crate::utils::moved_squirrel_exe(&final_path) {
             final_path = moved;
         }
+        final_path
+    };
 
-        let wide_path: Vec<u16> = final_path
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .collect();
+    if launch_via_shell_application(&target).is_ok() {
+        return;
+    }
+
+    // Fallback when Shell.Application is unavailable: direct ShellExecuteW (this runs in
+    // Bloom's process tree, so it is only the last resort).
+    unsafe {
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
         let wide_open: Vec<u16> = "open".encode_utf16().chain(std::iter::once(0)).collect();
-
+        let wide_target: Vec<u16> = target.encode_utf16().chain(std::iter::once(0)).collect();
         let res = ShellExecuteW(
             None,
             windows::core::PCWSTR(wide_open.as_ptr()),
-            windows::core::PCWSTR(wide_path.as_ptr()),
+            windows::core::PCWSTR(wide_target.as_ptr()),
             None,
             None,
             SW_SHOWNORMAL,
         );
-
         if res.0 as usize <= 32 {
-            eprintln!(
-                "Failed to open app {}: error code {}",
-                final_path, res.0 as usize
-            );
+            eprintln!("Failed to open {}: error code {}", target, res.0 as usize);
         }
     }
 }
