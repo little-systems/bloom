@@ -26,8 +26,10 @@ pub(crate) const WM_APP_WAKE: u32 = WM_APP + 1;
 pub struct StartConfig {
     pub layout: WidgetLayout,
     pub settings: WidgetSettings,
-    /// Screen-space rectangle of the shell's notch pill to keep clear of widgets, if present.
-    pub notch_exclusion: Option<Rect>,
+    /// Screen-space rectangles of the shell's notch pills to keep clear of widgets, if present.
+    pub notch_exclusions: Vec<Rect>,
+    /// Monitor device id (or `"primary"`) whose screen hosts the widget library panel.
+    pub active_display: Option<String>,
     /// Start with the native gallery raised (used by the demo and "Open widget gallery" on a cold
     /// host).
     pub start_gallery: bool,
@@ -38,7 +40,8 @@ impl StartConfig {
         Self {
             layout,
             settings,
-            notch_exclusion: None,
+            notch_exclusions: Vec::new(),
+            active_display: None,
             start_gallery: false,
         }
     }
@@ -53,9 +56,12 @@ pub enum Command {
     /// Width of the host shell's dock bar in DIPs. The library panel floats with rounded bottom
     /// corners when the dock is narrower than the panel; zero means there is no dock.
     SetDockWidth(f32),
-    /// Screen-space rectangle occupied by the shell's notch pill, recomputed from the shell's
-    /// current scale/text size/notch mode. Widget placement and drag snapping keep clear of it.
-    SetNotchExclusion(Option<Rect>),
+    /// Screen-space rectangles occupied by the shell's notch pills on every display, recomputed
+    /// from the shell's current scale/text size/notch mode. Widget placement and drag snapping keep
+    /// clear of them.
+    SetNotchExclusions(Vec<Rect>),
+    /// Sets which display (monitor device id, or `"primary"`) hosts the widget library panel.
+    SetActiveDisplay(Option<String>),
     /// Update the Now Playing snapshot from the shell's media worker.
     SetMedia(MediaData),
     /// Update the five live visualizer bands (`0.18..=1.0`) from the shell's audio worker.

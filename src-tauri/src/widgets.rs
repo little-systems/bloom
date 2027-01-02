@@ -37,9 +37,9 @@ static LATEST_DEVICES: OnceLock<Mutex<Vec<DeviceBattery>>> = OnceLock::new();
 static MEDIA_ICONS: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
 static MEDIA_ICONS_PENDING: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 static BUDS_BY_ID: OnceLock<Mutex<HashMap<String, BudsLevels>>> = OnceLock::new();
-static LAST_NOTCH_EXCLUSION: OnceLock<Mutex<Option<WidgetRect>>> = OnceLock::new();
+static LAST_NOTCH_EXCLUSIONS: OnceLock<Mutex<Vec<WidgetRect>>> = OnceLock::new();
 
-const RELEVANT_SETTINGS: [&str; 18] = [
+const RELEVANT_SETTINGS: [&str; 25] = [
     ENABLED_KEY,
     LAYOUT_KEY,
     "bloom-widgets-blur",
@@ -58,6 +58,13 @@ const RELEVANT_SETTINGS: [&str; 18] = [
     "bloom-weather-cached-condition",
     "bloom-weather-city",
     "bloom-temp-unit",
+    "bloom-dock-enabled",
+    "bloom-notch-monitors",
+    "bloom-notch-monitor-ids",
+    "bloom-dock-monitors",
+    "bloom-dock-monitor-ids",
+    "bloom-notch-monitor-modes",
+    "bloom-dock-monitor-modes",
 ];
 
 fn host_slot() -> &'static Mutex<Option<WidgetsHandle>> {
@@ -407,6 +414,10 @@ fn widget_settings() -> WidgetSettings {
         name_todo: tr("/settings/desktopWidgets/widgetTodo"),
         name_notes: tr("/settings/desktopWidgets/widgetNotes"),
         photos_empty_hint: tr("/settings/desktopWidgets/photosEmptyHint"),
+        photos_pick_title: tr("/settings/desktopWidgets/photosPickTitle"),
+        photos_choose_folders: tr("/settings/desktopWidgets/photosChooseFolders"),
+        photos_filter_images: tr("/settings/desktopWidgets/photosFilterImages"),
+        photos_filter_all_files: tr("/settings/desktopWidgets/photosFilterAllFiles"),
         media_empty_title: tr("/settings/desktopWidgets/mediaEmptyTitle"),
         media_empty_artist: tr("/settings/desktopWidgets/mediaEmptyArtist"),
         notes_placeholder: tr("/settings/desktopWidgets/notesPlaceholder"),
@@ -415,6 +426,8 @@ fn widget_settings() -> WidgetSettings {
         todo_empty_tile_hint: tr("/settings/desktopWidgets/todoEmptyTileHint"),
         todo_new_task_placeholder: tr("/settings/desktopWidgets/todoNewTaskPlaceholder"),
         calendar_today: tr("/settings/desktopWidgets/calendarToday"),
+        time_am: tr("/settings/desktopWidgets/timeAm"),
+        time_pm: tr("/settings/desktopWidgets/timePm"),
         weather_clear: tr("/weather/conditions/clear"),
         weather_mostly_clear: tr("/weather/conditions/mostlyClear"),
         weather_partly_cloudy: tr("/weather/conditions/partlyCloudy"),
@@ -568,6 +581,12 @@ fn sync_from_settings(app: &AppHandle) {
             let mut slot = lock_slot();
             if let Some(handle) = slot.as_ref().filter(|handle| handle.is_running()) {
                 let _ = handle.send(bloom_widgets::Command::SetSettings(settings));
+                let _ = handle.send(bloom_widgets::Command::SetActiveDisplay(
+                    widget_active_display(app),
+                ));
+                let _ = handle.send(bloom_widgets::Command::SetNotchExclusions(
+                    current_notch_exclusions(app),
+                ));
                 // If the key is temporarily absent (starter seed still queued), keep the running
                 // host's layout instead of clearing it. An explicit empty layout is still applied.
                 if raw_layout.is_some() && parsed != handle.layout() {
@@ -590,7 +609,8 @@ fn sync_from_settings(app: &AppHandle) {
                     (parsed, false)
                 };
                 let mut config = bloom_widgets::StartConfig::new(layout, settings);
-                config.notch_exclusion = current_notch_exclusion(app);
+                config.notch_exclusions = current_notch_exclusions(app);
+                config.active_display = widget_active_display(app);
                 let app_for_events = app.clone();
                 match WidgetsHandle::start(config, move |event| {
                     handle_host_event(&app_for_events, event);
@@ -883,63 +903,85 @@ fn notch_exclusion_rect(
     WidgetRect::new(left, win_y, width, height)
 }
 
-fn current_notch_exclusion(app: &AppHandle) -> Option<WidgetRect> {
-    let label = crate::monitors::primary_role_label(app, crate::monitors::WindowRole::Notch)?;
-    let monitor = crate::monitors::monitor_for_label(app, &label)?;
-    // The native widget host currently covers the primary display only.
-    if !monitor.is_primary {
-        return None;
-    }
-    let state = crate::state::window_state(&label);
-    let scale = crate::state::webview_scale(&label, monitor.scale_factor) as f32;
-    let bloom_scale = crate::utils::get_bloom_scale(app) as f32;
-    let (win_x, win_y, win_w) = state
-        .main_window_rect
-        .map(|(position, size)| {
-            (
-                position.x as f32,
-                position.y as f32,
-                size.width.max(1) as f32,
-            )
-        })
-        .unwrap_or((
-            monitor.x as f32,
-            monitor.y as f32,
-            monitor.width.max(1) as f32,
+fn current_notch_exclusions(app: &AppHandle) -> Vec<WidgetRect> {
+    let mut rects = Vec::new();
+    for label in
+        crate::monitors::labels_for_role_with_windows(app, crate::monitors::WindowRole::Notch)
+    {
+        let Some(monitor) = crate::monitors::monitor_for_label(app, &label) else {
+            continue;
+        };
+        let state = crate::state::window_state(&label);
+        let scale = crate::state::webview_scale(&label, monitor.scale_factor) as f32;
+        let bloom_scale = crate::utils::get_bloom_scale(app) as f32;
+        let (win_x, win_y, win_w) = state
+            .main_window_rect
+            .map(|(position, size)| {
+                (
+                    position.x as f32,
+                    position.y as f32,
+                    size.width.max(1) as f32,
+                )
+            })
+            .unwrap_or((
+                monitor.x as f32,
+                monitor.y as f32,
+                monitor.width.max(1) as f32,
+            ));
+        rects.push(notch_exclusion_rect(
+            win_x,
+            win_y,
+            win_w,
+            state.notch_rect,
+            scale,
+            bloom_scale,
         ));
-    Some(notch_exclusion_rect(
-        win_x,
-        win_y,
-        win_w,
-        state.notch_rect,
-        scale,
-        bloom_scale,
-    ))
+    }
+    rects
 }
 
-/// Sends an updated notch blocker after the notch window layout/scale changes. Deduplicates
-/// sub-pixel updates so hover animations do not flood the host command queue.
-pub fn notify_notch_geometry_changed(app: &AppHandle) {
-    let Some(rect) = current_notch_exclusion(app) else {
-        return;
-    };
-    let cache = LAST_NOTCH_EXCLUSION.get_or_init(|| Mutex::new(None));
-    if let Ok(last) = cache.lock() {
-        if let Some(previous) = *last {
-            if (previous.x - rect.x).abs() < 0.5
-                && (previous.y - rect.y).abs() < 0.5
-                && (previous.w - rect.w).abs() < 0.5
-                && (previous.h - rect.h).abs() < 0.5
-            {
-                return;
+/// Display id that should host the widget library panel: the dock display under the pointer when
+/// the dock is enabled, otherwise the primary display. `None` lets the host fall back to primary.
+fn widget_active_display(app: &AppHandle) -> Option<String> {
+    if crate::utils::dock_enabled() {
+        if let Some(label) = crate::monitors::active_dock_label(app) {
+            if let Some((_, monitor_id)) = crate::monitors::binding_for_label(&label) {
+                return Some(monitor_id);
             }
         }
     }
-    if with_host(|handle| handle.send(bloom_widgets::Command::SetNotchExclusion(Some(rect))))
+    let mut monitors = crate::monitors::cached_monitors();
+    if monitors.is_empty() {
+        monitors = crate::monitors::refresh_monitor_cache(app);
+    }
+    crate::monitors::primary_monitor_info(&monitors).map(|monitor| monitor.id)
+}
+
+fn rects_close(a: &[WidgetRect], b: &[WidgetRect]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b.iter()).all(|(a, b)| {
+            (a.x - b.x).abs() < 0.5
+                && (a.y - b.y).abs() < 0.5
+                && (a.w - b.w).abs() < 0.5
+                && (a.h - b.h).abs() < 0.5
+        })
+}
+
+/// Sends updated notch blockers for every display after notch geometry/scale changes. Deduplicates
+/// sub-pixel updates so hover animations do not flood the host command queue.
+pub fn notify_notch_geometry_changed(app: &AppHandle) {
+    let rects = current_notch_exclusions(app);
+    let cache = LAST_NOTCH_EXCLUSIONS.get_or_init(|| Mutex::new(Vec::new()));
+    if let Ok(last) = cache.lock() {
+        if rects_close(&last, &rects) {
+            return;
+        }
+    }
+    if with_host(|handle| handle.send(bloom_widgets::Command::SetNotchExclusions(rects.clone())))
         .is_ok()
     {
         if let Ok(mut last) = cache.lock() {
-            *last = Some(rect);
+            *last = rects;
         }
     }
 }
@@ -983,7 +1025,15 @@ pub fn widgets_open_gallery(app: AppHandle) -> Result<(), String> {
     if let Some(width) = active_dock_width_dip(&app) {
         set_dock_width(width);
     }
-    with_host(|handle| handle.send(bloom_widgets::Command::OpenGallery))
+    with_host(|handle| {
+        let _ = handle.send(bloom_widgets::Command::SetActiveDisplay(
+            widget_active_display(&app),
+        ));
+        let _ = handle.send(bloom_widgets::Command::SetNotchExclusions(
+            current_notch_exclusions(&app),
+        ));
+        handle.send(bloom_widgets::Command::OpenGallery)
+    })
 }
 
 #[tauri::command]
@@ -1013,7 +1063,20 @@ pub fn widgets_pick_slideshow_folders(id: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::notch_exclusion_rect;
+    use super::rects_close;
     use crate::types::IntRect;
+
+    #[test]
+    fn notch_exclusion_lists_deduplicate_with_subpixel_tolerance() {
+        let rect = |x: f32, y: f32, w: f32, h: f32| bloom_widgets::geometry::Rect::new(x, y, w, h);
+        let base = vec![rect(10.0, 0.0, 200.0, 50.0), rect(1920.0, 0.0, 200.0, 50.0)];
+        assert!(rects_close(&base, &base));
+        let nudged = vec![rect(10.2, 0.0, 200.0, 50.0), rect(1920.0, 0.0, 200.0, 50.0)];
+        assert!(rects_close(&base, &nudged));
+        let moved = vec![rect(12.0, 0.0, 200.0, 50.0), rect(1920.0, 0.0, 200.0, 50.0)];
+        assert!(!rects_close(&base, &moved));
+        assert!(!rects_close(&base, &base[..1]));
+    }
 
     #[test]
     fn notch_exclusion_falls_back_to_scaled_resting_pill() {

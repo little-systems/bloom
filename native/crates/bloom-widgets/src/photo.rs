@@ -175,19 +175,32 @@ pub fn device_art(kind: &str) -> Option<&'static ImageFrame> {
     }
 }
 
+fn wide_string(value: &str) -> Vec<u16> {
+    value.encode_utf16().chain(Some(0)).collect()
+}
+
 /// Native file picker for choosing a Photos widget image. Returns the absolute path, or `None`
 /// when cancelled. Must run on the host's COM STA thread.
-pub fn pick_photo_file(owner: isize) -> Option<String> {
+pub fn pick_photo_file(
+    owner: isize,
+    title: &str,
+    images_label: &str,
+    all_files_label: &str,
+) -> Option<String> {
+    let title = wide_string(title);
+    let images = wide_string(images_label);
+    let all_files = wide_string(all_files_label);
     unsafe {
         let dialog: IFileOpenDialog =
             CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let _ = dialog.SetTitle(PCWSTR(title.as_ptr()));
         let filters = [
             COMDLG_FILTERSPEC {
-                pszName: w!("Images"),
+                pszName: PCWSTR(images.as_ptr()),
                 pszSpec: w!("*.jpg;*.jpeg;*.png;*.bmp"),
             },
             COMDLG_FILTERSPEC {
-                pszName: w!("All files"),
+                pszName: PCWSTR(all_files.as_ptr()),
                 pszSpec: w!("*.*"),
             },
         ];
@@ -205,7 +218,8 @@ pub fn pick_photo_file(owner: isize) -> Option<String> {
 
 /// Native folder picker for Photos slideshow folders. Supports selecting multiple folders and
 /// returns their absolute paths (empty when cancelled). Must run on the host's COM STA thread.
-pub fn pick_folders(owner: isize) -> Vec<String> {
+pub fn pick_folders(owner: isize, title: &str) -> Vec<String> {
+    let title = wide_string(title);
     unsafe {
         let Ok(dialog) =
             CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)
@@ -218,7 +232,7 @@ pub fn pick_folders(owner: isize) -> Vec<String> {
             | FOS_FORCEFILESYSTEM
             | FOS_PATHMUSTEXIST;
         let _ = dialog.SetOptions(options);
-        let _ = dialog.SetTitle(w!("Choose photo folders"));
+        let _ = dialog.SetTitle(PCWSTR(title.as_ptr()));
         if dialog
             .Show(Some(HWND(owner as *mut core::ffi::c_void)))
             .is_err()

@@ -6,8 +6,8 @@ use windows::core::{w, Interface, BOOL, GUID, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Graphics::Gdi::{
-    ClientToScreen, CombineRgn, CreateRectRgn, DeleteObject, GetMonitorInfoW, MonitorFromPoint,
-    SetWindowRgn, MONITORINFO, MONITOR_DEFAULTTOPRIMARY, RGN_OR,
+    ClientToScreen, CombineRgn, CreateRectRgn, DeleteObject, EnumDisplayMonitors, GetMonitorInfoW,
+    SetWindowRgn, HDC, MONITORINFO, MONITORINFOEXW, RGN_OR,
 };
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IServiceProvider, CLSCTX_ALL};
 use windows::Win32::System::Threading::{
@@ -31,38 +31,155 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::geometry::{DisplayMetrics, Rect};
 
-/// Usable work area and physical geometry of the primary display.
-pub fn primary_display() -> Result<DisplayMetrics, String> {
-    unsafe {
-        let monitor = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
-        if monitor.is_invalid() {
-            return Err("no primary monitor".into());
-        }
-        let mut info = MONITORINFO {
-            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        if !GetMonitorInfoW(monitor, &mut info).as_bool() {
-            return Err("GetMonitorInfoW failed".into());
-        }
-        let mut dpi_x = 96u32;
-        let mut dpi_y = 96u32;
-        let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
-        let scale = if dpi_x > 0 { dpi_x as f32 / 96.0 } else { 1.0 };
-        let rc = info.rcMonitor;
-        let work = info.rcWork;
-        Ok(DisplayMetrics::new(
-            rc.left,
-            rc.top,
-            rc.right - rc.left,
-            rc.bottom - rc.top,
-            work.left,
-            work.top,
-            work.right - work.left,
-            work.bottom - work.top,
-            scale,
-        ))
+/// One physical display known to the widget host.
+#[derive(Clone, Debug)]
+pub struct DisplayInfo {
+    /// Windows device name (e.g. `\\.\DISPLAY1`), matching Bloom's monitor ids.
+    pub id: String,
+    /// Monitor geometry converted into the host window's client coordinates.
+    pub metrics: DisplayMetrics,
+    pub is_primary: bool,
+}
+
+/// All displays plus the virtual bounding box that the single host window spans. `origin_x`/`origin_y`
+/// are the screen coordinates of the window's top-left; one host window covers every monitor so
+/// widgets can be dragged across displays and mixed-DPI monitors paint at their own scale.
+#[derive(Clone, Debug)]
+pub struct DesktopLayout {
+    pub displays: Vec<DisplayInfo>,
+    pub origin_x: i32,
+    pub origin_y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+struct RawDisplay {
+    id: String,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    work_x: i32,
+    work_y: i32,
+    work_w: i32,
+    work_h: i32,
+    scale: f32,
+    is_primary: bool,
+}
+
+unsafe extern "system" fn monitor_enum_proc(
+    monitor: windows::Win32::Graphics::Gdi::HMONITOR,
+    _hdc: HDC,
+    _rect: *mut RECT,
+    lparam: LPARAM,
+) -> BOOL {
+    let list = &mut *(lparam.0 as *mut Vec<RawDisplay>);
+    let mut info = MONITORINFOEXW::default();
+    info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+    if !GetMonitorInfoW(monitor, &mut info.monitorInfo as *mut MONITORINFO).as_bool() {
+        return BOOL(1);
     }
+    let len = info
+        .szDevice
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(info.szDevice.len());
+    let id = String::from_utf16_lossy(&info.szDevice[..len]);
+    let id = if id.trim().is_empty() {
+        format!("DISPLAY{}", list.len() + 1)
+    } else {
+        id
+    };
+    let mut dpi_x = 96u32;
+    let mut dpi_y = 96u32;
+    let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
+    let scale = if dpi_x > 0 { dpi_x as f32 / 96.0 } else { 1.0 };
+    let rc = info.monitorInfo.rcMonitor;
+    let work = info.monitorInfo.rcWork;
+    list.push(RawDisplay {
+        id,
+        x: rc.left,
+        y: rc.top,
+        width: (rc.right - rc.left).max(1),
+        height: (rc.bottom - rc.top).max(1),
+        work_x: work.left,
+        work_y: work.top,
+        work_w: (work.right - work.left).max(1),
+        work_h: (work.bottom - work.top).max(1),
+        scale,
+        is_primary: info.monitorInfo.dwFlags
+            & windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY
+            != 0,
+    });
+    BOOL(1)
+}
+
+/// Enumerates every monitor into one virtual host-window coordinate space.
+pub fn desktop_layout() -> Result<DesktopLayout, String> {
+    let mut raw: Vec<RawDisplay> = Vec::new();
+    unsafe {
+        if !EnumDisplayMonitors(
+            None,
+            None,
+            Some(monitor_enum_proc),
+            LPARAM(&mut raw as *mut Vec<RawDisplay> as isize),
+        )
+        .as_bool()
+            && raw.is_empty()
+        {
+            return Err("EnumDisplayMonitors failed".into());
+        }
+    }
+    if raw.is_empty() {
+        return Err("no monitors found".into());
+    }
+    let min_x = raw.iter().map(|display| display.x).min().unwrap_or(0);
+    let min_y = raw.iter().map(|display| display.y).min().unwrap_or(0);
+    let max_x = raw
+        .iter()
+        .map(|display| display.x + display.width)
+        .max()
+        .unwrap_or(1);
+    let max_y = raw
+        .iter()
+        .map(|display| display.y + display.height)
+        .max()
+        .unwrap_or(1);
+    raw.sort_by(|a, b| {
+        b.is_primary
+            .cmp(&a.is_primary)
+            .then_with(|| a.id.to_ascii_lowercase().cmp(&b.id.to_ascii_lowercase()))
+    });
+    if !raw.iter().any(|display| display.is_primary) {
+        if let Some(first) = raw.first_mut() {
+            first.is_primary = true;
+        }
+    }
+    let displays = raw
+        .into_iter()
+        .map(|display| DisplayInfo {
+            id: display.id,
+            metrics: DisplayMetrics::new(
+                display.x - min_x,
+                display.y - min_y,
+                display.width,
+                display.height,
+                display.work_x - min_x,
+                display.work_y - min_y,
+                display.work_w,
+                display.work_h,
+                display.scale,
+            ),
+            is_primary: display.is_primary,
+        })
+        .collect();
+    Ok(DesktopLayout {
+        displays,
+        origin_x: min_x,
+        origin_y: min_y,
+        width: (max_x - min_x).max(1),
+        height: (max_y - min_y).max(1),
+    })
 }
 
 pub fn register_class(

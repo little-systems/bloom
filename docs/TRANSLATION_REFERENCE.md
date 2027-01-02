@@ -286,6 +286,10 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.desktopWidgets.scaleMatchDesc` | Follow the global Interface Scale ({{percent}}%) instead of a separate widget size. |
 | `settings.desktopWidgets.scaleMatchActive` | Following the global Interface Scale ({{percent}}%). |
 | `settings.desktopWidgets.photosEmptyHint` | Pick a photo in Widget Library |
+| `settings.desktopWidgets.photosPickTitle` | Choose a photo |
+| `settings.desktopWidgets.photosChooseFolders` | Choose photo folders |
+| `settings.desktopWidgets.photosFilterImages` | Images |
+| `settings.desktopWidgets.photosFilterAllFiles` | All files |
 | `settings.desktopWidgets.mediaEmptyTitle` | Nothing playing |
 | `settings.desktopWidgets.mediaEmptyArtist` | Play something to see it here |
 | `settings.desktopWidgets.notesPlaceholder` | Write a note… |
@@ -294,6 +298,8 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.desktopWidgets.todoEmptyTileHint` | Click + to add your first task |
 | `settings.desktopWidgets.todoNewTaskPlaceholder` | New task… |
 | `settings.desktopWidgets.calendarToday` | Today |
+| `settings.desktopWidgets.timeAm` | AM |
+| `settings.desktopWidgets.timePm` | PM |
 | `settings.desktopWidgets.weatherUnknown` | Weather |
 | `settings.desktopWidgets.dateFormat` | {{weekday}}, {{month}} {{day}} |
 | `settings.desktopWidgets.monthYearFormat` | {{month}} {{year}} |

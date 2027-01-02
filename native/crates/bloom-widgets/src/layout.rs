@@ -401,6 +401,20 @@ impl WidgetLayout {
         }
     }
 
+    /// Sets which display (`"primary"` or a monitor device id) a widget belongs to.
+    pub fn set_display(&mut self, id: &str, display: &str) -> bool {
+        let display = display.trim();
+        if display.is_empty() {
+            return false;
+        }
+        if let Some(widget) = self.widgets.iter_mut().find(|widget| widget.id == id) {
+            widget.display = display.to_string();
+            true
+        } else {
+            false
+        }
+    }
+
     pub fn set_size(&mut self, id: &str, size: WidgetSize, placement: Placement) -> bool {
         if let Some(widget) = self.widgets.iter_mut().find(|widget| widget.id == id) {
             widget.size = size;
@@ -634,5 +648,22 @@ mod tests {
             Placement::floating(-2.0, f32::INFINITY),
             Placement::Floating { x: 0.0, y: 0.5 }
         );
+    }
+
+    #[test]
+    fn display_assignment_round_trips_and_rejects_blank_ids() {
+        let mut layout = WidgetLayout::empty();
+        let id = layout.add(
+            WidgetKind::Clock,
+            WidgetSize::Square,
+            Placement::floating(0.2, 0.2),
+        );
+        assert_eq!(layout.widgets[0].display, DEFAULT_DISPLAY);
+        assert!(layout.set_display(&id, "\\\\.\\DISPLAY2"));
+        assert!(!layout.set_display(&id, " "));
+        assert_eq!(layout.widgets[0].display, "\\\\.\\DISPLAY2");
+        assert!(!layout.set_display("missing", "\\\\.\\DISPLAY3"));
+        let parsed = WidgetLayout::parse(Some(&layout.to_json()));
+        assert_eq!(parsed.widgets[0].display, "\\\\.\\DISPLAY2");
     }
 }

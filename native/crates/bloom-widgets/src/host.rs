@@ -4,7 +4,7 @@
 //! The host owns no persistence. User-originated layout changes are reported as
 //! [`WidgetEvent::LayoutChanged`] so the embedding app can save them through its settings path.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError};
@@ -50,10 +50,10 @@ use crate::battery_view::BatteryInfo;
 use crate::calendar::{move_month, next_minute_delay_ms, same_day, LocalTime};
 use crate::calendar_view::{self, CalAction, CalendarHit};
 use crate::desktop::{
-    desktop_above_anchor, enable_host_backdrop, foreground_is_desktop_or_own, hiword_y,
-    is_capture_ui_present, load_window_pointer, loword_x, minimize_windows_for_edit_mode,
-    primary_display, raise_for_gallery, register_class, restore_windows_after_edit_mode,
-    send_to_desktop, set_full_region, set_union_region, store_window_pointer,
+    desktop_above_anchor, desktop_layout, enable_host_backdrop, foreground_is_desktop_or_own,
+    hiword_y, is_capture_ui_present, load_window_pointer, loword_x, minimize_windows_for_edit_mode,
+    raise_for_gallery, register_class, restore_windows_after_edit_mode, send_to_desktop,
+    set_full_region, set_union_region, store_window_pointer, DesktopLayout, DisplayInfo,
 };
 use crate::devices::DeviceBattery;
 use crate::fonts;
@@ -476,6 +476,10 @@ struct WidgetView {
     id: String,
     kind: WidgetKind,
     size: WidgetSize,
+    /// Monitor device id of the display this widget currently lives on.
+    display_id: String,
+    /// Cached metrics of that display (window-local coordinates, its own DPI and widget scale).
+    display: DisplayMetrics,
     glass: Glass,
     /// Active painted content layer.
     content: Layer,
@@ -617,6 +621,7 @@ struct PhotoPanDrag {
     start_x: f32,
     start_y: f32,
     start_focus: [f32; 2],
+    scale: f32,
     moved: bool,
 }
 
@@ -627,8 +632,9 @@ struct WidgetDrag {
     start_x: f32,
     start_y: f32,
     moved: bool,
-    /// Placement before the drag, restored if no free slot exists at the drop point.
+    /// Placement and display before the drag, restored if no free slot exists at the drop point.
     original: Placement,
+    original_display: String,
 }
 
 struct GalleryDrag {
@@ -672,7 +678,15 @@ pub(crate) struct Host {
     root: ContainerVisual,
     show: HWND,
     input: HWND,
-    display: DisplayMetrics,
+    /// Every monitor in the host window's client coordinates (window-local, sorted primary first).
+    displays: Vec<DisplayInfo>,
+    /// Screen coordinates of the spanning host window's top-left.
+    window_origin_x: i32,
+    window_origin_y: i32,
+    window_width: i32,
+    window_height: i32,
+    /// Device id of the display whose screen hosts the widget library panel.
+    active_display: String,
     shared: Arc<HostShared>,
     settings: WidgetSettings,
     /// True when Windows enabled host-backdrop brush access for the show window.
@@ -680,10 +694,10 @@ pub(crate) struct Host {
     /// Dock bar width in DIPs reported by the shell, used to float the library panel when the
     /// dock is narrower; `None` keeps the attached square-bottom layout.
     dock_width_dip: Option<f32>,
-    /// Screen-space notch pill bounds in physical pixels; widget slots keep a full gap clear of it.
-    notch_rect: Option<Rect>,
+    /// Screen-space notch pill bounds in physical pixels; widget slots keep a full gap clear of them.
+    notch_rects_screen: Vec<Rect>,
     /// Screen-space desktop icon cells so widget slots never cover icons.
-    icon_rects: Vec<Rect>,
+    icon_rects_screen: Vec<Rect>,
     layout: WidgetLayout,
     views: Vec<WidgetView>,
     gallery: GalleryState,
@@ -735,7 +749,154 @@ pub(crate) struct Host {
     _target: Box<dyn std::any::Any>,
 }
 
+fn load_desktop_layout(widget_scale: f32) -> Result<DesktopLayout, String> {
+    let mut layout = desktop_layout()?;
+    for display in &mut layout.displays {
+        display.metrics = display.metrics.with_widget_scale(widget_scale);
+    }
+    Ok(layout)
+}
+
+fn rects_overlap(a: Rect, b: Rect) -> bool {
+    a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+}
+
+/// Desktop icon cells and notch pills that belong to `display`, converted from screen space into
+/// host-window client coordinates. Widget slots on this display must stay clear of them.
+fn blocked_rects_for(
+    display: &DisplayInfo,
+    icons_screen: &[Rect],
+    notches_screen: &[Rect],
+    window_origin: (i32, i32),
+) -> Vec<Rect> {
+    let metrics = display.metrics;
+    let bounds = Rect::new(
+        metrics.origin_x as f32,
+        metrics.origin_y as f32,
+        metrics.width as f32,
+        metrics.height as f32,
+    );
+    let (ox, oy) = (window_origin.0 as f32, window_origin.1 as f32);
+    let mut blocked = Vec::new();
+    for rect in icons_screen {
+        let local = Rect::new(rect.x - ox, rect.y - oy, rect.w, rect.h);
+        if rects_overlap(local, bounds) {
+            blocked.push(local);
+        }
+    }
+    let gap = metrics.gap_px();
+    for rect in notches_screen {
+        let local = Rect::new(rect.x - ox, rect.y - oy, rect.w, rect.h);
+        if rects_overlap(local, bounds) {
+            blocked.push(Rect::new(
+                local.x - gap,
+                local.y - gap,
+                local.w + gap * 2.0,
+                local.h + gap * 2.0,
+            ));
+        }
+    }
+    blocked
+}
+
+fn primary_display_index_in(displays: &[DisplayInfo]) -> usize {
+    displays
+        .iter()
+        .position(|display| display.is_primary)
+        .unwrap_or(0)
+}
+
+fn display_index_for_ref_in(displays: &[DisplayInfo], reference: &str) -> Option<usize> {
+    let reference = reference.trim();
+    if reference.eq_ignore_ascii_case("primary") {
+        return displays
+            .iter()
+            .position(|display| display.is_primary)
+            .or(Some(0));
+    }
+    displays
+        .iter()
+        .position(|display| display.id.eq_ignore_ascii_case(reference))
+}
+
+fn display_index_in(displays: &[DisplayInfo], reference: &str) -> usize {
+    display_index_for_ref_in(displays, reference)
+        .unwrap_or_else(|| primary_display_index_in(displays))
+}
+
+fn display_ref_for_index_in(displays: &[DisplayInfo], index: usize) -> String {
+    let display = &displays[index.min(displays.len() - 1)];
+    if display.is_primary {
+        "primary".to_string()
+    } else {
+        display.id.clone()
+    }
+}
+
 impl Host {
+    fn resolve_display_index(&self, reference: &str) -> usize {
+        display_index_in(&self.displays, reference)
+    }
+
+    fn display_ref_for_index(&self, index: usize) -> String {
+        display_ref_for_index_in(&self.displays, index)
+    }
+
+    fn display_at_point(&self, x: f32, y: f32) -> usize {
+        for (index, display) in self.displays.iter().enumerate() {
+            let metrics = display.metrics;
+            if x >= metrics.origin_x as f32
+                && x < (metrics.origin_x + metrics.width) as f32
+                && y >= metrics.origin_y as f32
+                && y < (metrics.origin_y + metrics.height) as f32
+            {
+                return index;
+            }
+        }
+        self.displays
+            .iter()
+            .enumerate()
+            .min_by(|(_, a), (_, b)| {
+                let center = |display: &DisplayInfo| {
+                    let metrics = display.metrics;
+                    (
+                        metrics.origin_x as f32 + metrics.width as f32 / 2.0,
+                        metrics.origin_y as f32 + metrics.height as f32 / 2.0,
+                    )
+                };
+                let (ax, ay) = center(a);
+                let (bx, by) = center(b);
+                let da = (x - ax) * (x - ax) + (y - ay) * (y - ay);
+                let db = (x - bx) * (x - bx) + (y - by) * (y - by);
+                da.total_cmp(&db)
+            })
+            .map(|(index, _)| index)
+            .unwrap_or(0)
+    }
+
+    fn active_display_index(&self) -> usize {
+        self.resolve_display_index(&self.active_display)
+    }
+
+    fn active_metrics(&self) -> DisplayMetrics {
+        self.displays[self.active_display_index()].metrics
+    }
+
+    fn view_display(&self, reference: &str) -> (String, DisplayMetrics) {
+        let index = self.resolve_display_index(reference);
+        let display = &self.displays[index];
+        (display.id.clone(), display.metrics)
+    }
+
+    fn display_blocked_rects(&self, display: &DisplayInfo) -> Vec<Rect> {
+        blocked_rects_for(
+            display,
+            &self.icon_rects_screen,
+            &self.notch_rects_screen,
+            (self.window_origin_x, self.window_origin_y),
+        )
+    }
+
     fn emit(&self, event: WidgetEvent) {
         (self.on_event)(event);
     }
@@ -757,10 +918,11 @@ impl Host {
         if view.kind != WidgetKind::Photos || view.photo.is_none() {
             return false;
         }
-        let scale = self.display.scale;
+        let display = view.display;
+        let scale = display.scale;
         let lx = (x - view.rect.x) / scale;
         let ly = (y - view.rect.y) / scale;
-        let (w, h) = self.display.scaled_widget_size_dip(view.kind, view.size);
+        let (w, h) = display.scaled_widget_size_dip(view.kind, view.size);
         let r2 = REMOVE_BADGE_HIT_DIP * REMOVE_BADGE_HIT_DIP;
         let near = |cx: f32, cy: f32| (lx - cx) * (lx - cx) + (ly - cy) * (ly - cy) <= r2;
         !(near(REMOVE_BADGE_OFFSET_DIP, REMOVE_BADGE_OFFSET_DIP)
@@ -783,10 +945,11 @@ impl Host {
         if view.kind != WidgetKind::NowPlaying {
             return None;
         }
-        let scale = self.display.scale;
+        let display = view.display;
+        let scale = display.scale;
         let lx = (x - view.rect.x) / scale;
         let ly = (y - view.rect.y) / scale;
-        let (dx, dy) = self.display.to_design_coords(view.size, lx, ly);
+        let (dx, dy) = display.to_design_coords(view.size, lx, ly);
         media_view::hit_media_part(view.size, dx, dy).map(|part| (view.id.clone(), part))
     }
 
@@ -962,7 +1125,7 @@ impl Host {
     }
 
     fn overlay_size(&self) -> (f32, f32) {
-        (self.display.width as f32, self.display.height as f32)
+        (self.window_width as f32, self.window_height as f32)
     }
 
     fn publish_layout(&self) {
@@ -987,37 +1150,22 @@ impl Host {
     }
 
     fn refresh_desktop_icons(&mut self) {
-        self.icon_rects = crate::desktop::desktop_icon_rects();
+        // Kept in screen coordinates; converted into host-window client space per display.
+        self.icon_rects_screen = crate::desktop::desktop_icon_rects();
     }
 
-    /// Desktop icon cells plus the notch footprint (expanded by the standard widget gap) that
-    /// slots must stay clear of.
-    fn blocked_rects(&self) -> Vec<Rect> {
-        let mut blocked = self.icon_rects.clone();
-        if let Some(notch) = self.notch_rect {
-            let gap = self.display.gap_px();
-            blocked.push(Rect::new(
-                notch.x - gap,
-                notch.y - gap,
-                notch.w + gap * 2.0,
-                notch.h + gap * 2.0,
-            ));
-        }
-        blocked
-    }
-
-    fn shape_for(&self, rect: Rect, radius_dip: f32) -> Shape {
+    fn shape_for(&self, display: DisplayMetrics, rect: Rect, radius_dip: f32) -> Shape {
         Shape {
             x: rect.x,
             y: rect.y,
             w: rect.w,
             h: rect.h,
-            r: radius_dip * self.display.widget_scale * self.display.scale,
+            r: radius_dip * display.widget_scale * display.scale,
         }
     }
 
-    fn widget_shape(&self, rect: Rect) -> Shape {
-        self.shape_for(rect, WIDGET_RADIUS_DIP)
+    fn widget_shape(&self, display: DisplayMetrics, rect: Rect) -> Shape {
+        self.shape_for(display, rect, WIDGET_RADIUS_DIP)
     }
 
     fn gallery_floats(&self) -> bool {
@@ -1026,11 +1174,12 @@ impl Host {
 
     fn gallery_panel_rect(&self) -> Rect {
         let (w_dip, h_dip) = gallery_view::panel_size();
-        let scale = self.display.scale;
+        let display = self.active_metrics();
+        let scale = display.scale;
         let w = w_dip * scale;
         let h = h_dip * scale;
-        let screen_left = self.display.origin_x as f32;
-        let screen_bottom = (self.display.origin_y + self.display.height) as f32;
+        let screen_left = display.origin_x as f32;
+        let screen_bottom = (display.origin_y + display.height) as f32;
         let dock_top = screen_bottom - GALLERY_DOCK_HEIGHT_DIP * scale;
         let bottom = if self.gallery_floats() {
             dock_top - gallery_view::FLOATING_DOCK_GAP_DIP * scale
@@ -1038,7 +1187,7 @@ impl Host {
             dock_top + GALLERY_DOCK_OVERLAP_DIP * scale
         };
         Rect::new(
-            (screen_left + (self.display.width as f32 - w) / 2.0).round(),
+            (screen_left + (display.width as f32 - w) / 2.0).round(),
             (bottom - h).round(),
             w,
             h,
@@ -1057,12 +1206,13 @@ impl Host {
         layer: &Layer,
         photo_override: Option<Option<&ImageFrame>>,
     ) -> Result<(), String> {
-        let (w, h) = self.display.scaled_widget_size_dip(view.kind, view.size);
+        let display = view.display;
+        let (w, h) = display.scaled_widget_size_dip(view.kind, view.size);
         let hover = match (&self.hover, view.kind) {
             (Some((id, action)), WidgetKind::Calendar) if id == &view.id => Some(*action),
             _ => None,
         };
-        let scale = self.display.scale;
+        let scale = display.scale;
         let now = self.now;
         let settings = &self.settings;
         let gfx = &self.gfx;
@@ -1096,7 +1246,7 @@ impl Host {
         let show_remove = self.gallery.open && self.edit_hover.as_deref() == Some(view.id.as_str());
         let show_photo_badge = show_remove && kind == WidgetKind::Photos;
         let show_pause_badge = show_photo_badge && view.slideshow.badge_visible();
-        let (sx, sy) = self.display.design_scale(size);
+        let (sx, sy) = display.design_scale(size);
         err(layer.paint(w, h, scale, |dc| {
             // Painters are authored on the 200×200 / 412×200 design canvas; map that canvas onto
             // the current macOS footprint so type, padding, art and controls scale proportionally.
@@ -1187,7 +1337,7 @@ impl Host {
     }
 
     fn paint_gallery(&self) -> Result<(), String> {
-        let scale = self.display.scale;
+        let scale = self.active_metrics().scale;
         let now = self.now;
         let settings = &self.settings;
         let hovered = self.gallery.hovered;
@@ -1219,7 +1369,7 @@ impl Host {
     }
 
     fn paint_ghost(&self, kind: WidgetKind) -> Result<(), String> {
-        let scale = self.display.scale;
+        let scale = self.active_metrics().scale;
         let now = self.now;
         let settings = &self.settings;
         let gfx = &self.gfx;
@@ -1237,10 +1387,13 @@ impl Host {
         err(glass.apply_theme(&palette, self.blur_active()))?;
         let content = err(self.gfx.layer())?;
         err(glass.attach_content(&err(content.visual.cast::<Visual>())?))?;
+        let (display_id, display) = self.view_display(&instance.display);
         Ok(WidgetView {
             id: instance.id.clone(),
             kind: instance.kind,
             size: instance.size,
+            display_id,
+            display,
             glass,
             content,
             outgoing: Vec::new(),
@@ -1265,18 +1418,19 @@ impl Host {
         if !self.layout.is_legacy() {
             return false;
         }
-        let display = self.display;
-        let old_scale = display.scale;
-        let width_dip = display.width as f32 / old_scale;
-        let height_dip = display.height as f32 / old_scale;
-        let origin_x = display.origin_x as f32;
-        let origin_y = display.origin_y as f32;
-        let mut entries: Vec<(String, WidgetKind, WidgetSize, Rect)> = self
+        let displays = self.displays.clone();
+        let icons = self.icon_rects_screen.clone();
+        let notches = self.notch_rects_screen.clone();
+        let origin = (self.window_origin_x, self.window_origin_y);
+        let mut entries: Vec<(usize, String, WidgetKind, WidgetSize, Rect)> = self
             .layout
             .widgets
             .iter()
             .map(|widget| {
+                let index = display_index_in(&displays, &widget.display);
+                let display = displays[index].metrics;
                 (
+                    index,
                     widget.id.clone(),
                     widget.kind,
                     widget.size,
@@ -1285,15 +1439,23 @@ impl Host {
             })
             .collect();
         entries.sort_by(|a, b| {
-            a.3.y
-                .total_cmp(&b.3.y)
-                .then_with(|| a.3.x.total_cmp(&b.3.x))
+            a.0.cmp(&b.0)
+                .then_with(|| a.4.y.total_cmp(&b.4.y))
+                .then_with(|| a.4.x.total_cmp(&b.4.x))
         });
-        let margin = GAP_DIP * display.widget_scale;
-        let k = LEGACY_LAYOUT_SCALE * display.widget_scale;
-        let blocked = self.blocked_rects();
-        let mut placed: Vec<Rect> = Vec::with_capacity(entries.len());
-        for (id, kind, size, old_rect) in entries {
+        let k = LEGACY_LAYOUT_SCALE;
+        let mut placed: HashMap<String, Vec<Rect>> = HashMap::new();
+        let mut blocked_by: HashMap<String, Vec<Rect>> = HashMap::new();
+        for (display_index, id, kind, size, old_rect) in entries {
+            let info = &displays[display_index];
+            let display = info.metrics;
+            let old_scale = display.scale;
+            let width_dip = display.width as f32 / old_scale;
+            let height_dip = display.height as f32 / old_scale;
+            let origin_x = display.origin_x as f32;
+            let origin_y = display.origin_y as f32;
+            let margin = GAP_DIP * display.widget_scale;
+            let k = k * display.widget_scale;
             let (old_w_dip, old_h_dip) = legacy_widget_size_dip(size);
             let (new_w_dip, new_h_dip) = display.scaled_widget_size_dip(kind, size);
             let old_x = (old_rect.x - origin_x) / old_scale;
@@ -1330,46 +1492,67 @@ impl Host {
                 new_w_dip * old_scale,
                 new_h_dip * old_scale,
             );
+            let placed_for = placed.entry(info.id.clone()).or_default();
+            let blocked = blocked_by
+                .entry(info.id.clone())
+                .or_insert_with(|| blocked_rects_for(info, &icons, &notches, origin));
             if let Some((col, row)) =
-                nearest_free_slot_avoiding(display, kind, size, target, &placed, &blocked)
-                    .or_else(|| nearest_free_slot(display, kind, size, target, &placed))
+                nearest_free_slot_avoiding(display, kind, size, target, placed_for, blocked)
+                    .or_else(|| nearest_free_slot(display, kind, size, target, placed_for))
             {
                 let placement = slot_placement(display, kind, size, col, row);
                 self.layout.set_placement(&id, placement);
-                placed.push(slot_rect(display, kind, size, col, row));
+                placed_for.push(slot_rect(display, kind, size, col, row));
             } else {
-                placed.push(target);
+                placed_for.push(target);
             }
         }
         self.layout.set_current_version();
         true
     }
 
-    /// Resolves every widget in layout order onto the nearest non-overlapping grid slot, keeping
-    /// the consistent 16-DIP gap. Also snaps older free/overlapping layouts on startup or sync.
+    /// Resolves every widget in layout order onto the nearest non-overlapping grid slot on its own
+    /// display, keeping the consistent 16-DIP gap. Also snaps older free/overlapping layouts on
+    /// startup or sync, and re-homes widgets whose monitor was disconnected onto the primary.
     fn resolve_layout_overlaps(&mut self) {
         self.refresh_desktop_icons();
-        let blocked = self.blocked_rects();
-        let mut placed: Vec<Rect> = Vec::with_capacity(self.layout.widgets.len());
+        let displays = self.displays.clone();
+        let icons = self.icon_rects_screen.clone();
+        let notches = self.notch_rects_screen.clone();
+        let origin = (self.window_origin_x, self.window_origin_y);
+        let mut placed_by: HashMap<String, Vec<Rect>> = HashMap::new();
+        let mut blocked_by: HashMap<String, Vec<Rect>> = HashMap::new();
         for widget in &mut self.layout.widgets {
-            let target = widget_rect_px(self.display, widget.kind, widget.size, &widget.placement);
+            let index = if let Some(index) = display_index_for_ref_in(&displays, &widget.display) {
+                index
+            } else {
+                widget.display = "primary".to_string();
+                primary_display_index_in(&displays)
+            };
+            let info = &displays[index];
+            let display = info.metrics;
+            let placed = placed_by.entry(info.id.clone()).or_default();
+            let blocked = blocked_by
+                .entry(info.id.clone())
+                .or_insert_with(|| blocked_rects_for(info, &icons, &notches, origin));
+            let target = widget_rect_px(display, widget.kind, widget.size, &widget.placement);
             let slot = nearest_free_slot_avoiding(
-                self.display,
+                display,
                 widget.kind,
                 widget.size,
                 target,
-                &placed,
-                &blocked,
+                placed,
+                blocked,
             )
-            .or_else(|| nearest_free_slot(self.display, widget.kind, widget.size, target, &placed));
+            .or_else(|| nearest_free_slot(display, widget.kind, widget.size, target, placed));
             if let Some((col, row)) = slot {
-                widget.placement = slot_placement(self.display, widget.kind, widget.size, col, row);
-                placed.push(slot_rect(self.display, widget.kind, widget.size, col, row));
+                widget.placement = slot_placement(display, widget.kind, widget.size, col, row);
+                placed.push(slot_rect(display, widget.kind, widget.size, col, row));
             } else {
                 let quantized =
-                    quantize_placement(self.display, widget.kind, widget.size, &widget.placement);
+                    quantize_placement(display, widget.kind, widget.size, &widget.placement);
                 placed.push(widget_rect_px(
-                    self.display,
+                    display,
                     widget.kind,
                     widget.size,
                     &quantized,
@@ -1422,7 +1605,10 @@ impl Host {
                     .create_view(instance)
                     .map_err(|e| format!("create view {}: {e}", instance.id))?,
             };
-            let rect = widget_rect_px(self.display, view.kind, view.size, &instance.placement);
+            let (display_id, display) = self.view_display(&instance.display);
+            view.display_id = display_id;
+            view.display = display;
+            let rect = widget_rect_px(display, view.kind, view.size, &instance.placement);
             view.rect = rect;
             view.size = instance.size;
             view.photo_focus = instance.photo_focus.unwrap_or([0.5, 0.5]);
@@ -1444,7 +1630,7 @@ impl Host {
             view.glass
                 .apply_theme(&self.palette(), self.blur_active())
                 .map_err(|e| e.to_string())?;
-            let shape = self.widget_shape(rect);
+            let shape = self.widget_shape(view.display, rect);
             err(view.glass.move_to(shape, [None; 5]))
                 .map_err(|e| format!("move view {}: {e}", view.id))?;
             // Existing widgets stay visible in edit mode; the gallery panel floats above them.
@@ -1524,7 +1710,7 @@ impl Host {
 
     fn refresh_region(&self) {
         if self.gallery.open {
-            set_full_region(self.input, self.display.width, self.display.height);
+            set_full_region(self.input, self.window_width, self.window_height);
         } else {
             let rects: Vec<Rect> = self.views.iter().map(|view| view.rect).collect();
             set_union_region(self.input, &rects);
@@ -1627,10 +1813,11 @@ impl Host {
         if view.kind != WidgetKind::Calendar {
             return None;
         }
-        let scale = self.display.scale;
+        let display = view.display;
+        let scale = display.scale;
         let lx = (x - view.rect.x) / scale;
         let ly = (y - view.rect.y) / scale;
-        let (dx, dy) = self.display.to_design_coords(view.size, lx, ly);
+        let (dx, dy) = display.to_design_coords(view.size, lx, ly);
         match calendar_view::hit_calendar(view.size, dx, dy) {
             CalendarHit::Action(action) => Some((view.id.clone(), action)),
             CalendarHit::Drag => None,
@@ -1681,7 +1868,7 @@ impl Host {
         err(self.gallery.ghost.visual.SetIsVisible(false))?;
         self.raise_gallery_layers()?;
 
-        set_full_region(self.input, self.display.width, self.display.height);
+        set_full_region(self.input, self.window_width, self.window_height);
         raise_for_gallery(self.show);
         raise_for_gallery(self.input);
         self.gallery.raised = true;
@@ -1893,7 +2080,8 @@ impl Host {
             return Ok(());
         }
         let state = widget.state.clone();
-        let picked = photo::pick_folders(self.input.0 as isize);
+        let strings = self.settings.strings.clone();
+        let picked = photo::pick_folders(self.input.0 as isize, &strings.photos_choose_folders);
         if picked.is_empty() {
             return Ok(());
         }
@@ -2047,38 +2235,46 @@ impl Host {
         drop_center: Option<(f32, f32)>,
     ) -> Result<(), String> {
         let size = default_size(kind);
+        let target_index = match drop_center {
+            Some((cx, cy)) => self.display_at_point(cx, cy),
+            None => self.active_display_index(),
+        };
+        let target_info = self.displays[target_index].clone();
+        let display = target_info.metrics;
+        let display_ref = self.display_ref_for_index(target_index);
         let target = match drop_center {
             Some((cx, cy)) => {
-                let (w_px, h_px) = widget_size_px(self.display, kind, size);
-                free_drag_rect(self.display, kind, size, cx - w_px / 2.0, cy - h_px / 2.0)
+                let (w_px, h_px) = widget_size_px(display, kind, size);
+                free_drag_rect(display, kind, size, cx - w_px / 2.0, cy - h_px / 2.0)
             }
             None => {
                 let initial = default_new_position(self.layout.widgets.len());
-                widget_rect_px(self.display, kind, size, &initial)
+                widget_rect_px(display, kind, size, &initial)
             }
         };
         self.refresh_desktop_icons();
-        // Resolve against every widget currently on the desktop so a click-added widget can never
-        // land on top of an existing one, even when the default spawn point is already occupied.
+        // Resolve against every widget currently on the same display so a click-added widget can
+        // never land on top of an existing one, even when the default spawn point is occupied.
         let others: Vec<Rect> = self
             .layout
             .widgets
             .iter()
-            .map(|widget| widget_rect_px(self.display, widget.kind, widget.size, &widget.placement))
+            .filter(|widget| self.resolve_display_index(&widget.display) == target_index)
+            .map(|widget| widget_rect_px(display, widget.kind, widget.size, &widget.placement))
             .collect();
-        let blocked = self.blocked_rects();
-        let (col, row) =
-            nearest_free_slot_avoiding(self.display, kind, size, target, &others, &blocked)
-                .or_else(|| nearest_free_slot(self.display, kind, size, target, &others))
-                .ok_or_else(|| "No room on the desktop for another widget".to_string())?;
-        let placement = slot_placement(self.display, kind, size, col, row);
-        let rect = slot_rect(self.display, kind, size, col, row);
+        let blocked = self.display_blocked_rects(&target_info);
+        let (col, row) = nearest_free_slot_avoiding(display, kind, size, target, &others, &blocked)
+            .or_else(|| nearest_free_slot(display, kind, size, target, &others))
+            .ok_or_else(|| "No room on the desktop for another widget".to_string())?;
+        let placement = slot_placement(display, kind, size, col, row);
+        let rect = slot_rect(display, kind, size, col, row);
         debug_assert!(others.iter().all(|other| !crate::geometry::rects_conflict(
             rect,
             *other,
-            self.display.gap_px()
+            display.gap_px()
         )));
-        self.layout.add(kind, size, placement);
+        let id = self.layout.add(kind, size, placement);
+        self.layout.set_display(&id, &display_ref);
         self.sync_views().map_err(|e| format!("sync views: {e}"))?;
         self.refresh_region();
         self.commit_layout();
@@ -2086,18 +2282,19 @@ impl Host {
     }
 
     fn on_gallery_move(&mut self, x: f32, y: f32) -> Result<(), String> {
+        let active_scale = self.active_metrics().scale;
         if let Some(drag) = self.gallery.drag.as_mut() {
             drag.cur_x = x;
             drag.cur_y = y;
             if !drag.dragging {
                 let dx = x - drag.start_x;
                 let dy = y - drag.start_y;
-                if dx * dx + dy * dy > (4.0 * self.display.scale) * (4.0 * self.display.scale) {
+                if dx * dx + dy * dy > (4.0 * active_scale) * (4.0 * active_scale) {
                     drag.dragging = true;
                 }
             }
             let kind = drag.kind;
-            let scale = self.display.scale;
+            let scale = active_scale;
             let ghost_w = gallery_view::GHOST_W * scale;
             let ghost_h = gallery_view::GHOST_H * scale;
             let _ = self.gallery.ghost.visual.SetOffset(Vector3 {
@@ -2110,7 +2307,7 @@ impl Host {
             return Ok(());
         }
         let panel = self.gallery.panel_rect;
-        let scale = self.display.scale;
+        let scale = active_scale;
         let lx = (x - panel.x) / scale;
         let ly = (y - panel.y) / scale;
         let (hovered, close_hover) = match gallery_view::hit_gallery(lx, ly) {
@@ -2126,7 +2323,7 @@ impl Host {
             return Ok(());
         }
         let panel = self.gallery.panel_rect;
-        let scale = self.display.scale;
+        let scale = self.active_metrics().scale;
         let lx = (x - panel.x) / scale;
         let ly = (y - panel.y) / scale;
         match gallery_view::hit_gallery(lx, ly) {
@@ -2172,7 +2369,7 @@ impl Host {
         }
         let _ = self.gallery.ghost.visual.SetIsVisible(false);
         let panel = self.gallery.panel_rect;
-        let scale = self.display.scale;
+        let scale = self.active_metrics().scale;
         let lx = (x - panel.x) / scale;
         let ly = (y - panel.y) / scale;
         let outside = matches!(gallery_view::hit_gallery(lx, ly), GalleryHit::Outside);
@@ -2190,24 +2387,33 @@ impl Host {
     }
 
     fn on_widget_move(&mut self, x: f32, y: f32) -> Result<(), String> {
-        let scale = self.display.scale;
-        let Some(drag) = self.drag.as_mut() else {
+        if self.drag.is_none() {
             if self.gallery.open {
                 return Ok(());
             }
             let next = self.widget_hover_at(x, y);
             return self.set_hover(next);
-        };
-        if !drag.moved {
-            let dx = x - drag.start_x;
-            let dy = y - drag.start_y;
-            if dx * dx + dy * dy > (3.0 * scale) * (3.0 * scale) {
-                drag.moved = true;
-            } else {
-                return Ok(());
+        }
+        let target_index = self.display_at_point(x, y);
+        let target_id = self.displays[target_index].id.clone();
+        let target_display = self.displays[target_index].metrics;
+        {
+            let drag = self.drag.as_mut().expect("checked above");
+            if !drag.moved {
+                let dx = x - drag.start_x;
+                let dy = y - drag.start_y;
+                let threshold = 3.0 * target_display.scale;
+                if dx * dx + dy * dy > threshold * threshold {
+                    drag.moved = true;
+                } else {
+                    return Ok(());
+                }
             }
         }
-        let (id, grab_dx, grab_dy) = (drag.id.clone(), drag.grab_dx, drag.grab_dy);
+        let (id, grab_dx, grab_dy) = {
+            let drag = self.drag.as_ref().expect("checked above");
+            (drag.id.clone(), drag.grab_dx, drag.grab_dy)
+        };
         let Some(index) = self.view_index(&id) else {
             return Ok(());
         };
@@ -2216,44 +2422,55 @@ impl Host {
             (view.kind, view.size)
         };
         // Free, continuous cursor-following while dragging; slot resolution happens on release.
-        let rect = free_drag_rect(self.display, kind, size, x - grab_dx, y - grab_dy);
+        let rect = free_drag_rect(target_display, kind, size, x - grab_dx, y - grab_dy);
+        let switched = self.views[index].display_id != target_id;
+        if switched {
+            // Crossing onto a monitor with a different DPI repaints the card at that display's
+            // scale before it is dropped there.
+            self.views[index].display_id = target_id;
+            self.views[index].display = target_display;
+        }
         self.views[index].rect = rect;
-        let shape = self.widget_shape(rect);
+        if switched {
+            self.paint_view(&self.views[index])?;
+        }
+        let shape = self.widget_shape(target_display, rect);
         err(self.views[index].glass.move_to(shape, [None; 5]))
     }
 
     fn on_photo_pan_move(&mut self, x: f32, y: f32) -> Result<(), String> {
-        let scale = self.display.scale;
         let Some(pan) = self.photo_pan.as_mut() else {
             return Ok(());
         };
+        let (pan_scale, pan_id) = (pan.scale, pan.id.clone());
         let dx = x - pan.start_x;
         let dy = y - pan.start_y;
         if !pan.moved {
-            if dx * dx + dy * dy > (3.0 * scale) * (3.0 * scale) {
+            if dx * dx + dy * dy > (3.0 * pan_scale) * (3.0 * pan_scale) {
                 pan.moved = true;
             } else {
                 return Ok(());
             }
         }
-        let id = pan.id.clone();
+        let id = pan_id;
         let start_focus = pan.start_focus;
         let Some(index) = self.view_index(&id) else {
             return Ok(());
         };
-        let (size, frame_dims, zoom) = {
+        let (size, display, frame_dims, zoom) = {
             let view = &self.views[index];
             let Some(frame) = view.photo.as_ref() else {
                 return Ok(());
             };
             (
                 view.size,
+                view.display,
                 (frame.width as f32, frame.height as f32),
                 view.photo_zoom.clamp(1.0, 4.0),
             )
         };
         let (w, h) = design_size_dip(size);
-        let (sx_scale, sy_scale) = self.display.design_scale(size);
+        let (sx_scale, sy_scale) = display.design_scale(size);
         let (iw, ih) = frame_dims;
         let dest_aspect = w / h;
         let (sw, sh) = if iw / ih > dest_aspect {
@@ -2264,8 +2481,8 @@ impl Host {
         let sw = (sw / zoom).max(1.0);
         let sh = (sh / zoom).max(1.0);
         // Convert cursor travel in physical pixels to the painter's design canvas.
-        let dx_design = dx / scale / sx_scale;
-        let dy_design = dy / scale / sy_scale;
+        let dx_design = dx / pan_scale / sx_scale;
+        let dy_design = dy / pan_scale / sy_scale;
         let x_range = (iw - sw).max(0.0);
         let y_range = (ih - sh).max(0.0);
         let focus_x = if x_range > 0.0 {
@@ -2328,6 +2545,11 @@ impl Host {
 
     fn start_widget_drag(&mut self, id: &str, x: f32, y: f32, rect: Rect) -> Result<(), String> {
         let id = id.to_string();
+        let original_display = self
+            .layout
+            .get(&id)
+            .map(|widget| widget.display.clone())
+            .unwrap_or_else(|| "primary".to_string());
         let original = self
             .layout
             .get(&id)
@@ -2344,6 +2566,7 @@ impl Host {
             start_y: y,
             moved: false,
             original,
+            original_display,
         });
         unsafe {
             let _ = SetCapture(self.input);
@@ -2383,10 +2606,11 @@ impl Host {
             return Ok(());
         };
         let view = &self.views[index];
-        let scale = self.display.scale;
+        let display = view.display;
+        let scale = display.scale;
         let lx = (x - view.rect.x) / scale;
         let ly = (y - view.rect.y) / scale;
-        let (dx, dy) = self.display.to_design_coords(view.size, lx, ly);
+        let (dx, dy) = display.to_design_coords(view.size, lx, ly);
         let id = view.id.clone();
         let size = view.size;
         let cursor = {
@@ -2409,10 +2633,11 @@ impl Host {
             return false;
         };
         let view = &self.views[index];
-        let scale = self.display.scale;
+        let display = view.display;
+        let scale = display.scale;
         let lx = (x - view.rect.x) / scale;
         let ly = (y - view.rect.y) / scale;
-        let (dx, dy) = self.display.to_design_coords(view.size, lx, ly);
+        let (dx, dy) = display.to_design_coords(view.size, lx, ly);
         match edit.target {
             TextTarget::Notes => notes_view::hit_notes(view.size, dx, dy),
             TextTarget::TodoAdd => todo_view::add_input_rect(view.size).contains(dx, dy),
@@ -2590,10 +2815,11 @@ impl Host {
         }
         let index = self.view_at(x, y)?;
         let view = &self.views[index];
-        let scale = self.display.scale;
+        let display = view.display;
+        let scale = display.scale;
         let lx = (x - view.rect.x) / scale;
         let ly = (y - view.rect.y) / scale;
-        let (dx, dy) = self.display.to_design_coords(view.size, lx, ly);
+        let (dx, dy) = display.to_design_coords(view.size, lx, ly);
         Some((index, view.kind, view.size, dx, dy))
     }
 
@@ -2628,16 +2854,19 @@ impl Host {
         let Some(index) = self.view_at(x, y) else {
             return Ok(());
         };
-        let scale = self.display.scale;
-        let (id, kind, size, rect, photo_focus, has_photo) = {
+        let (scale, display, (id, kind, size, rect, photo_focus, has_photo)) = {
             let view = &self.views[index];
             (
-                view.id.clone(),
-                view.kind,
-                view.size,
-                view.rect,
-                view.photo_focus,
-                view.photo.is_some(),
+                view.display.scale,
+                view.display,
+                (
+                    view.id.clone(),
+                    view.kind,
+                    view.size,
+                    view.rect,
+                    view.photo_focus,
+                    view.photo.is_some(),
+                ),
             )
         };
         let lx = (x - rect.x) / scale;
@@ -2646,7 +2875,7 @@ impl Host {
             // In edit mode the top-right badge removes the widget; Photos also gets a change-photo
             // badge to its left and a move badge at the top-left so dragging the photo can pan its
             // crop instead of moving the card.
-            let (w, _) = self.display.scaled_widget_size_dip(kind, size);
+            let (w, _) = display.scaled_widget_size_dip(kind, size);
             let hit_radius = REMOVE_BADGE_HIT_DIP * REMOVE_BADGE_HIT_DIP;
             if kind == WidgetKind::Photos {
                 let mx = lx - REMOVE_BADGE_OFFSET_DIP;
@@ -2659,7 +2888,13 @@ impl Host {
                 let py = ly - REMOVE_BADGE_OFFSET_DIP;
                 if px * px + py * py <= hit_radius {
                     self.gallery_press = None;
-                    if let Some(path) = photo::pick_photo_file(self.input.0 as isize) {
+                    let strings = self.settings.strings.clone();
+                    if let Some(path) = photo::pick_photo_file(
+                        self.input.0 as isize,
+                        &strings.photos_pick_title,
+                        &strings.photos_filter_images,
+                        &strings.photos_filter_all_files,
+                    ) {
                         // Picking a single photo switches the widget out of slideshow mode so the
                         // chosen image is what appears on the card.
                         if let Some(widget) = self.layout.get(&id) {
@@ -2701,6 +2936,7 @@ impl Host {
                     start_x: x,
                     start_y: y,
                     start_focus: photo_focus,
+                    scale,
                     moved: false,
                 });
                 self.set_cursor_mode(1);
@@ -2714,20 +2950,20 @@ impl Host {
 
         // Normal desktop mode: widgets cannot be picked up; only interactive controls respond.
         if kind == WidgetKind::NowPlaying && self.media.has_media {
-            let (dx, dy) = self.display.to_design_coords(size, lx, ly);
+            let (dx, dy) = display.to_design_coords(size, lx, ly);
             if let Some(part) = media_view::hit_media_part(size, dx, dy) {
                 self.on_media_down(&id, part, dx)?;
                 return Ok(());
             }
         }
         if kind == WidgetKind::Calendar {
-            let (dx, dy) = self.display.to_design_coords(size, lx, ly);
+            let (dx, dy) = display.to_design_coords(size, lx, ly);
             if let CalendarHit::Action(action) = calendar_view::hit_calendar(size, dx, dy) {
                 return self.apply_calendar_action(index, action);
             }
         }
         if kind == WidgetKind::Todo {
-            let (dx, dy) = self.display.to_design_coords(size, lx, ly);
+            let (dx, dy) = display.to_design_coords(size, lx, ly);
             let state = TodoState::from_value(&self.views[index].state);
             let adding = self
                 .text_edit
@@ -2759,7 +2995,7 @@ impl Host {
             }
         }
         if kind == WidgetKind::Notes {
-            let (dx, dy) = self.display.to_design_coords(size, lx, ly);
+            let (dx, dy) = display.to_design_coords(size, lx, ly);
             if notes_view::hit_notes(size, dx, dy) {
                 let state = NotesState::from_value(&self.views[index].state);
                 self.begin_text_edit(&id, TextTarget::Notes, &state.text)?;
@@ -2810,11 +3046,12 @@ impl Host {
             self.media_volume_drag = None;
             return Ok(());
         };
-        let scale = self.display.scale;
+        let display = self.views[index].display;
+        let scale = display.scale;
         let rect = self.views[index].rect;
         let size = self.views[index].size;
         let lx = (x - rect.x) / scale;
-        let (design_x, _) = self.display.to_design_coords(size, lx, 0.0);
+        let (design_x, _) = display.to_design_coords(size, lx, 0.0);
         self.media_hover = Some((id.clone(), MediaPart::Volume));
         self.apply_volume_from_x(&id, design_x)?;
         let _ = y;
@@ -2874,42 +3111,57 @@ impl Host {
             self.refresh_region();
             return Ok(());
         };
-        let (kind, size, target) = {
+        let (kind, size, target, display, display_id) = {
             let view = &self.views[index];
-            (view.kind, view.size, view.rect)
+            (
+                view.kind,
+                view.size,
+                view.rect,
+                view.display,
+                view.display_id.clone(),
+            )
         };
+        let target_index = display_index_in(&self.displays, &display_id);
+        let target_info = self.displays[target_index].clone();
+        let target_ref = self.display_ref_for_index(target_index);
         let others: Vec<Rect> = self
             .views
             .iter()
             .enumerate()
-            .filter(|(other_index, _)| *other_index != index)
+            .filter(|(other_index, view)| *other_index != index && view.display_id == display_id)
             .map(|(_, view)| view.rect)
             .collect();
         // Snap to the nearest slot that leaves the consistent gap and keeps desktop icons visible;
-        // if the desktop is full, return to the widget's previous slot instead of overlapping.
+        // if the target display is full, return to the widget's previous slot instead of overlapping.
         self.refresh_desktop_icons();
-        let blocked = self.blocked_rects();
+        let blocked = self.display_blocked_rects(&target_info);
         let (placement, rect, moved) = if let Some((col, row)) =
-            nearest_free_slot_avoiding(self.display, kind, size, target, &others, &blocked)
+            nearest_free_slot_avoiding(display, kind, size, target, &others, &blocked)
         {
-            let placement = slot_placement(self.display, kind, size, col, row);
-            let moved = placement != drag.original;
-            (
-                placement,
-                slot_rect(self.display, kind, size, col, row),
-                moved,
-            )
+            let placement = slot_placement(display, kind, size, col, row);
+            let moved = placement != drag.original || target_ref != drag.original_display;
+            (placement, slot_rect(display, kind, size, col, row), moved)
         } else {
-            let rect = widget_rect_px(self.display, kind, size, &drag.original);
-            (drag.original, rect, false)
+            let original_index = self.resolve_display_index(&drag.original_display);
+            let original_info = self.displays[original_index].clone();
+            let original_display = original_info.metrics;
+            let rect = widget_rect_px(original_display, kind, size, &drag.original);
+            if display_id != original_info.id {
+                let view = &mut self.views[index];
+                view.display_id = original_info.id.clone();
+                view.display = original_display;
+                self.paint_view(&self.views[index])?;
+            }
+            (drag.original.clone(), rect, false)
         };
         self.views[index].rect = rect;
-        let shape = self.widget_shape(rect);
+        let shape = self.widget_shape(self.views[index].display, rect);
         let spring = snap_spring();
         err(self.views[index]
             .glass
             .move_to(shape, [Some(spring), Some(spring), None, None, None]))?;
         if moved {
+            self.layout.set_display(&drag.id, &target_ref);
             self.layout.set_placement(&drag.id, placement);
             self.commit_layout();
         }
@@ -2957,27 +3209,29 @@ impl Host {
         {
             self.finish_text_edit(true, true)?;
         }
-        let (kind, old_rect) = {
+        let (kind, old_rect, display, display_id) = {
             let view = &self.views[index];
-            (view.kind, view.rect)
+            (view.kind, view.rect, view.display, view.display_id.clone())
         };
-        let target = free_drag_rect(self.display, kind, size, old_rect.x, old_rect.y);
+        let display_index = display_index_in(&self.displays, &display_id);
+        let display_info = self.displays[display_index].clone();
+        let target = free_drag_rect(display, kind, size, old_rect.x, old_rect.y);
         let others: Vec<Rect> = self
             .views
             .iter()
             .enumerate()
-            .filter(|(other_index, _)| *other_index != index)
+            .filter(|(other_index, view)| *other_index != index && view.display_id == display_id)
             .map(|(_, view)| view.rect)
             .collect();
         self.refresh_desktop_icons();
-        let blocked = self.blocked_rects();
+        let blocked = self.display_blocked_rects(&display_info);
         let Some((col, row)) =
-            nearest_free_slot_avoiding(self.display, kind, size, target, &others, &blocked)
+            nearest_free_slot_avoiding(display, kind, size, target, &others, &blocked)
         else {
             return Ok(());
         };
-        let placement = slot_placement(self.display, kind, size, col, row);
-        let rect = slot_rect(self.display, kind, size, col, row);
+        let placement = slot_placement(display, kind, size, col, row);
+        let rect = slot_rect(display, kind, size, col, row);
         self.cleanup_morphs();
         self.layout.set_size(id, size, placement);
         if self
@@ -3023,7 +3277,7 @@ impl Host {
             Duration::from_millis(20),
         ))?;
 
-        let shape = self.widget_shape(rect);
+        let shape = self.widget_shape(display, rect);
         let spring = Spring::from_framer(360.0, 30.0, 1.0);
         err(self.views[index].glass.move_to(
             shape,
@@ -3231,7 +3485,7 @@ impl Host {
                     self.on_widget_up(fx, fy)
                 } else if self.gallery.open {
                     let panel = self.gallery.panel_rect;
-                    let scale = self.display.scale;
+                    let scale = self.active_metrics().scale;
                     let lx = (fx - panel.x) / scale;
                     let ly = (fy - panel.y) / scale;
                     let hit = gallery_view::hit_gallery(lx, ly);
@@ -3303,24 +3557,46 @@ impl Host {
         Ok(())
     }
 
-    /// Re-reads the primary monitor after a DPI/resolution/display-setting change and rebuilds the
-    /// native surfaces, hit regions and layout placements at the new scale.
+    /// Re-reads every monitor after a DPI/resolution/display-setting change and rebuilds the native
+    /// surfaces, hit regions and layout placements at the new per-display scales.
     fn on_display_changed(&mut self) -> Result<(), String> {
         if self.text_edit.is_some() {
             self.finish_text_edit(true, true)?;
         }
-        let Ok(display) =
-            primary_display().map(|display| display.with_widget_scale(self.settings.widget_scale))
-        else {
+        let Ok(layout) = load_desktop_layout(self.settings.widget_scale) else {
             return Ok(());
         };
-        if display == self.display {
-            // Settings can change without altering the monitor; still keep desktop anchoring.
+        let same = layout.displays.len() == self.displays.len()
+            && layout.width == self.window_width
+            && layout.height == self.window_height
+            && layout.origin_x == self.window_origin_x
+            && layout.origin_y == self.window_origin_y
+            && layout
+                .displays
+                .iter()
+                .zip(self.displays.iter())
+                .all(|(a, b)| {
+                    a.id == b.id && a.is_primary == b.is_primary && a.metrics == b.metrics
+                });
+        if same {
+            // Settings can change without altering the monitors; still keep desktop anchoring.
             self.reassert_left = 1;
             return Ok(());
         }
         let old_overlay = self.overlay_size();
-        self.display = display;
+        let previous_active = self.active_display.clone();
+        self.displays = layout.displays;
+        self.window_origin_x = layout.origin_x;
+        self.window_origin_y = layout.origin_y;
+        self.window_width = layout.width;
+        self.window_height = layout.height;
+        if display_index_for_ref_in(&self.displays, &previous_active).is_none() {
+            let primary = primary_display_index_in(&self.displays);
+            self.active_display = self.displays[primary].id.clone();
+        } else {
+            let index = display_index_in(&self.displays, &previous_active);
+            self.active_display = self.displays[index].id.clone();
+        }
         self.refresh_desktop_icons();
         let overlay = self.overlay_size();
         unsafe {
@@ -3328,19 +3604,19 @@ impl Host {
             let _ = SetWindowPos(
                 self.show,
                 None,
-                display.origin_x,
-                display.origin_y,
-                display.width,
-                display.height,
+                layout.origin_x,
+                layout.origin_y,
+                layout.width,
+                layout.height,
                 flags,
             );
             let _ = SetWindowPos(
                 self.input,
                 None,
-                display.origin_x,
-                display.origin_y,
-                display.width,
-                display.height,
+                layout.origin_x,
+                layout.origin_y,
+                layout.width,
+                layout.height,
                 flags,
             );
         }
@@ -3352,7 +3628,11 @@ impl Host {
         // Painters are scale-agnostic DIPs: re-sync moves every card to the new DPI-scaled slot
         // and repaints each surface at the new pixel size.
         self.reset_media_interaction();
-        if self.photo_pan.take().is_some() || self.drag.take().is_some() {
+        let cancelled = self.photo_pan.take().is_some()
+            | self.drag.take().is_some()
+            | self.gallery.drag.take().is_some();
+        if cancelled {
+            let _ = self.gallery.ghost.visual.SetIsVisible(false);
             unsafe {
                 let _ = ReleaseCapture();
             }
@@ -3386,10 +3666,17 @@ impl Host {
     /// opacity and text colours; calendar weekday ordering can change grid padding via repaint.
     fn apply_settings(&mut self, settings: WidgetSettings) -> Result<(), String> {
         let scale_changed = (self.settings.widget_scale - settings.widget_scale).abs() > 0.0001;
+        let widget_scale = settings.widget_scale;
         self.settings = settings;
-        self.display.widget_scale = self.settings.widget_scale;
+        for display in &mut self.displays {
+            display.metrics = display.metrics.with_widget_scale(widget_scale);
+        }
         if scale_changed {
-            if self.drag.take().is_some() || self.photo_pan.take().is_some() {
+            let cancelled = self.drag.take().is_some()
+                | self.photo_pan.take().is_some()
+                | self.gallery.drag.take().is_some();
+            if cancelled {
+                let _ = self.gallery.ghost.visual.SetIsVisible(false);
                 unsafe {
                     let _ = ReleaseCapture();
                 }
@@ -3401,6 +3688,7 @@ impl Host {
             self.commit_layout();
             if self.gallery.open {
                 self.gallery.panel_rect = self.gallery_panel_rect();
+                self.paint_gallery()?;
                 self.position_gallery_layer()?;
             }
         } else {
@@ -3516,10 +3804,33 @@ impl Host {
                 self.apply_settings(settings)?;
                 Ok(false)
             }
-            Command::SetNotchExclusion(rect) => {
-                self.notch_rect = rect.filter(|rect| {
-                    rect.w.is_finite() && rect.h.is_finite() && rect.w > 0.0 && rect.h > 0.0
-                });
+            Command::SetNotchExclusions(rects) => {
+                self.notch_rects_screen = rects
+                    .into_iter()
+                    .filter(|rect| {
+                        rect.w.is_finite() && rect.h.is_finite() && rect.w > 0.0 && rect.h > 0.0
+                    })
+                    .collect();
+                Ok(false)
+            }
+            Command::SetActiveDisplay(reference) => {
+                let index = reference
+                    .as_deref()
+                    .map(|reference| display_index_in(&self.displays, reference))
+                    .unwrap_or_else(|| primary_display_index_in(&self.displays));
+                let id = self.displays[index].id.clone();
+                if self.active_display != id {
+                    self.active_display = id;
+                    if self.gallery.open {
+                        self.gallery.panel_rect = self.gallery_panel_rect();
+                        self.paint_gallery()?;
+                        self.position_gallery_layer()?;
+                        if !self.gallery.capture_hidden {
+                            self.raise_gallery_layers()?;
+                        }
+                        self.refresh_region();
+                    }
+                }
                 Ok(false)
             }
             Command::SetDockWidth(width) => {
@@ -3729,7 +4040,21 @@ fn run_inner(
     }
     .map_err(|e| format!("dispatcher queue: {e}"))?;
     let _font_installed = fonts::install();
-    let display = primary_display()?.with_widget_scale(config.settings.widget_scale);
+    let desktop = load_desktop_layout(config.settings.widget_scale)?;
+    let displays = desktop.displays;
+    let (window_origin_x, window_origin_y) = (desktop.origin_x, desktop.origin_y);
+    let (window_width, window_height) = (desktop.width, desktop.height);
+    let active_index = config
+        .active_display
+        .as_deref()
+        .map(|reference| display_index_in(&displays, reference))
+        .unwrap_or_else(|| primary_display_index_in(&displays));
+    let active_display = displays[active_index].id.clone();
+    let notch_rects_screen: Vec<Rect> = config
+        .notch_exclusions
+        .into_iter()
+        .filter(|rect| rect.w.is_finite() && rect.h.is_finite() && rect.w > 0.0 && rect.h > 0.0)
+        .collect();
     let instance: HINSTANCE = err(unsafe { GetModuleHandleW(None) }).map(Into::into)?;
     register_class(SHOW_CLASS, Some(wnd_proc), instance)?;
     register_class(INPUT_CLASS, Some(wnd_proc), instance)?;
@@ -3754,10 +4079,10 @@ fn run_inner(
             SHOW_CLASS,
             w!("Bloom Widgets Surface"),
             WS_POPUP,
-            display.origin_x,
-            display.origin_y,
-            display.width,
-            display.height,
+            window_origin_x,
+            window_origin_y,
+            window_width,
+            window_height,
             None,
             None,
             Some(instance),
@@ -3774,10 +4099,10 @@ fn run_inner(
             INPUT_CLASS,
             w!("Bloom Widgets"),
             WS_POPUP,
-            display.origin_x,
-            display.origin_y,
-            display.width,
-            display.height,
+            window_origin_x,
+            window_origin_y,
+            window_width,
+            window_height,
             None,
             None,
             Some(instance),
@@ -3847,13 +4172,18 @@ fn run_inner(
         root,
         show,
         input,
-        display,
+        displays,
+        window_origin_x,
+        window_origin_y,
+        window_width,
+        window_height,
+        active_display,
         shared: shared.clone(),
         settings,
         backdrop_available,
         dock_width_dip: None,
-        notch_rect: config.notch_exclusion,
-        icon_rects: Vec::new(),
+        notch_rects_screen,
+        icon_rects_screen: Vec::new(),
         layout: config.layout.clone(),
         views: Vec::new(),
         gallery: GalleryState {
@@ -3917,7 +4247,7 @@ fn run_inner(
     // Prepare the staggered pop-in before the window becomes visible so the first frame never
     // flashes fully-formed cards at the top of the z-order.
     for view in &host.views {
-        let shape = host.widget_shape(view.rect);
+        let shape = host.widget_shape(view.display, view.rect);
         let _ = view.glass.prepare_pop_in(shape, 0.82);
     }
     send_to_desktop(show);
@@ -4054,4 +4384,72 @@ fn run_inner(
     running_shared.store(false, Ordering::SeqCst);
     drop(queue);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn display(id: &str, primary: bool, x: i32, w: i32, scale: f32) -> DisplayInfo {
+        DisplayInfo {
+            id: id.to_string(),
+            metrics: DisplayMetrics::new(x, 0, w, 1080, x, 0, w, 1040, scale)
+                .with_widget_scale(1.0),
+            is_primary: primary,
+        }
+    }
+
+    #[test]
+    fn display_refs_resolve_primary_and_monitor_device_ids() {
+        let displays = vec![
+            display("\\\\.\\DISPLAY1", true, 1920, 2560, 1.5),
+            display("\\\\.\\DISPLAY2", false, 0, 1920, 1.0),
+        ];
+        assert_eq!(display_index_in(&displays, "primary"), 0);
+        assert_eq!(display_index_in(&displays, "\\\\.\\display2"), 1);
+        assert_eq!(display_index_in(&displays, "missing"), 0);
+        assert_eq!(display_ref_for_index_in(&displays, 0), "primary");
+        assert_eq!(display_ref_for_index_in(&displays, 1), "\\\\.\\DISPLAY2");
+    }
+
+    #[test]
+    fn blockers_convert_screen_rects_to_each_monitors_window_local_space() {
+        // The host window starts at the left monitor's screen x = -1920, so window-local x runs
+        // 0..5760: secondary monitor 0..1920, primary monitor 1920..4480.
+        let secondary = display("\\\\.\\DISPLAY2", false, 0, 1920, 1.0);
+        let primary = display("\\\\.\\DISPLAY1", true, 1920, 2560, 1.5);
+        let icons = vec![
+            Rect::new(-1920.0 + 100.0, 100.0, 96.0, 96.0),
+            Rect::new(2000.0, 100.0, 96.0, 96.0),
+        ];
+        let notches = vec![
+            Rect::new(-1920.0 + 300.0, 0.0, 200.0, 36.0),
+            Rect::new(2000.0, 0.0, 260.0, 48.0),
+        ];
+        let origin = (-1920, 0);
+        let secondary_blocked = blocked_rects_for(&secondary, &icons, &notches, origin);
+        // Only the secondary icon and notch apply, converted to window-local coordinates.
+        assert_eq!(secondary_blocked.len(), 2);
+        assert!(secondary_blocked.contains(&Rect::new(100.0, 100.0, 96.0, 96.0)));
+        let gap = secondary.metrics.gap_px();
+        assert!(secondary_blocked.contains(&Rect::new(
+            300.0 - gap,
+            -gap,
+            200.0 + gap * 2.0,
+            36.0 + gap * 2.0
+        )));
+
+        let primary_blocked = blocked_rects_for(&primary, &icons, &notches, origin);
+        assert_eq!(primary_blocked.len(), 2);
+        assert!(primary_blocked.contains(&Rect::new(3920.0, 100.0, 96.0, 96.0)));
+        let gap = primary.metrics.gap_px();
+        let notch = primary_blocked
+            .into_iter()
+            .find(|rect| rect.y < 0.0)
+            .expect("primary notch blocker");
+        assert!((notch.x - (3920.0 - gap)).abs() < 0.01);
+        assert!((notch.y + gap).abs() < 0.01);
+        assert!((notch.w - (260.0 + gap * 2.0)).abs() < 0.01);
+        assert!((notch.h - (48.0 + gap * 2.0)).abs() < 0.01);
+    }
 }

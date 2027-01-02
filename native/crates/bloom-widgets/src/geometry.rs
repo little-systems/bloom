@@ -841,6 +841,29 @@ mod tests {
     }
 
     #[test]
+    fn display_coordinates_place_widgets_on_secondary_monitors_in_one_window_space() {
+        // A 1080p monitor on the left (window-local 0..1920) and the 1440p primary on the right
+        // (window-local 1920..4480) at 150% DPI.
+        let left = DisplayMetrics::new(0, 0, 1920, 1080, 0, 0, 1920, 1040, 1.0);
+        let primary = DisplayMetrics::new(1920, 0, 3840, 2160, 1920, 0, 3840, 2100, 1.5);
+        let left_rect = slot_rect(left, WidgetKind::Clock, WidgetSize::Square, 0, 0);
+        let right_rect = slot_rect(primary, WidgetKind::Clock, WidgetSize::Square, 0, 0);
+        assert_eq!(left_rect.x, left.margin_px());
+        assert_eq!(right_rect.x, 1920.0 + primary.margin_px());
+        assert!(left_rect.right() < 1920.0);
+        let (left_w, _) = widget_size_px(left, WidgetKind::Clock, WidgetSize::Square);
+        let (right_w, _) = widget_size_px(primary, WidgetKind::Clock, WidgetSize::Square);
+        assert!((left_w - 164.0).abs() < 0.01);
+        assert!((right_w - 164.0 * 1.5).abs() < 0.01);
+        // Placements stay normalized within each display regardless of its DPI or offsets.
+        let placement = slot_placement(primary, WidgetKind::Clock, WidgetSize::Square, 2, 3);
+        let round_trip = widget_rect_px(primary, WidgetKind::Clock, WidgetSize::Square, &placement);
+        let expected = slot_rect(primary, WidgetKind::Clock, WidgetSize::Square, 2, 3);
+        assert!((round_trip.x - expected.x).abs() < 0.01);
+        assert!((round_trip.y - expected.y).abs() < 0.01);
+    }
+
+    #[test]
     fn rect_contains_is_half_open() {
         let r = Rect::new(10.0, 10.0, 20.0, 20.0);
         assert!(r.contains(10.0, 10.0));

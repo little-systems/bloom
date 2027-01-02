@@ -44,6 +44,10 @@ pub struct WidgetUiStrings {
     pub name_todo: String,
     pub name_notes: String,
     pub photos_empty_hint: String,
+    pub photos_pick_title: String,
+    pub photos_choose_folders: String,
+    pub photos_filter_images: String,
+    pub photos_filter_all_files: String,
     pub media_empty_title: String,
     pub media_empty_artist: String,
     pub notes_placeholder: String,
@@ -52,6 +56,8 @@ pub struct WidgetUiStrings {
     pub todo_empty_tile_hint: String,
     pub todo_new_task_placeholder: String,
     pub calendar_today: String,
+    pub time_am: String,
+    pub time_pm: String,
     pub weather_clear: String,
     pub weather_mostly_clear: String,
     pub weather_partly_cloudy: String,
@@ -94,6 +100,10 @@ impl Default for WidgetUiStrings {
             name_todo: "To-Do".into(),
             name_notes: "Notes".into(),
             photos_empty_hint: "Pick a photo in Widget Library".into(),
+            photos_pick_title: "Choose a photo".into(),
+            photos_choose_folders: "Choose photo folders".into(),
+            photos_filter_images: "Images".into(),
+            photos_filter_all_files: "All files".into(),
             media_empty_title: "Nothing playing".into(),
             media_empty_artist: "Play something to see it here".into(),
             notes_placeholder: "Write a note…".into(),
@@ -102,6 +112,8 @@ impl Default for WidgetUiStrings {
             todo_empty_tile_hint: "Click + to add your first task".into(),
             todo_new_task_placeholder: "New task…".into(),
             calendar_today: "Today".into(),
+            time_am: "AM".into(),
+            time_pm: "PM".into(),
             weather_clear: "Clear".into(),
             weather_mostly_clear: "Mostly Clear".into(),
             weather_partly_cloudy: "Partly Cloudy".into(),
@@ -217,6 +229,20 @@ impl WidgetUiStrings {
             .map(String::as_str)
             .map(|name| non_empty(name, fallback))
             .unwrap_or(fallback)
+    }
+
+    pub fn format_clock(&self, hour: u32, minute: u32, time24h: bool) -> String {
+        if time24h {
+            format!("{:02}:{minute:02}", hour % 24)
+        } else {
+            let (h12, suffix) = match hour % 24 {
+                0 => (12, self.time_am.as_str()),
+                1..=11 => (hour % 24, self.time_am.as_str()),
+                12 => (12, self.time_pm.as_str()),
+                h => (h - 12, self.time_pm.as_str()),
+            };
+            format!("{h12}:{minute:02} {suffix}")
+        }
     }
 
     pub fn format_date(&self, now: &crate::calendar::LocalTime) -> String {
@@ -490,6 +516,11 @@ mod tests {
         let mut strings = WidgetUiStrings::default();
         let now = crate::calendar::LocalTime::from_ymd_hms(2026, 12, 27, 9, 30, 0);
         assert_eq!(strings.format_date(&now), "Sunday, December 27");
+        assert_eq!(strings.format_clock(13, 7, false), "1:07 PM");
+        strings.time_pm = "p.m.".into();
+        assert_eq!(strings.format_clock(0, 5, false), "12:05 AM");
+        assert_eq!(strings.format_clock(13, 7, false), "1:07 p.m.");
+        assert_eq!(strings.format_clock(13, 7, true), "13:07");
         assert_eq!(strings.format_month_year(2026, 12), "December 2026");
         assert_eq!(strings.format_month_year_short(2026, 12), "Dec 2026");
         strings.date_format = "{{weekday}} {{day}} {{month}}".into();
