@@ -660,8 +660,9 @@ fn is_pwa_shortcut_for(app: &AppInfo, name: &str, host_exe: &str) -> bool {
 /// opened from the dock survives a Bloom rebuild and does not write its logs into Bloom's
 /// terminal. Returns an error when Shell.Application/ShellExecute fails so the caller can fall
 /// back to a direct ShellExecuteW.
-fn launch_via_shell_application(target: &str) -> Result<(), String> {
+fn launch_via_shell_application(target: &str, directory: Option<&str>) -> Result<(), String> {
     let target = target.to_string();
+    let directory = directory.map(str::to_string);
     let failure = target.clone();
     std::thread::spawn(move || {
         use windows::core::BSTR;
@@ -675,9 +676,20 @@ fn launch_via_shell_application(target: &str) -> Result<(), String> {
         let result = unsafe {
             (|| -> windows::core::Result<()> {
                 let shell: IShellDispatch2 = CoCreateInstance(&Shell, None, CLSCTX_ALL)?;
-                let empty = VARIANT::default();
+                let arguments = VARIANT::default();
+                let directory = match directory.as_deref() {
+                    Some(dir) if !dir.is_empty() => VARIANT::from(dir),
+                    _ => VARIANT::default(),
+                };
+                let operation = VARIANT::from("open");
                 let show = VARIANT::from(1i32); // SW_SHOWNORMAL
-                shell.ShellExecute(&BSTR::from(target.as_str()), &empty, &empty, &empty, &show)
+                shell.ShellExecute(
+                    &BSTR::from(target.as_str()),
+                    &arguments,
+                    &directory,
+                    &operation,
+                    &show,
+                )
             })()
         };
         if com_initialized {
@@ -725,7 +737,23 @@ fn launch_path(path: &str) {
         final_path
     };
 
-    if launch_via_shell_application(&target).is_ok() {
+    // Launch file targets with their containing folder as the working directory, matching
+    // Explorer double-click behavior. Shell links still honor their own Start In folder, while
+    // shell:AppsFolder and protocol targets have no filesystem parent and keep the default.
+    let working_dir = {
+        use std::path::Path;
+        let candidate = Path::new(&target);
+        if candidate.is_file() {
+            candidate
+                .parent()
+                .filter(|parent| parent.is_dir())
+                .map(|parent| parent.to_string_lossy().into_owned())
+        } else {
+            None
+        }
+    };
+
+    if launch_via_shell_application(&target, working_dir.as_deref()).is_ok() {
         return;
     }
 
@@ -736,12 +764,19 @@ fn launch_path(path: &str) {
         use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
         let wide_open: Vec<u16> = "open".encode_utf16().chain(std::iter::once(0)).collect();
         let wide_target: Vec<u16> = target.encode_utf16().chain(std::iter::once(0)).collect();
+        let wide_dir: Option<Vec<u16>> = working_dir
+            .as_deref()
+            .map(|dir| dir.encode_utf16().chain(std::iter::once(0)).collect());
         let res = ShellExecuteW(
             None,
             windows::core::PCWSTR(wide_open.as_ptr()),
             windows::core::PCWSTR(wide_target.as_ptr()),
             None,
-            None,
+            wide_dir
+                .as_ref()
+                .map_or(windows::core::PCWSTR::null(), |dir| {
+                    windows::core::PCWSTR(dir.as_ptr())
+                }),
             SW_SHOWNORMAL,
         );
         if res.0 as usize <= 32 {
