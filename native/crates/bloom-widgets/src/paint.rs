@@ -563,6 +563,40 @@ pub fn remove_badge(
     line(dc, gfx, cx + h, cy - h, cx - h, cy + h, 1.8, glyph);
 }
 
+/// Neutral pause badge shown on a Photos slideshow card while edit mode temporarily suspends the
+/// slideshow: a filled circle with two rounded bars.
+pub fn pause_badge(
+    dc: &ID2D1DeviceContext,
+    cx: f32,
+    cy: f32,
+    radius: f32,
+    fill: Color,
+    glyph: Color,
+) {
+    fill_circle(dc, cx, cy, radius, fill);
+    let bar_w = radius * 0.22;
+    let bar_h = radius * 0.72;
+    let gap = radius * 0.22;
+    fill_round(
+        dc,
+        cx - gap / 2.0 - bar_w,
+        cy - bar_h / 2.0,
+        bar_w,
+        bar_h,
+        bar_w * 0.35,
+        glyph,
+    );
+    fill_round(
+        dc,
+        cx + gap / 2.0,
+        cy - bar_h / 2.0,
+        bar_w,
+        bar_h,
+        bar_w * 0.35,
+        glyph,
+    );
+}
+
 /// A small chevron icon centred at `(cx, cy)`; `dir` is -1 for left and +1 for right.
 #[allow(clippy::too_many_arguments)]
 pub fn chevron(

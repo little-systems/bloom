@@ -2168,3 +2168,155 @@ button.widget-pill--available:disabled {
 	color: #ff6b60;
 }
 
+/* Per-widget Photos slideshow controls inside the Desktop Widgets group. */
+.widget-slideshow {
+	padding: 0 16px 12px 48px;
+	border-top: 1px solid var(--bloom-border, rgba(255, 255, 255, 0.08));
+}
+
+.widget-slideshow-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding-top: 10px;
+}
+
+.widget-slideshow-title {
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--bloom-text, #fff);
+}
+
+.widget-slideshow-desc {
+	margin-top: 2px;
+	font-size: 11px;
+	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.55));
+}
+
+.widget-slideshow-body {
+	margin-top: 10px;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+.widget-slideshow-add {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 26px;
+	padding: 0 10px;
+	border: 1px solid var(--bloom-border, rgba(255, 255, 255, 0.1));
+	border-radius: 7px;
+	background: color-mix(in srgb, var(--bloom-text) 5%, transparent);
+	color: var(--bloom-text, #fff);
+	font: inherit;
+	font-size: 11px;
+	font-weight: 500;
+	cursor: pointer;
+	transition: background 0.15s ease;
+}
+
+.widget-slideshow-add:hover {
+	background: color-mix(in srgb, var(--bloom-text) 11%, transparent);
+}
+
+.widget-slideshow-empty {
+	margin-top: 6px;
+	font-size: 11px;
+	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.5));
+}
+
+.widget-slideshow-chips {
+	margin-top: 8px;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+
+.widget-slideshow-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	max-width: 190px;
+	padding: 3px 4px 3px 8px;
+	border-radius: 6px;
+	background: color-mix(in srgb, var(--bloom-text) 7%, transparent);
+	font-size: 11px;
+	color: var(--bloom-text, #fff);
+}
+
+.widget-slideshow-chip-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.widget-slideshow-chip button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 19px;
+	height: 19px;
+	padding: 0;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.6));
+	cursor: pointer;
+}
+
+.widget-slideshow-chip button:hover {
+	background: color-mix(in srgb, var(--bloom-text) 12%, transparent);
+	color: var(--bloom-text, #fff);
+}
+
+.widget-slideshow-options {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 14px;
+}
+
+.widget-slideshow-option {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	font-size: 11px;
+	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.65));
+}
+
+.widget-slideshow-option select {
+	height: 26px;
+	padding: 0 8px;
+	border: 1px solid var(--bloom-border, rgba(255, 255, 255, 0.1));
+	border-radius: 7px;
+	background: var(--bloom-group-bg, rgba(255, 255, 255, 0.06));
+	color: var(--bloom-text, #fff);
+	font: inherit;
+	font-size: 11px;
+}
+
+.widget-slideshow-option select option {
+	background: var(--bloom-bg-expanded, #1a1a1a);
+	color: var(--bloom-text, #fff);
+}
+
+.widget-slideshow-check {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 11px;
+	color: var(--bloom-text, #fff);
+	cursor: pointer;
+	user-select: none;
+}
+
+.widget-slideshow-check input {
+	width: 13px;
+	height: 13px;
+	margin: 0;
+	accent-color: var(--bloom-text, #fff);
+}
+

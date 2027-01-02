@@ -998,6 +998,18 @@ pub fn widgets_set_size(id: String, size: String) -> Result<(), String> {
     with_host(|handle| handle.send(bloom_widgets::Command::SetWidgetSize { id, size }))
 }
 
+/// Updates a Photos widget's slideshow settings from Settings → Widgets.
+#[tauri::command]
+pub fn widgets_set_slideshow(id: String, slideshow: Value) -> Result<(), String> {
+    with_host(|handle| handle.send(bloom_widgets::Command::SetSlideshow { id, slideshow }))
+}
+
+/// Opens the native folder picker and adds the selected folders to a Photos slideshow.
+#[tauri::command]
+pub fn widgets_pick_slideshow_folders(id: String) -> Result<(), String> {
+    with_host(|handle| handle.send(bloom_widgets::Command::PickSlideshowFolders { id }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::notch_exclusion_rect;

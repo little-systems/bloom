@@ -289,6 +289,8 @@ fn main() {
             widgets::widgets_open_gallery,
             widgets::widgets_close_gallery,
             widgets::widgets_set_size,
+            widgets::widgets_set_slideshow,
+            widgets::widgets_pick_slideshow_folders,
             startup::complete_startup,
             startup::startup_complete,
             startup::startup_window_ready

@@ -72,6 +72,7 @@ use crate::media_view::{self, MediaInteraction, MediaPart};
 use crate::motion::{Animated, Spring};
 use crate::notes_view::{self, NotesState};
 use crate::photo::{self, ImageFrame};
+use crate::photos::{self, SlideshowState};
 use crate::registry::{self, WidgetPaintCtx};
 use crate::service::{Command, StartConfig, WidgetEvent};
 use crate::settings::WidgetSettings;
@@ -490,24 +491,125 @@ struct WidgetView {
     photo: Option<ImageFrame>,
     photo_focus: [f32; 2],
     photo_zoom: f32,
+    /// Photos slideshow mirror of `state.slideshow` plus scanned playlist and next tick deadline.
+    slideshow: SlideshowRuntime,
     /// Widget-owned JSON state mirrored from `WidgetInstance::state` (To-Do/Notes/etc.).
     state: Value,
 }
 
-/// Decodes the configured photo when its path changes. `create_view` starts with `photo_path: None`
-/// so a persisted custom photo is decoded on the first sync after the host starts or refreshes.
-fn refresh_view_photo(view: &mut WidgetView, custom: &Option<String>) {
+struct SlideshowRuntime {
+    state: Option<SlideshowState>,
+    playlist: Vec<std::path::PathBuf>,
+    index: usize,
+    rng: u64,
+    next_due: Option<Instant>,
+}
+
+impl SlideshowRuntime {
+    fn new(id: &str) -> Self {
+        Self {
+            state: None,
+            playlist: Vec::new(),
+            index: 0,
+            rng: photos::seed_rng(id),
+            next_due: None,
+        }
+    }
+
+    fn configured(&self) -> bool {
+        self.state.as_ref().is_some_and(SlideshowState::configured)
+    }
+
+    fn badge_visible(&self) -> bool {
+        self.configured()
+    }
+}
+
+/// Loads (or clears) a Photos view's image only when its path changed. `create_view` starts with
+/// `photo_path: None` so a persisted photo or slideshow slide is decoded on the first sync.
+fn load_view_photo(view: &mut WidgetView, path: Option<&str>) {
     if view.kind != WidgetKind::Photos {
         return;
     }
-    if view.photo_path == *custom {
+    let custom = path
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(str::to_string);
+    if view.photo_path == custom {
         return;
     }
     view.photo_path = custom.clone();
     view.photo = custom
         .as_deref()
-        .filter(|path| !path.trim().is_empty())
         .and_then(|path| photo::decode_file(std::path::Path::new(path), 1024));
+}
+
+/// Reconciles a Photos view with its slideshow state and single-photo fallback. Inactive
+/// slideshows and paused/viewing-edit-mode widgets carry no deadline, so the host falls back to
+/// its minute wake timer and never polls while idle.
+fn refresh_view_photos(
+    view: &mut WidgetView,
+    state: &Value,
+    custom_photo: Option<&str>,
+    gallery_open: bool,
+    now: Instant,
+) {
+    if view.kind != WidgetKind::Photos {
+        return;
+    }
+    let desired = SlideshowState::from_widget_state(state);
+    let changed = view.slideshow.state.as_ref() != Some(&desired);
+    if changed {
+        view.slideshow.state = Some(desired.clone());
+        view.slideshow.playlist = if desired.enabled {
+            photos::discover_images(&desired.folders, photos::MAX_IMAGES)
+        } else {
+            Vec::new()
+        };
+        view.slideshow.index = 0;
+        if desired.configured() && !view.slideshow.playlist.is_empty() && desired.shuffle {
+            view.slideshow.index =
+                photos::random_start(view.slideshow.playlist.len(), &mut view.slideshow.rng);
+        }
+    }
+    let active = view
+        .slideshow
+        .state
+        .as_ref()
+        .is_some_and(SlideshowState::configured)
+        && !view.slideshow.playlist.is_empty();
+    if active {
+        if let Some(path) = view.slideshow.playlist.get(view.slideshow.index) {
+            let path = path.to_string_lossy().to_string();
+            if view.photo_path.as_deref() != Some(path.as_str()) || view.photo.is_none() {
+                load_view_photo(view, Some(&path));
+            }
+        }
+        let interval = view
+            .slideshow
+            .state
+            .as_ref()
+            .map(SlideshowState::interval)
+            .unwrap_or_else(|| Duration::from_secs(photos::DEFAULT_INTERVAL_SECS as u64));
+        let paused = view
+            .slideshow
+            .state
+            .as_ref()
+            .is_some_and(|state| state.paused);
+        let should_run = !paused && !gallery_open && view.slideshow.playlist.len() > 1;
+        view.slideshow.next_due = if should_run {
+            if changed || view.slideshow.next_due.is_none() {
+                Some(now + interval)
+            } else {
+                view.slideshow.next_due
+            }
+        } else {
+            None
+        };
+    } else {
+        view.slideshow.next_due = None;
+        load_view_photo(view, custom_photo);
+    }
 }
 
 struct PhotoPanDrag {
@@ -658,7 +760,7 @@ impl Host {
         let scale = self.display.scale;
         let lx = (x - view.rect.x) / scale;
         let ly = (y - view.rect.y) / scale;
-        let (w, _) = self.display.scaled_widget_size_dip(view.kind, view.size);
+        let (w, h) = self.display.scaled_widget_size_dip(view.kind, view.size);
         let r2 = REMOVE_BADGE_HIT_DIP * REMOVE_BADGE_HIT_DIP;
         let near = |cx: f32, cy: f32| (lx - cx) * (lx - cx) + (ly - cy) * (ly - cy) <= r2;
         !(near(REMOVE_BADGE_OFFSET_DIP, REMOVE_BADGE_OFFSET_DIP)
@@ -666,7 +768,9 @@ impl Host {
             || near(
                 w - REMOVE_BADGE_OFFSET_DIP - PHOTO_BADGE_SPACING_DIP,
                 REMOVE_BADGE_OFFSET_DIP,
-            ))
+            )
+            || (view.slideshow.badge_visible()
+                && near(REMOVE_BADGE_OFFSET_DIP, h - REMOVE_BADGE_OFFSET_DIP)))
     }
 
     /// The Now Playing interactive part under a host-client point, if any.
@@ -942,6 +1046,17 @@ impl Host {
     }
 
     fn paint_view(&self, view: &WidgetView) -> Result<(), String> {
+        self.paint_view_layer(view, &view.content, None)
+    }
+
+    /// Paints a view into a specific content layer. `photo_override` lets the slideshow crossfade
+    /// paint the incoming slide into a fresh layer while the view already points at the new image.
+    fn paint_view_layer(
+        &self,
+        view: &WidgetView,
+        layer: &Layer,
+        photo_override: Option<Option<&ImageFrame>>,
+    ) -> Result<(), String> {
         let (w, h) = self.display.scaled_widget_size_dip(view.kind, view.size);
         let hover = match (&self.hover, view.kind) {
             (Some((id, action)), WidgetKind::Calendar) if id == &view.id => Some(*action),
@@ -967,7 +1082,10 @@ impl Host {
             MediaInteraction::default()
         };
         let battery_devices = &self.battery_devices;
-        let photo = view.photo.as_ref();
+        let photo = match photo_override {
+            Some(photo) => photo,
+            None => view.photo.as_ref(),
+        };
         let photo_focus = view.photo_focus;
         let photo_zoom = view.photo_zoom;
         let state = &view.state;
@@ -977,8 +1095,9 @@ impl Host {
             .filter(|edit| edit.widget_id == view.id);
         let show_remove = self.gallery.open && self.edit_hover.as_deref() == Some(view.id.as_str());
         let show_photo_badge = show_remove && kind == WidgetKind::Photos;
+        let show_pause_badge = show_photo_badge && view.slideshow.badge_visible();
         let (sx, sy) = self.display.design_scale(size);
-        err(view.content.paint(w, h, scale, |dc| {
+        err(layer.paint(w, h, scale, |dc| {
             // Painters are authored on the 200×200 / 412×200 design canvas; map that canvas onto
             // the current macOS footprint so type, padding, art and controls scale proportionally.
             let mut base = Matrix3x2::default();
@@ -1043,6 +1162,16 @@ impl Host {
                         palette.ink(0.92),
                         palette.bg,
                     );
+                    if show_pause_badge {
+                        crate::paint::pause_badge(
+                            dc,
+                            REMOVE_BADGE_OFFSET_DIP,
+                            h - REMOVE_BADGE_OFFSET_DIP,
+                            BADGE_RADIUS_DIP,
+                            palette.ink(0.92),
+                            palette.bg,
+                        );
+                    }
                 }
                 crate::paint::remove_badge(
                     dc,
@@ -1123,6 +1252,7 @@ impl Host {
             photo: None,
             photo_focus: instance.photo_focus.unwrap_or([0.5, 0.5]),
             photo_zoom: instance.photo_zoom.unwrap_or(1.0).clamp(1.0, 4.0),
+            slideshow: SlideshowRuntime::new(&instance.id),
             state: instance.state.clone(),
         })
     }
@@ -1304,7 +1434,13 @@ impl Host {
             if !editing_this {
                 view.state = instance.state.clone();
             }
-            refresh_view_photo(&mut view, &instance.photo);
+            refresh_view_photos(
+                &mut view,
+                &instance.state,
+                instance.photo.as_deref(),
+                self.gallery.open,
+                Instant::now(),
+            );
             view.glass
                 .apply_theme(&self.palette(), self.blur_active())
                 .map_err(|e| e.to_string())?;
@@ -1521,6 +1657,7 @@ impl Host {
         self.reset_media_interaction();
         self.set_cursor_mode(0);
         self.gallery.open = true;
+        self.suspend_slideshow_timers();
         self.gallery.hovered = None;
         self.gallery.close_hover = false;
         self.gallery.drag = None;
@@ -1663,6 +1800,7 @@ impl Host {
         let _ = self.gallery.ghost.visual.SetIsVisible(false);
         let _ = self.gallery.content.visual.SetIsVisible(false);
         self.gallery.open = false;
+        self.resume_slideshow_timers(Instant::now());
         self.gallery.capture_hidden = false;
         self.gallery.raised = false;
         self.gallery_press = None;
@@ -1704,6 +1842,182 @@ impl Host {
         self.gallery.hovered = hovered;
         self.gallery.close_hover = close_hover;
         self.paint_gallery()
+    }
+
+    /// Stops slideshow countdowns while edit mode temporarily suspends playback.
+    fn suspend_slideshow_timers(&mut self) {
+        for view in &mut self.views {
+            view.slideshow.next_due = None;
+        }
+    }
+
+    /// Restarts slideshow countdowns after edit mode closes (paused slideshows stay idle).
+    fn resume_slideshow_timers(&mut self, now: Instant) {
+        for view in &mut self.views {
+            if view.kind != WidgetKind::Photos {
+                continue;
+            }
+            let interval = view
+                .slideshow
+                .state
+                .as_ref()
+                .filter(|state| state.configured() && !state.paused)
+                .map(SlideshowState::interval);
+            view.slideshow.next_due = interval
+                .filter(|_| view.slideshow.playlist.len() > 1)
+                .map(|interval| now + interval);
+        }
+    }
+
+    fn set_photo_slideshow(&mut self, id: &str, slideshow: SlideshowState) -> Result<(), String> {
+        let Some(widget) = self.layout.get(id) else {
+            return Ok(());
+        };
+        if widget.kind != WidgetKind::Photos {
+            return Ok(());
+        }
+        let mut state = widget.state.clone();
+        slideshow.write_into_state(&mut state);
+        self.layout.set_state(id, state);
+        self.sync_views()?;
+        self.refresh_region();
+        self.commit_layout();
+        Ok(())
+    }
+
+    fn pick_slideshow_folders(&mut self, id: &str) -> Result<(), String> {
+        let Some(widget) = self.layout.get(id) else {
+            return Ok(());
+        };
+        if widget.kind != WidgetKind::Photos {
+            return Ok(());
+        }
+        let state = widget.state.clone();
+        let picked = photo::pick_folders(self.input.0 as isize);
+        if picked.is_empty() {
+            return Ok(());
+        }
+        let mut slideshow = SlideshowState::from_widget_state(&state);
+        photos::add_folders(&mut slideshow.folders, picked);
+        slideshow.enabled = true;
+        slideshow.paused = false;
+        self.set_photo_slideshow(id, slideshow)
+    }
+
+    fn advance_slideshow(&mut self, index: usize, now: Instant) -> Result<(), String> {
+        let Some(state) = self.views[index].slideshow.state.clone() else {
+            return Ok(());
+        };
+        let len = self.views[index].slideshow.playlist.len();
+        if len <= 1 {
+            self.views[index].slideshow.next_due = None;
+            return Ok(());
+        }
+        let mut decoded: Option<(usize, String, ImageFrame)> = None;
+        {
+            let view = &mut self.views[index];
+            for _ in 0..len {
+                let next = photos::next_slide_index(
+                    view.slideshow.index,
+                    len,
+                    state.shuffle,
+                    &mut view.slideshow.rng,
+                );
+                view.slideshow.index = next;
+                let Some(path) = view.slideshow.playlist.get(next).cloned() else {
+                    continue;
+                };
+                if let Some(frame) = photo::decode_file(&path, 1024) {
+                    decoded = Some((next, path.to_string_lossy().to_string(), frame));
+                    break;
+                }
+            }
+        }
+        let Some((next, path, frame)) = decoded else {
+            self.views[index].slideshow.next_due = Some(now + state.interval());
+            return Ok(());
+        };
+        let previous_photo = self.views[index].photo.is_some();
+        {
+            let view = &mut self.views[index];
+            view.slideshow.index = next;
+            view.photo_path = Some(path);
+            view.photo = Some(frame);
+            view.slideshow.next_due = Some(now + state.interval());
+        }
+        if state.fade && previous_photo {
+            let new_layer = err(self.gfx.layer())?;
+            let visual = err(new_layer.visual.cast::<Visual>())?;
+            err(self.views[index].glass.attach_content(&visual))?;
+            self.paint_view_layer(&self.views[index], &new_layer, None)?;
+            err(new_layer.visual.SetOpacity(0.0))?;
+            let old = std::mem::replace(&mut self.views[index].content, new_layer);
+            self.views[index].outgoing.push(old);
+            let new_content = &self.views[index].content;
+            err(new_content.fade(Some(0.0), 1.0, Duration::from_millis(450), Duration::ZERO))?;
+            unsafe {
+                let _ = SetTimer(Some(self.input), MORPH_TIMER_ID, 570, None);
+            }
+        } else {
+            self.paint_view(&self.views[index])?;
+        }
+        Ok(())
+    }
+
+    /// Advances any Photos slideshow whose interval elapsed. Callers schedule the next wake from
+    /// `next_wakeup_delay_ms`; paused or inactive widgets are never polled.
+    fn update_slideshow(&mut self) -> Result<(), String> {
+        if self.gallery.open {
+            return Ok(());
+        }
+        let now = Instant::now();
+        let due: Vec<usize> = self
+            .views
+            .iter()
+            .enumerate()
+            .filter_map(|(index, view)| {
+                if view.kind != WidgetKind::Photos {
+                    return None;
+                }
+                let state = view.slideshow.state.as_ref()?;
+                (state.configured()
+                    && !state.paused
+                    && view.slideshow.playlist.len() > 1
+                    && view.slideshow.next_due.is_some_and(|due| due <= now))
+                .then_some(index)
+            })
+            .collect();
+        for index in due {
+            self.advance_slideshow(index, now)?;
+        }
+        Ok(())
+    }
+
+    fn next_wakeup_delay_ms(&self, now: Instant, minute_delay: u32) -> u32 {
+        let mut delay = minute_delay;
+        if self.gallery.open {
+            return delay;
+        }
+        for view in &self.views {
+            if view.kind != WidgetKind::Photos {
+                continue;
+            }
+            let running = view
+                .slideshow
+                .state
+                .as_ref()
+                .is_some_and(|state| state.configured() && !state.paused)
+                && view.slideshow.playlist.len() > 1;
+            if !running {
+                continue;
+            }
+            if let Some(due) = view.slideshow.next_due {
+                let remaining = due.saturating_duration_since(now);
+                let ms = remaining.as_millis().min(u32::MAX as u128) as u32;
+                delay = delay.min(ms.max(50));
+            }
+        }
+        delay
     }
 
     fn apply_calendar_action(&mut self, index: usize, action: CalAction) -> Result<(), String> {
@@ -2346,6 +2660,18 @@ impl Host {
                 if px * px + py * py <= hit_radius {
                     self.gallery_press = None;
                     if let Some(path) = photo::pick_photo_file(self.input.0 as isize) {
+                        // Picking a single photo switches the widget out of slideshow mode so the
+                        // chosen image is what appears on the card.
+                        if let Some(widget) = self.layout.get(&id) {
+                            let slideshow = SlideshowState::from_widget_state(&widget.state);
+                            if slideshow.enabled {
+                                let mut state = widget.state.clone();
+                                let mut disabled = slideshow;
+                                disabled.enabled = false;
+                                disabled.write_into_state(&mut state);
+                                self.layout.set_state(&id, state);
+                            }
+                        }
                         self.layout.set_photo(&id, Some(path));
                         if let Some(index) = self.view_index(&id) {
                             // Force `sync_views` to decode the newly picked file even when it is
@@ -3317,6 +3643,14 @@ impl Host {
                 self.set_widget_size(&id, size, true)?;
                 Ok(false)
             }
+            Command::SetSlideshow { id, slideshow } => {
+                self.set_photo_slideshow(&id, SlideshowState::from_value(&slideshow))?;
+                Ok(false)
+            }
+            Command::PickSlideshowFolders { id } => {
+                self.pick_slideshow_folders(&id)?;
+                Ok(false)
+            }
             Command::ResetLayout => {
                 if self.text_edit.is_some() {
                     self.finish_text_edit(true, true)?;
@@ -3676,10 +4010,14 @@ fn run_inner(
         if let Err(error) = host.update_time() {
             host.emit(WidgetEvent::Error { message: error });
         }
+        if let Err(error) = host.update_slideshow() {
+            host.emit(WidgetEvent::Error { message: error });
+        }
 
-        // One timer wake per minute boundary: clock/calendar updates happen on wake, never in an
-        // idle polling loop.
-        let delay = next_minute_delay_ms(host.now.second, host.now.millis);
+        // One timer wake at the next minute boundary or active slideshow slide, whichever is
+        // sooner. Paused slideshows, edit mode and empty playlists leave only the minute wake.
+        let minute_delay = next_minute_delay_ms(host.now.second, host.now.millis);
+        let delay = host.next_wakeup_delay_ms(Instant::now(), minute_delay);
         unsafe {
             let _ = SetTimer(Some(host.input), TIMER_ID, delay.max(50), None);
             let got = GetMessageW(&mut msg, None, 0, 0);

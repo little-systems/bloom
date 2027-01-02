@@ -15,7 +15,10 @@ use windows::Win32::Graphics::Imaging::{
 };
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
-use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH};
+use windows::Win32::UI::Shell::{
+    FileOpenDialog, IFileOpenDialog, FOS_ALLOWMULTISELECT, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST,
+    FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
+};
 
 /// Decoded premultiplied BGRA image, capped to a sensible widget size.
 #[derive(Clone)]
@@ -197,5 +200,53 @@ pub fn pick_photo_file(owner: isize) -> Option<String> {
         let path = name.to_string().ok();
         CoTaskMemFree(Some(name.0 as *const core::ffi::c_void));
         path.filter(|path| !path.trim().is_empty())
+    }
+}
+
+/// Native folder picker for Photos slideshow folders. Supports selecting multiple folders and
+/// returns their absolute paths (empty when cancelled). Must run on the host's COM STA thread.
+pub fn pick_folders(owner: isize) -> Vec<String> {
+    unsafe {
+        let Ok(dialog) =
+            CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)
+        else {
+            return Vec::new();
+        };
+        let options = dialog.GetOptions().unwrap_or_default()
+            | FOS_PICKFOLDERS
+            | FOS_ALLOWMULTISELECT
+            | FOS_FORCEFILESYSTEM
+            | FOS_PATHMUSTEXIST;
+        let _ = dialog.SetOptions(options);
+        let _ = dialog.SetTitle(w!("Choose photo folders"));
+        if dialog
+            .Show(Some(HWND(owner as *mut core::ffi::c_void)))
+            .is_err()
+        {
+            return Vec::new();
+        }
+        let Ok(results) = dialog.GetResults() else {
+            return Vec::new();
+        };
+        let Ok(count) = results.GetCount() else {
+            return Vec::new();
+        };
+        let mut folders = Vec::new();
+        for index in 0..count {
+            let Ok(item) = results.GetItemAt(index) else {
+                continue;
+            };
+            let Ok(name) = item.GetDisplayName(SIGDN_FILESYSPATH) else {
+                continue;
+            };
+            if let Ok(path) = name.to_string() {
+                let path = path.trim().to_string();
+                if !path.is_empty() {
+                    folders.push(path);
+                }
+            }
+            CoTaskMemFree(Some(name.0 as *const core::ffi::c_void));
+        }
+        folders
     }
 }

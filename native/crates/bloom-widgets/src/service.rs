@@ -79,6 +79,15 @@ pub enum Command {
         id: String,
         size: WidgetSize,
     },
+    /// Update a Photos widget's slideshow configuration (the `state.slideshow` object).
+    SetSlideshow {
+        id: String,
+        slideshow: serde_json::Value,
+    },
+    /// Open the native folder picker and add the chosen folders to a Photos widget's slideshow.
+    PickSlideshowFolders {
+        id: String,
+    },
     /// Restore the starter Calendar tile + Clock square layout (persisted through LayoutChanged).
     ResetLayout,
     /// Stop the host thread and destroy its native windows.

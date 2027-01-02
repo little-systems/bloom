@@ -296,6 +296,7 @@
 			"slideshowInterval300": "5 minutes",
 			"slideshowInterval900": "15 minutes",
 			"slideshowInterval3600": "1 hour",
+			"slideshowSeconds": "{{count}} seconds",
 			"slideshowShuffle": "Shuffle",
 			"slideshowFade": "Crossfade",
 			"slideshowPaused": "Paused",

@@ -352,6 +352,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.desktopWidgets.slideshowInterval300` | 5 minutes |
 | `settings.desktopWidgets.slideshowInterval900` | 15 minutes |
 | `settings.desktopWidgets.slideshowInterval3600` | 1 hour |
+| `settings.desktopWidgets.slideshowSeconds` | {{count}} seconds |
 | `settings.desktopWidgets.slideshowShuffle` | Shuffle |
 | `settings.desktopWidgets.slideshowFade` | Crossfade |
 | `settings.desktopWidgets.slideshowPaused` | Paused |

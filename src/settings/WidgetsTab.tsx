@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
 	BatteryMedium,
@@ -6,6 +6,7 @@ import {
 	CalendarDays,
 	Clock3,
 	CloudSun,
+	FolderOpen,
 	Image as ImageIcon,
 	LayoutGrid,
 	ListTodo,
@@ -16,6 +17,7 @@ import {
 	Sparkles,
 	Square,
 	StickyNote,
+	Trash2,
 	type LucideIcon
 } from "lucide-react";
 import { t, useTranslation } from "../i18n";
@@ -24,10 +26,55 @@ import { SettingRow } from "./SettingRow";
 
 type WidgetSize = "square" | "tile";
 
+interface WidgetSlideshowState {
+	enabled: boolean;
+	folders: string[];
+	intervalSecs: number;
+	shuffle: boolean;
+	fade: boolean;
+	paused: boolean;
+}
+
 interface WidgetInstance {
 	id: string;
 	kind: string;
 	size: WidgetSize;
+	state?: Record<string, unknown> & { slideshow?: Partial<WidgetSlideshowState> };
+}
+
+const DEFAULT_SLIDESHOW: WidgetSlideshowState = {
+	enabled: false,
+	folders: [],
+	intervalSecs: 30,
+	shuffle: false,
+	fade: true,
+	paused: false
+};
+
+const SLIDESHOW_INTERVALS = [10, 30, 60, 300, 900, 3600];
+
+function slideshowFor(widget: WidgetInstance): WidgetSlideshowState {
+	const raw = widget.state?.slideshow;
+	if (!raw || typeof raw !== "object") return { ...DEFAULT_SLIDESHOW };
+	return {
+		enabled: raw.enabled === true,
+		folders: Array.isArray(raw.folders)
+			? raw.folders.filter((folder): folder is string => typeof folder === "string")
+			: [],
+		intervalSecs:
+			typeof raw.intervalSecs === "number" && Number.isFinite(raw.intervalSecs)
+				? Math.min(3600, Math.max(5, Math.round(raw.intervalSecs)))
+				: DEFAULT_SLIDESHOW.intervalSecs,
+		shuffle: raw.shuffle === true,
+		fade: raw.fade !== false,
+		paused: raw.paused === true
+	};
+}
+
+function folderLabel(path: string): string {
+	const trimmed = path.replace(/[\\/]+$/, "");
+	const parts = trimmed.split(/[\\/]/);
+	return parts[parts.length - 1] || path;
 }
 
 interface WidgetCatalogEntry {
@@ -133,6 +180,42 @@ export function WidgetsTab({
 			void refresh();
 		} finally {
 			setPendingId((current) => (current === id ? null : current));
+		}
+	};
+
+	const updateSlideshow = async (
+		widget: WidgetInstance,
+		patch: Partial<WidgetSlideshowState>
+	) => {
+		setError("");
+		const next = { ...slideshowFor(widget), ...patch };
+		setWidgets((current) =>
+			current.map((item) =>
+				item.id === widget.id
+					? {
+							...item,
+							state: {
+								...(item.state ?? {}),
+								slideshow: next
+							}
+						}
+					: item
+			)
+		);
+		try {
+			await invoke("widgets_set_slideshow", { id: widget.id, slideshow: next });
+		} catch (e) {
+			setError(String(e));
+			void refresh();
+		}
+	};
+
+	const pickSlideshowFolders = async (id: string) => {
+		setError("");
+		try {
+			await invoke("widgets_pick_slideshow_folders", { id });
+		} catch (e) {
+			setError(String(e));
 		}
 	};
 
@@ -250,44 +333,231 @@ export function WidgetsTab({
 							const label = meta
 								? t(meta.labelKey)
 								: (catalogEntry?.name ?? widget.kind);
+							const isPhotos = widget.kind === "photos";
+							const slideshow = isPhotos ? slideshowFor(widget) : null;
+							const intervals = slideshow
+								? Array.from(
+										new Set([...SLIDESHOW_INTERVALS, slideshow.intervalSecs])
+									).sort((a, b) => a - b)
+								: SLIDESHOW_INTERVALS;
 							return (
-								<SettingRow
-									key={widget.id}
-									icon={Icon}
-									label={label}
-									divider={index < widgets.length - 1}
-								>
-									<div
-										className="widget-size-toggle"
-										role="group"
-										aria-label={t("settings.desktopWidgets.resizeWidget", {
-											widget: label
-										})}
+								<Fragment key={widget.id}>
+									<SettingRow
+										icon={Icon}
+										label={label}
+										divider={index < widgets.length - 1 || isPhotos}
 									>
-										{(["square", "tile"] as const).map((size) => (
-											<button
-												key={size}
-												type="button"
-												aria-pressed={widget.size === size}
-												disabled={pendingId === widget.id}
-												onClick={() => void resizeWidget(widget.id, size)}
-											>
-												{size === "square" ? (
-													<Square size={11} />
-												) : (
-													<RectangleHorizontal size={12} />
-												)}
-												<span>
-													{t(
-														size === "square"
-															? "settings.desktopWidgets.square"
-															: "settings.desktopWidgets.tile"
+										<div
+											className="widget-size-toggle"
+											role="group"
+											aria-label={t("settings.desktopWidgets.resizeWidget", {
+												widget: label
+											})}
+										>
+											{(["square", "tile"] as const).map((size) => (
+												<button
+													key={size}
+													type="button"
+													aria-pressed={widget.size === size}
+													disabled={pendingId === widget.id}
+													onClick={() => void resizeWidget(widget.id, size)}
+												>
+													{size === "square" ? (
+														<Square size={11} />
+													) : (
+														<RectangleHorizontal size={12} />
 													)}
-												</span>
-											</button>
-										))}
-									</div>
-								</SettingRow>
+													<span>
+														{t(
+															size === "square"
+																? "settings.desktopWidgets.square"
+																: "settings.desktopWidgets.tile"
+														)}
+													</span>
+												</button>
+											))}
+										</div>
+									</SettingRow>
+									{isPhotos && slideshow && (
+										<div className="widget-slideshow">
+											<div className="widget-slideshow-head">
+												<div>
+													<div className="widget-slideshow-title">
+														{t("settings.desktopWidgets.slideshow")}
+													</div>
+													<div className="widget-slideshow-desc">
+														{t("settings.desktopWidgets.slideshowDesc")}
+													</div>
+												</div>
+												<label className="toggle-switch">
+													<input
+														type="checkbox"
+														checked={slideshow.enabled}
+														onChange={() =>
+															void updateSlideshow(widget, {
+																enabled: !slideshow.enabled
+															})
+														}
+													/>
+													<span className="slider"></span>
+												</label>
+											</div>
+											{slideshow.enabled && (
+												<div className="widget-slideshow-body">
+													<div className="widget-slideshow-folders">
+														<div className="widget-slideshow-folders-row">
+															<button
+																type="button"
+																className="widget-slideshow-add"
+																onClick={() =>
+																	void pickSlideshowFolders(widget.id)
+																}
+															>
+																<FolderOpen size={12} />
+																<span>
+																	{t(
+																		"settings.desktopWidgets.slideshowAddFolders"
+																	)}
+																</span>
+															</button>
+														</div>
+														{slideshow.folders.length === 0 ? (
+															<div className="widget-slideshow-empty">
+																{t(
+																	"settings.desktopWidgets.slideshowNoFolders"
+																)}
+															</div>
+														) : (
+															<div className="widget-slideshow-chips">
+																{slideshow.folders.map((folder) => (
+																	<span
+																		className="widget-slideshow-chip"
+																		key={folder}
+																		title={folder}
+																	>
+																		<span className="widget-slideshow-chip-name">
+																			{folderLabel(folder)}
+																		</span>
+																		<button
+																			type="button"
+																			aria-label={t(
+																				"settings.desktopWidgets.slideshowRemoveFolder",
+																				{ folder }
+																			)}
+																			title={t(
+																				"settings.desktopWidgets.slideshowRemoveFolder",
+																				{ folder }
+																			)}
+																			onClick={() =>
+																				void updateSlideshow(
+																					widget,
+																					{
+																						folders: slideshow.folders.filter(
+																							(item) =>
+																								item !==
+																								folder
+																						)
+																					}
+																				)
+																			}
+																		>
+																			<Trash2 size={11} />
+																		</button>
+																	</span>
+																))}
+															</div>
+														)}
+													</div>
+													<div className="widget-slideshow-options">
+														<label className="widget-slideshow-option">
+															<span>
+																{t(
+																	"settings.desktopWidgets.slideshowInterval"
+																)}
+															</span>
+															<select
+																value={slideshow.intervalSecs}
+																onChange={(event) =>
+																	void updateSlideshow(widget, {
+																		intervalSecs: Number(
+																			event.target.value
+																		)
+																	})
+																}
+															>
+																{intervals.map((seconds) => (
+																	<option
+																		key={seconds}
+																		value={seconds}
+																	>
+																		{[
+																			10, 30, 60, 300, 900, 3600
+																		].includes(seconds)
+																			? t(
+																					`settings.desktopWidgets.slideshowInterval${seconds}`
+																				)
+																			: t(
+																					"settings.desktopWidgets.slideshowSeconds",
+																					{ count: seconds }
+																				)}
+																	</option>
+																))}
+															</select>
+														</label>
+														<label className="widget-slideshow-check">
+															<input
+																type="checkbox"
+																checked={slideshow.shuffle}
+																onChange={() =>
+																	void updateSlideshow(widget, {
+																		shuffle: !slideshow.shuffle
+																	})
+																}
+															/>
+															<span>
+																{t(
+																	"settings.desktopWidgets.slideshowShuffle"
+																)}
+															</span>
+														</label>
+														<label className="widget-slideshow-check">
+															<input
+																type="checkbox"
+																checked={slideshow.fade}
+																onChange={() =>
+																	void updateSlideshow(widget, {
+																		fade: !slideshow.fade
+																	})
+																}
+															/>
+															<span>
+																{t(
+																	"settings.desktopWidgets.slideshowFade"
+																)}
+															</span>
+														</label>
+														<label className="widget-slideshow-check">
+															<input
+																type="checkbox"
+																checked={slideshow.paused}
+																onChange={() =>
+																	void updateSlideshow(widget, {
+																		paused: !slideshow.paused
+																	})
+																}
+															/>
+															<span>
+																{t(
+																	"settings.desktopWidgets.slideshowPaused"
+																)}
+															</span>
+														</label>
+													</div>
+												</div>
+											)}
+										</div>
+									)}
+								</Fragment>
 							);
 						})}
 					</div>

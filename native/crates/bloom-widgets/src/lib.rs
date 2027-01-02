@@ -16,6 +16,7 @@ pub mod devices;
 pub mod geometry;
 pub mod layout;
 pub mod media;
+pub mod photos;
 pub mod registry;
 pub mod service;
 pub mod settings;
