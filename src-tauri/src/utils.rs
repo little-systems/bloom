@@ -239,22 +239,57 @@ fn spawn_detached_process(
     let flags = 0x0000_0008u32 | 0x0000_0200u32 | if breakaway { 0x0100_0000u32 } else { 0 };
     let exe = std::env::current_exe()?;
     let mut command = std::process::Command::new(&exe);
-    command.args(args).creation_flags(flags);
+    command
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .creation_flags(flags);
     command.spawn()
 }
 
-/// When Bloom is inside a job that rejects `CREATE_BREAKAWAY_FROM_JOB` (for
-/// example a dev runner/terminal job), WMI creates the watchdog outside that
-/// job so it survives Bloom's process tree being killed during a rebuild.
-fn spawn_watchdog_via_wmi(parent_pid: u32, marker: &std::path::Path) -> std::io::Result<()> {
-    use std::os::windows::process::CommandExt;
+fn quote_windows_arg(value: &str) -> String {
+    let mut out = String::from("\"");
+    let mut backslashes = 0usize;
+    for ch in value.chars() {
+        match ch {
+            '\\' => {
+                backslashes += 1;
+                out.push('\\');
+            }
+            '"' => {
+                out.push_str(&"\\".repeat(backslashes + 1));
+                out.push('"');
+                backslashes = 0;
+            }
+            _ => {
+                out.push(ch);
+                backslashes = 0;
+            }
+        }
+    }
+    out.push_str(&"\\".repeat(backslashes));
+    out.push('"');
+    out
+}
+
+fn windows_command_line(args: &[std::ffi::OsString]) -> std::io::Result<String> {
     let exe = std::env::current_exe()?;
-    let command_line = format!(
-        "\"{}\" --taskbar-watchdog {} \"{}\"",
-        exe.display(),
-        parent_pid,
-        marker.display()
-    );
+    let mut line = quote_windows_arg(&exe.to_string_lossy());
+    for arg in args {
+        line.push(' ');
+        line.push_str(&quote_windows_arg(&arg.to_string_lossy()));
+    }
+    Ok(line)
+}
+
+/// Creates an arbitrary command line through WMI so it runs from the WMI
+/// service host, outside Bloom's job object and process tree. Used as the
+/// fallback when `CREATE_BREAKAWAY_FROM_JOB` is rejected by a restrictive job
+/// (for example a dev runner/terminal job).
+fn spawn_command_via_wmi(args: &[std::ffi::OsString]) -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    let command_line = windows_command_line(args)?;
     let escaped = command_line.replace('\'', "''");
     // `([wmiclass]'Win32_ProcessStartup')` keeps the debug-build console hidden.
     let script = format!(
@@ -288,6 +323,15 @@ fn spawn_watchdog_via_wmi(parent_pid: u32, marker: &std::path::Path) -> std::io:
     command.spawn().map(|_| ())
 }
 
+fn spawn_watchdog_via_wmi(parent_pid: u32, marker: &std::path::Path) -> std::io::Result<()> {
+    let args = vec![
+        std::ffi::OsString::from("--taskbar-watchdog"),
+        std::ffi::OsString::from(parent_pid.to_string()),
+        marker.as_os_str().to_os_string(),
+    ];
+    spawn_command_via_wmi(&args)
+}
+
 /// Runs in the short-lived intermediate process between Bloom and the real
 /// watchdog. Spawning the watchdog here gives it a dead parent PID, so a
 /// process-tree kill aimed at Bloom does not reach it.
@@ -302,6 +346,48 @@ pub fn spawn_detached_watchdog(parent_pid: u32, marker: PathBuf) {
     if spawn_detached_process(&args, true).is_err() {
         let _ = spawn_detached_process(&args, false);
     }
+}
+
+/// Spawns the final `--app-launcher` helper from the intermediate spawner
+/// process. Its parent PID belongs to the spawner, which exits immediately.
+pub fn spawn_detached_app_launcher(target: String, directory: Option<String>) {
+    let args = vec![
+        std::ffi::OsString::from("--app-launcher"),
+        std::ffi::OsString::from(target),
+        std::ffi::OsString::from(directory.unwrap_or_default()),
+    ];
+    if spawn_detached_process(&args, true).is_err() {
+        let _ = spawn_detached_process(&args, false);
+    }
+}
+
+/// Launches a shell target from an intermediate process outside Bloom's job
+/// object and process tree. `Shell.Application` is in-proc (it just calls
+/// `ShellExecuteEx` in the caller), so launching it directly from Bloom still
+/// makes the app a child of Bloom and lets a dev rebuild's process-tree/job
+/// kill take it down. The helper exits after `ShellExecute` returns, leaving
+/// the app with a dead parent and no job membership.
+pub fn launch_app_detached(target: &str, directory: Option<&str>) {
+    let directory = directory.unwrap_or("");
+    let spawner_args = vec![
+        std::ffi::OsString::from("--app-launcher-spawner"),
+        std::ffi::OsString::from(target),
+        std::ffi::OsString::from(directory),
+    ];
+    if spawn_detached_process(&spawner_args, true).is_ok() {
+        return;
+    }
+    let launcher_args = vec![
+        std::ffi::OsString::from("--app-launcher"),
+        std::ffi::OsString::from(target),
+        std::ffi::OsString::from(directory),
+    ];
+    if spawn_command_via_wmi(&launcher_args).is_ok() {
+        return;
+    }
+    // Last resort when WMI/PowerShell is unavailable: the helper still detaches
+    // its own console, though it remains in Bloom's job.
+    let _ = spawn_detached_process(&launcher_args, false);
 }
 
 /// A separate Bloom process restores Explorer's taskbar and stale AppBars
@@ -3174,6 +3260,22 @@ fn read_reparse_point(path: &std::path::Path) -> Option<Vec<u8>> {
         result.ok()?;
         buffer.truncate(returned as usize);
         Some(buffer)
+    }
+}
+
+#[cfg(test)]
+mod app_launcher_tests {
+    use super::quote_windows_arg;
+
+    #[test]
+    fn windows_command_arguments_quote_spaces_quotes_and_trailing_slashes() {
+        assert_eq!(
+            quote_windows_arg(r"C:\Program Files\Zen Browser\zen.exe"),
+            r#""C:\Program Files\Zen Browser\zen.exe""#
+        );
+        assert_eq!(quote_windows_arg("say \"hello\""), r#""say \"hello\"""#);
+        assert_eq!(quote_windows_arg(r"C:\dir\"), r#""C:\dir\\""#);
+        assert_eq!(quote_windows_arg(""), r#""""#);
     }
 }
 

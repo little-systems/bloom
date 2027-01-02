@@ -75,6 +75,28 @@ fn main() {
             }
             return;
         }
+        Some(mode) if mode == std::ffi::OsStr::new("--app-launcher-spawner") => {
+            if let Some(target) = args.next() {
+                let target = target.to_string_lossy().into_owned();
+                let directory = args
+                    .next()
+                    .map(|value| value.to_string_lossy().into_owned())
+                    .filter(|value| !value.is_empty());
+                utils::spawn_detached_app_launcher(target, directory);
+            }
+            return;
+        }
+        Some(mode) if mode == std::ffi::OsStr::new("--app-launcher") => {
+            if let Some(target) = args.next() {
+                let target = target.to_string_lossy().into_owned();
+                let directory = args
+                    .next()
+                    .map(|value| value.to_string_lossy().into_owned())
+                    .filter(|value| !value.is_empty());
+                commands::run_app_launcher(&target, directory.as_deref());
+            }
+            return;
+        }
         _ => {}
     }
     unsafe {

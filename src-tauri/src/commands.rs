@@ -655,11 +655,9 @@ fn is_pwa_shortcut_for(app: &AppInfo, name: &str, host_exe: &str) -> bool {
             .is_some_and(|exe| exe.eq_ignore_ascii_case(host_exe))
 }
 
-/// Launches a shell target through the desktop shell (`Shell.Application`) on a fresh STA
-/// thread. Explorer performs the launch outside Bloom's process tree/job and console, so an app
-/// opened from the dock survives a Bloom rebuild and does not write its logs into Bloom's
-/// terminal. Returns an error when Shell.Application/ShellExecute fails so the caller can fall
-/// back to a direct ShellExecuteW.
+/// Launches a shell target through `Shell.Application` on a fresh STA thread inside the detached
+/// app-launcher helper process. Returns an error when Shell.Application/ShellExecute fails so
+/// the caller can fall back to a direct ShellExecuteW.
 fn launch_via_shell_application(target: &str, directory: Option<&str>) -> Result<(), String> {
     let target = target.to_string();
     let directory = directory.map(str::to_string);
@@ -703,6 +701,37 @@ fn launch_via_shell_application(target: &str, directory: Option<&str>) -> Result
             "Shell.Application launch thread panicked for {failure}"
         ))
     })
+}
+
+/// Entry point for the detached `--app-launcher` helper process: launches the resolved shell
+/// target so the app inherits a dead parent and no dev-runner job membership.
+pub fn run_app_launcher(target: &str, directory: Option<&str>) {
+    if launch_via_shell_application(target, directory).is_ok() {
+        return;
+    }
+    unsafe {
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        let wide_open: Vec<u16> = "open".encode_utf16().chain(std::iter::once(0)).collect();
+        let wide_target: Vec<u16> = target.encode_utf16().chain(std::iter::once(0)).collect();
+        let wide_dir: Option<Vec<u16>> =
+            directory.map(|dir| dir.encode_utf16().chain(std::iter::once(0)).collect());
+        let res = ShellExecuteW(
+            None,
+            windows::core::PCWSTR(wide_open.as_ptr()),
+            windows::core::PCWSTR(wide_target.as_ptr()),
+            None,
+            wide_dir
+                .as_ref()
+                .map_or(windows::core::PCWSTR::null(), |dir| {
+                    windows::core::PCWSTR(dir.as_ptr())
+                }),
+            SW_SHOWNORMAL,
+        );
+        if res.0 as usize <= 32 {
+            eprintln!("Failed to open {}: error code {}", target, res.0 as usize);
+        }
+    }
 }
 
 /// Opens a file path, shortcut, or shell application id through the shell.
@@ -753,36 +782,7 @@ fn launch_path(path: &str) {
         }
     };
 
-    if launch_via_shell_application(&target, working_dir.as_deref()).is_ok() {
-        return;
-    }
-
-    // Fallback when Shell.Application is unavailable: direct ShellExecuteW (this runs in
-    // Bloom's process tree, so it is only the last resort).
-    unsafe {
-        use windows::Win32::UI::Shell::ShellExecuteW;
-        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-        let wide_open: Vec<u16> = "open".encode_utf16().chain(std::iter::once(0)).collect();
-        let wide_target: Vec<u16> = target.encode_utf16().chain(std::iter::once(0)).collect();
-        let wide_dir: Option<Vec<u16>> = working_dir
-            .as_deref()
-            .map(|dir| dir.encode_utf16().chain(std::iter::once(0)).collect());
-        let res = ShellExecuteW(
-            None,
-            windows::core::PCWSTR(wide_open.as_ptr()),
-            windows::core::PCWSTR(wide_target.as_ptr()),
-            None,
-            wide_dir
-                .as_ref()
-                .map_or(windows::core::PCWSTR::null(), |dir| {
-                    windows::core::PCWSTR(dir.as_ptr())
-                }),
-            SW_SHOWNORMAL,
-        );
-        if res.0 as usize <= 32 {
-            eprintln!("Failed to open {}: error code {}", target, res.0 as usize);
-        }
-    }
+    crate::utils::launch_app_detached(&target, working_dir.as_deref());
 }
 
 /// The current title of a top-level window, or an empty string.
