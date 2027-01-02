@@ -61,11 +61,6 @@ export function SettingsSelect({
 		const rect = trigger.getBoundingClientRect();
 		const margin = 8;
 		const gap = 6;
-		const width = Math.min(rect.width, Math.max(120, window.innerWidth - margin * 2));
-		const left = Math.max(
-			margin,
-			Math.min(rect.left, Math.max(margin, window.innerWidth - width - margin))
-		);
 		// The settings container applies the Bloom scale as CSS zoom, which
 		// does not reach a body-level portal. Scale the menu to match it.
 		const container = document.querySelector<HTMLElement>(".settings-container");
@@ -76,7 +71,31 @@ export function SettingsSelect({
 				? parseFloat(getComputedStyle(container).zoom || "1")
 				: 1;
 		const zoom = Number.isFinite(rawZoom) && rawZoom > 0 ? rawZoom : 1;
-		const estimatedHeight = Math.min(280, options.length * 36 + 8);
+
+		// Widen the menu to fit its widest option on a single line (never narrower than the
+		// trigger). This avoids wrapped labels and the scrollbar they used to force on lists like
+		// the language picker, while still clamping to the viewport.
+		const maxMenuWidth = Math.max(120, window.innerWidth - margin * 2);
+		let widestLabel = 0;
+		menuRef.current?.querySelectorAll<HTMLElement>(".settings-select-option-label").forEach((el) => {
+			widestLabel = Math.max(widestLabel, el.scrollWidth, el.offsetWidth);
+		});
+		// Option horizontal padding (10 + 10), gap (12), selected check (13), menu padding (4 + 4)
+		// and border (1 + 1) in unscaled local pixels.
+		const optionChrome = 20 + 12 + 13 + 8 + 2;
+		const naturalWidth = widestLabel > 0 ? widestLabel + optionChrome : 0;
+		const minWidth = Math.max(120, rect.width) / zoom;
+		const localWidth = Math.min(
+			maxMenuWidth / zoom,
+			Math.max(minWidth, naturalWidth)
+		);
+		const width = localWidth * zoom;
+		const left = Math.max(
+			margin,
+			Math.min(rect.left, Math.max(margin, window.innerWidth - width - margin))
+		);
+		const maxHeightCap = 320;
+		const estimatedHeight = Math.min(maxHeightCap, options.length * 36 + 8);
 		const spaceBelow = window.innerHeight - rect.bottom - gap - margin;
 		const spaceAbove = rect.top - gap - margin;
 
@@ -84,8 +103,8 @@ export function SettingsSelect({
 			setMenuPosition({
 				left,
 				top: rect.bottom + gap,
-				width: width / zoom,
-				maxHeight: Math.max(72, Math.min(280, spaceBelow)) / zoom,
+				width: localWidth,
+				maxHeight: Math.max(72, Math.min(maxHeightCap, spaceBelow)) / zoom,
 				zoom,
 				transformOrigin: "top left"
 			});
@@ -93,8 +112,8 @@ export function SettingsSelect({
 			setMenuPosition({
 				left,
 				bottom: window.innerHeight - rect.top + gap,
-				width: width / zoom,
-				maxHeight: Math.max(72, Math.min(280, spaceAbove)) / zoom,
+				width: localWidth,
+				maxHeight: Math.max(72, Math.min(maxHeightCap, spaceAbove)) / zoom,
 				zoom,
 				transformOrigin: "bottom left"
 			});

@@ -1183,9 +1183,25 @@ input:checked + .slider:before {
 		inset 0 1px 0 rgba(255, 255, 255, 0.05);
 	backdrop-filter: blur(24px) saturate(180%);
 	-webkit-backdrop-filter: blur(24px) saturate(180%);
+	overflow-x: hidden;
 	overflow-y: auto;
 	overscroll-behavior: contain;
+	scrollbar-width: thin;
+	scrollbar-color: color-mix(in srgb, var(--bloom-text, #fff) 22%, transparent) transparent;
 	animation: settings-select-menu-in 0.12s ease-out;
+}
+
+.settings-select-menu::-webkit-scrollbar {
+	width: 6px;
+}
+
+.settings-select-menu::-webkit-scrollbar-track {
+	background: transparent;
+}
+
+.settings-select-menu::-webkit-scrollbar-thumb {
+	background: color-mix(in srgb, var(--bloom-text, #fff) 22%, transparent);
+	border-radius: 999px;
 }
 
 @keyframes settings-select-menu-in {
@@ -1245,7 +1261,9 @@ input:checked + .slider:before {
 
 .settings-select-option-label {
 	min-width: 0;
-	overflow-wrap: anywhere;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
 .light-mode .settings-select-menu {
