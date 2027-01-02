@@ -582,6 +582,57 @@ mod tests {
     }
 
     #[test]
+    fn notch_excludes_top_center_without_increasing_the_top_gap_elsewhere() {
+        let d = display();
+        let gap = d.gap_px();
+        // 175 px pill + 20 px gap on each side, centered on the 1920 px monitor.
+        let notch = Rect::new(960.0 - 107.5, 0.0, 215.0, 65.0);
+        let blocker = Rect::new(
+            notch.x - gap,
+            notch.y - gap,
+            notch.w + gap * 2.0,
+            notch.h + gap * 2.0,
+        );
+        let center_target = widget_rect_px(
+            d,
+            WidgetKind::NowPlaying,
+            WidgetSize::Tile,
+            &Placement::floating(0.5, 0.0),
+        );
+        let (col, row) = nearest_free_slot_avoiding(
+            d,
+            WidgetKind::NowPlaying,
+            WidgetSize::Tile,
+            center_target,
+            &[],
+            &[blocker],
+        )
+        .expect("free slot exists");
+        let placed = slot_rect(d, WidgetKind::NowPlaying, WidgetSize::Tile, col, row);
+        assert!(!rects_conflict(placed, notch, gap));
+        assert!(!rects_conflict(placed, blocker, 0.0));
+
+        // A top-left widget is unaffected and still sits exactly 16 DIP from the top edge.
+        let corner_target = widget_rect_px(
+            d,
+            WidgetKind::Clock,
+            WidgetSize::Square,
+            &Placement::floating(0.0, 0.0),
+        );
+        let (col, row) = nearest_free_slot_avoiding(
+            d,
+            WidgetKind::Clock,
+            WidgetSize::Square,
+            corner_target,
+            &[],
+            &[blocker],
+        )
+        .expect("corner slot exists");
+        let corner = slot_rect(d, WidgetKind::Clock, WidgetSize::Square, col, row);
+        assert_eq!((corner.x, corner.y), (d.margin_px(), d.margin_px()));
+    }
+
+    #[test]
     fn click_added_widgets_never_spawn_over_existing_widgets() {
         let d = display();
         // Occupied slots around the middle where default_new_position tends to aim.

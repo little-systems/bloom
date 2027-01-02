@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Mutex, OnceLock};
 
+use bloom_widgets::geometry::Rect as WidgetRect;
 use bloom_widgets::{
     BudsLevels, DeviceBattery, MediaAction, MediaData, WidgetEvent, WidgetKind, WidgetLayout,
     WidgetSettings, WidgetSize, WidgetsHandle, WidgetsStatus, ENABLED_KEY, LAYOUT_KEY,
@@ -35,6 +36,7 @@ static LATEST_DEVICES: OnceLock<Mutex<Vec<DeviceBattery>>> = OnceLock::new();
 static MEDIA_ICONS: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
 static MEDIA_ICONS_PENDING: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 static BUDS_BY_ID: OnceLock<Mutex<HashMap<String, BudsLevels>>> = OnceLock::new();
+static LAST_NOTCH_EXCLUSION: OnceLock<Mutex<Option<WidgetRect>>> = OnceLock::new();
 
 const RELEVANT_SETTINGS: [&str; 14] = [
     ENABLED_KEY,
@@ -477,7 +479,8 @@ fn sync_from_settings(app: &AppHandle) {
                 } else {
                     (parsed, false)
                 };
-                let config = bloom_widgets::StartConfig::new(layout, settings);
+                let mut config = bloom_widgets::StartConfig::new(layout, settings);
+                config.notch_exclusion = current_notch_exclusion(app);
                 let app_for_events = app.clone();
                 match WidgetsHandle::start(config, move |event| {
                     handle_host_event(&app_for_events, event);
@@ -730,6 +733,107 @@ pub fn widgets_status() -> WidgetsStatus {
     widgets_status_impl()
 }
 
+/// Converts the notch window's reported CSS-pixel box into a physical screen-space blocker
+/// anchored to the top of its monitor. Always keeps at least the resting 140×36 CSS pill (scaled
+/// by Bloom zoom and the WebView DPR) so hidden modes and pre-report frames still reserve the
+/// notch band. Height/width grow if the live notch pill is wider/taller, so it stays correct for
+/// text scaling, DPI, Bloom scale and different notch content without hardcoding a screen size.
+fn notch_exclusion_rect(
+    win_x: f32,
+    win_y: f32,
+    win_w: f32,
+    reported: Option<crate::types::IntRect>,
+    scale: f32,
+    bloom_scale: f32,
+) -> WidgetRect {
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    let bloom_scale = if bloom_scale.is_finite() && bloom_scale > 0.0 {
+        bloom_scale
+    } else {
+        1.0
+    };
+    let min_width = 140.0 * bloom_scale * scale;
+    let min_height = 36.0 * bloom_scale * scale;
+    let (center_x, mut width, mut height) = match reported {
+        Some(rect) if rect.width > 0 && rect.height > 0 => {
+            let left = win_x + rect.x as f32 * scale;
+            let width = rect.width as f32 * scale;
+            (left + width / 2.0, width, rect.height as f32 * scale)
+        }
+        _ => (win_x + win_w / 2.0, min_width, min_height),
+    };
+    let window_width = win_w.max(1.0);
+    width = width.max(min_width).min(window_width);
+    height = height.max(min_height);
+    let left = (center_x - width / 2.0).clamp(win_x, win_x + (window_width - width).max(0.0));
+    WidgetRect::new(left, win_y, width, height)
+}
+
+fn current_notch_exclusion(app: &AppHandle) -> Option<WidgetRect> {
+    let label = crate::monitors::primary_role_label(app, crate::monitors::WindowRole::Notch)?;
+    let monitor = crate::monitors::monitor_for_label(app, &label)?;
+    // The native widget host currently covers the primary display only.
+    if !monitor.is_primary {
+        return None;
+    }
+    let state = crate::state::window_state(&label);
+    let scale = crate::state::webview_scale(&label, monitor.scale_factor) as f32;
+    let bloom_scale = crate::utils::get_bloom_scale(app) as f32;
+    let (win_x, win_y, win_w) = state
+        .main_window_rect
+        .map(|(position, size)| {
+            (
+                position.x as f32,
+                position.y as f32,
+                size.width.max(1) as f32,
+            )
+        })
+        .unwrap_or((
+            monitor.x as f32,
+            monitor.y as f32,
+            monitor.width.max(1) as f32,
+        ));
+    Some(notch_exclusion_rect(
+        win_x,
+        win_y,
+        win_w,
+        state.notch_rect,
+        scale,
+        bloom_scale,
+    ))
+}
+
+/// Sends an updated notch blocker after the notch window layout/scale changes. Deduplicates
+/// sub-pixel updates so hover animations do not flood the host command queue.
+pub fn notify_notch_geometry_changed(app: &AppHandle) {
+    let Some(rect) = current_notch_exclusion(app) else {
+        return;
+    };
+    let cache = LAST_NOTCH_EXCLUSION.get_or_init(|| Mutex::new(None));
+    if let Ok(last) = cache.lock() {
+        if let Some(previous) = *last {
+            if (previous.x - rect.x).abs() < 0.5
+                && (previous.y - rect.y).abs() < 0.5
+                && (previous.w - rect.w).abs() < 0.5
+                && (previous.h - rect.h).abs() < 0.5
+            {
+                return;
+            }
+        }
+    }
+    if with_host(|handle| handle.send(bloom_widgets::Command::SetNotchExclusion(Some(rect))))
+        .is_ok()
+    {
+        if let Ok(mut last) = cache.lock() {
+            *last = Some(rect);
+        }
+    }
+}
+
 /// Dock bar width in DIPs for the display whose dock is active, or zero when the dock is off.
 fn active_dock_width_dip(app: &AppHandle) -> Option<f32> {
     if !crate::utils::dock_enabled() {
@@ -782,4 +886,62 @@ pub fn widgets_close_gallery() -> Result<(), String> {
 pub fn widgets_set_size(id: String, size: String) -> Result<(), String> {
     let size = WidgetSize::parse(&size).ok_or_else(|| format!("Unknown widget size: {size}"))?;
     with_host(|handle| handle.send(bloom_widgets::Command::SetWidgetSize { id, size }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::notch_exclusion_rect;
+    use crate::types::IntRect;
+
+    #[test]
+    fn notch_exclusion_falls_back_to_scaled_resting_pill() {
+        let rect = notch_exclusion_rect(0.0, 0.0, 1920.0, None, 1.25, 1.25);
+        assert_eq!(rect.y, 0.0);
+        // 140×36 CSS px × Bloom zoom 1.25 × WebView DPR 1.25.
+        assert!((rect.w - 218.75).abs() < 0.01);
+        assert!((rect.h - 56.25).abs() < 0.01);
+        assert!((rect.x - (1920.0 - rect.w) / 2.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn notch_exclusion_uses_reported_rect_and_handles_small_hidden_reports() {
+        let reported = Some(IntRect {
+            x: 698,
+            y: 0,
+            width: 200,
+            height: 40,
+        });
+        let wide = notch_exclusion_rect(0.0, 0.0, 1920.0, reported, 1.25, 1.0);
+        assert!((wide.w - 250.0).abs() < 0.01);
+        assert!((wide.h - 50.0).abs() < 0.01);
+        assert!((wide.x - 872.5).abs() < 0.01);
+
+        // A hidden/shrunk pill report still reserves the full resting notch band centered on it.
+        let tiny = Some(IntRect {
+            x: 900,
+            y: -100,
+            width: 30,
+            height: 8,
+        });
+        let reserved = notch_exclusion_rect(0.0, 0.0, 1920.0, tiny, 1.25, 1.0);
+        assert!((reserved.w - 140.0 * 1.25).abs() < 0.01);
+        assert!((reserved.h - 36.0 * 1.25).abs() < 0.01);
+        assert_eq!(reserved.y, 0.0);
+    }
+
+    #[test]
+    fn notch_exclusion_handles_secondary_monitor_offsets_and_narrow_widths() {
+        let reported = Some(IntRect {
+            x: 300,
+            y: 0,
+            width: 200,
+            height: 36,
+        });
+        let rect = notch_exclusion_rect(1920.0, -200.0, 800.0, reported, 1.0, 1.0);
+        assert_eq!(rect.y, -200.0);
+        assert!((rect.x - 1920.0 - 300.0).abs() < 0.01);
+        let clamped = notch_exclusion_rect(0.0, 0.0, 100.0, None, 1.0, 1.0);
+        assert_eq!(clamped.w, 100.0);
+        assert_eq!(clamped.x, 0.0);
+    }
 }

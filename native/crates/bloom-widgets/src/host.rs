@@ -578,6 +578,8 @@ pub(crate) struct Host {
     /// Dock bar width in DIPs reported by the shell, used to float the library panel when the
     /// dock is narrower; `None` keeps the attached square-bottom layout.
     dock_width_dip: Option<f32>,
+    /// Screen-space notch pill bounds in physical pixels; widget slots keep a full gap clear of it.
+    notch_rect: Option<Rect>,
     /// Screen-space desktop icon cells so widget slots never cover icons.
     icon_rects: Vec<Rect>,
     layout: WidgetLayout,
@@ -884,6 +886,22 @@ impl Host {
         self.icon_rects = crate::desktop::desktop_icon_rects();
     }
 
+    /// Desktop icon cells plus the notch footprint (expanded by the standard widget gap) that
+    /// slots must stay clear of.
+    fn blocked_rects(&self) -> Vec<Rect> {
+        let mut blocked = self.icon_rects.clone();
+        if let Some(notch) = self.notch_rect {
+            let gap = self.display.gap_px();
+            blocked.push(Rect::new(
+                notch.x - gap,
+                notch.y - gap,
+                notch.w + gap * 2.0,
+                notch.h + gap * 2.0,
+            ));
+        }
+        blocked
+    }
+
     fn shape_for(&self, rect: Rect, radius_dip: f32) -> Shape {
         Shape {
             x: rect.x,
@@ -1143,7 +1161,7 @@ impl Host {
         });
         let margin = GAP_DIP;
         let k = LEGACY_LAYOUT_SCALE;
-        let blocked = self.icon_rects.clone();
+        let blocked = self.blocked_rects();
         let mut placed: Vec<Rect> = Vec::with_capacity(entries.len());
         for (id, kind, size, old_rect) in entries {
             let (old_w_dip, old_h_dip) = legacy_widget_size_dip(size);
@@ -1201,7 +1219,7 @@ impl Host {
     /// the consistent 16-DIP gap. Also snaps older free/overlapping layouts on startup or sync.
     fn resolve_layout_overlaps(&mut self) {
         self.refresh_desktop_icons();
-        let blocked = self.icon_rects.clone();
+        let blocked = self.blocked_rects();
         let mut placed: Vec<Rect> = Vec::with_capacity(self.layout.widgets.len());
         for widget in &mut self.layout.widgets {
             let target = widget_rect_px(self.display, widget.kind, widget.size, &widget.placement);
@@ -1734,8 +1752,9 @@ impl Host {
             .iter()
             .map(|widget| widget_rect_px(self.display, widget.kind, widget.size, &widget.placement))
             .collect();
+        let blocked = self.blocked_rects();
         let (col, row) =
-            nearest_free_slot_avoiding(self.display, kind, size, target, &others, &self.icon_rects)
+            nearest_free_slot_avoiding(self.display, kind, size, target, &others, &blocked)
                 .or_else(|| nearest_free_slot(self.display, kind, size, target, &others))
                 .ok_or_else(|| "No room on the desktop for another widget".to_string())?;
         let placement = slot_placement(self.display, kind, size, col, row);
@@ -2543,7 +2562,7 @@ impl Host {
         // Snap to the nearest slot that leaves the consistent gap and keeps desktop icons visible;
         // if the desktop is full, return to the widget's previous slot instead of overlapping.
         self.refresh_desktop_icons();
-        let blocked = self.icon_rects.clone();
+        let blocked = self.blocked_rects();
         let (placement, rect, moved) = if let Some((col, row)) =
             nearest_free_slot_avoiding(self.display, kind, size, target, &others, &blocked)
         {
@@ -2625,8 +2644,9 @@ impl Host {
             .map(|(_, view)| view.rect)
             .collect();
         self.refresh_desktop_icons();
+        let blocked = self.blocked_rects();
         let Some((col, row)) =
-            nearest_free_slot_avoiding(self.display, kind, size, target, &others, &self.icon_rects)
+            nearest_free_slot_avoiding(self.display, kind, size, target, &others, &blocked)
         else {
             return Ok(());
         };
@@ -3147,6 +3167,12 @@ impl Host {
                 self.apply_settings(settings)?;
                 Ok(false)
             }
+            Command::SetNotchExclusion(rect) => {
+                self.notch_rect = rect.filter(|rect| {
+                    rect.w.is_finite() && rect.h.is_finite() && rect.w > 0.0 && rect.h > 0.0
+                });
+                Ok(false)
+            }
             Command::SetDockWidth(width) => {
                 let width = if width.is_finite() {
                     width.max(0.0)
@@ -3469,6 +3495,7 @@ fn run_inner(
         settings,
         backdrop_available,
         dock_width_dip: None,
+        notch_rect: config.notch_exclusion,
         icon_rects: Vec::new(),
         layout: config.layout.clone(),
         views: Vec::new(),
@@ -3523,7 +3550,9 @@ fn run_inner(
 
     host.refresh_desktop_icons();
     let migrated = host.migrate_legacy_layout();
+    let before_resolve = host.layout.clone();
     host.resolve_layout_overlaps();
+    let resolved_moved = host.layout != before_resolve;
     host.publish_layout();
     host.sync_views()?;
     host.refresh_region();
@@ -3565,7 +3594,7 @@ fn run_inner(
     host.emit(WidgetEvent::Started {
         layout: host.layout.clone(),
     });
-    if migrated {
+    if migrated || resolved_moved {
         host.commit_layout();
     }
     if config.start_gallery {

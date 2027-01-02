@@ -13,6 +13,7 @@ use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{PostThreadMessageW, WM_APP};
 
 use crate::devices::DeviceBattery;
+use crate::geometry::Rect;
 use crate::host;
 use crate::layout::{WidgetKind, WidgetLayout, WidgetSize};
 use crate::media::{MediaAction, MediaData};
@@ -25,6 +26,8 @@ pub(crate) const WM_APP_WAKE: u32 = WM_APP + 1;
 pub struct StartConfig {
     pub layout: WidgetLayout,
     pub settings: WidgetSettings,
+    /// Screen-space rectangle of the shell's notch pill to keep clear of widgets, if present.
+    pub notch_exclusion: Option<Rect>,
     /// Start with the native gallery raised (used by the demo and "Open widget gallery" on a cold
     /// host).
     pub start_gallery: bool,
@@ -35,6 +38,7 @@ impl StartConfig {
         Self {
             layout,
             settings,
+            notch_exclusion: None,
             start_gallery: false,
         }
     }
@@ -49,6 +53,9 @@ pub enum Command {
     /// Width of the host shell's dock bar in DIPs. The library panel floats with rounded bottom
     /// corners when the dock is narrower than the panel; zero means there is no dock.
     SetDockWidth(f32),
+    /// Screen-space rectangle occupied by the shell's notch pill, recomputed from the shell's
+    /// current scale/text size/notch mode. Widget placement and drag snapping keep clear of it.
+    SetNotchExclusion(Option<Rect>),
     /// Update the Now Playing snapshot from the shell's media worker.
     SetMedia(MediaData),
     /// Update the five live visualizer bands (`0.18..=1.0`) from the shell's audio worker.

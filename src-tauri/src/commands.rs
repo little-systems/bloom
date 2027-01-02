@@ -229,6 +229,7 @@ pub async fn update_notch_rect(app: AppHandle, window: Window, rect: IntRect, sc
     update_window_state(&label, |state| {
         state.notch_rect = Some(rect);
     });
+    crate::widgets::notify_notch_geometry_changed(&app);
     if changed {
         crate::monitors::notify_webview_scale_changed(&app, &label);
     }
