@@ -168,8 +168,11 @@ pair the digital time/date with an analog dial, Calendar tiles use the full card
 neutral radial charge ring, Photos can show one image or rotate folders as a slideshow with interval, shuffle and
 crossfade, and every widget paints during a single host window spanning all displays so each monitor keeps its own DPI.
 Right-click resizing and Photos crop pan/zoom (and slideshow pausing, with a hover pause badge in edit mode) are only
-available while the library/edit mode is open; in normal desktop mode the slideshow advances on a timer only while
-active, and no idle polling occurs when paused or empty.
+available while the library/edit mode is open. Desktop widgets can also be dragged between grid slots at any time in
+normal desktop mode, like macOS: click and drag a card, or press and hold to arm the move cursor (which also lets you
+drag from interactive widgets such as To-Do/Notes without triggering their controls). Click-added widgets avoid spawning
+behind the open library drawer, and normal-mode drags snap to the same per-display grid. In normal desktop mode the
+Photos slideshow advances on a timer only while active, and no idle polling occurs when paused or empty.
 
 Widgets also read `bloom-time-format-24h`, `bloom-calendar-monday-first`, `bloom-language`, `bloom-theme-mode`,
 `bloom-theme-color`, `bloom-theme-opacity`, `bloom-theme-saturation` and `bloom-theme-brightness` live. Native widget

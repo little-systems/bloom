@@ -88,6 +88,9 @@ const REASSERT_TIMER_ID: usize = 2;
 const MORPH_TIMER_ID: usize = 3;
 const GALLERY_TOP_TIMER_ID: usize = 4;
 const MEDIA_ANIM_TIMER_ID: usize = 5;
+const PRESS_TIMER_ID: usize = 6;
+/// Press-and-hold duration before a widget press shows the move cursor / arms dragging.
+const PRESS_HOLD_MS: u32 = 340;
 /// Remove badge centre offset from the card's top-right rounded corner (DIPs), and its hit radius.
 const REMOVE_BADGE_OFFSET_DIP: f32 = 20.0;
 const REMOVE_BADGE_HIT_DIP: f32 = 14.0;
@@ -171,6 +174,8 @@ enum InputEvent {
     KeepGalleryTop,
     /// Advance hover/press spring animations on the classic media player.
     MediaAnimTick,
+    /// Press-and-hold elapsed on a desktop widget press: arm the move gesture.
+    PressHold,
     /// Monitor resolution/DPI (or display settings) changed; re-read metrics and repaint at scale.
     DisplayChanged,
     /// WM_CHAR from the active inline text editor.
@@ -373,6 +378,8 @@ unsafe extern "system" fn wnd_proc(
                 push_event(hwnd, InputEvent::KeepGalleryTop);
             } else if wparam.0 == MEDIA_ANIM_TIMER_ID {
                 push_event(hwnd, InputEvent::MediaAnimTick);
+            } else if wparam.0 == PRESS_TIMER_ID {
+                push_event(hwnd, InputEvent::PressHold);
             }
             LRESULT(0)
         }
@@ -616,6 +623,30 @@ fn refresh_view_photos(
     }
 }
 
+/// The interactive action a normal-mode widget click will perform on release, unless the press
+/// turns into a drag first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NormalClick {
+    None,
+    Media(MediaPart),
+    Calendar(CalAction),
+    Todo(TodoHit),
+    Notes,
+}
+
+/// A left-button press on a desktop widget in normal mode. Control actions are deferred to
+/// release so the same press can become a widget move (drag) like macOS desktop widgets.
+struct NormalPress {
+    id: String,
+    start_x: f32,
+    start_y: f32,
+    rect: Rect,
+    scale: f32,
+    design: (f32, f32),
+    click: NormalClick,
+    hold_armed: bool,
+}
+
 struct PhotoPanDrag {
     id: String,
     start_x: f32,
@@ -705,6 +736,8 @@ pub(crate) struct Host {
     /// Widget hovered in edit mode; paints the remove badge on top of that card.
     edit_hover: Option<String>,
     hover: Option<(String, CalAction)>,
+    /// Active normal-mode press/drag gesture on a desktop widget.
+    normal_press: Option<NormalPress>,
     drag: Option<WidgetDrag>,
     photo_pan: Option<PhotoPanDrag>,
     now: LocalTime,
@@ -759,6 +792,13 @@ fn load_desktop_layout(widget_scale: f32) -> Result<DesktopLayout, String> {
 
 fn rects_overlap(a: Rect, b: Rect) -> bool {
     a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+}
+
+/// Movement threshold (in physical pixels) before a desktop press becomes a widget drag. A
+/// press-and-hold arms a smaller threshold so slow, deliberate drags respond quickly.
+fn normal_press_passed_threshold(hold_armed: bool, dx: f32, dy: f32, scale: f32) -> bool {
+    let threshold = if hold_armed { 2.0 } else { 5.0 } * scale;
+    dx * dx + dy * dy > threshold * threshold
 }
 
 /// Desktop icon cells and notch pills that belong to `display`, converted from screen space into
@@ -1785,9 +1825,17 @@ impl Host {
         }
         if self.drag.as_ref().is_some_and(|drag| drag.id == id) {
             self.drag = None;
+            self.set_cursor_mode(0);
             unsafe {
                 let _ = ReleaseCapture();
             }
+        }
+        if self
+            .normal_press
+            .as_ref()
+            .is_some_and(|press| press.id == id)
+        {
+            self.cancel_normal_press();
         }
         if self.edit_hover.as_deref() == Some(id) {
             self.edit_hover = None;
@@ -1841,6 +1889,7 @@ impl Host {
         self.edit_hover = None;
         self.gallery_press = None;
         self.gallery.capture_hidden = false;
+        self.cancel_normal_press();
         self.reset_media_interaction();
         self.set_cursor_mode(0);
         self.gallery.open = true;
@@ -2281,7 +2330,20 @@ impl Host {
             .filter(|widget| self.resolve_display_index(&widget.display) == target_index)
             .map(|widget| widget_rect_px(display, widget.kind, widget.size, &widget.placement))
             .collect();
-        let blocked = self.display_blocked_rects(&target_info);
+        let mut blocked = self.display_blocked_rects(&target_info);
+        // Click-adding a widget must not hide it behind the open gallery drawer; it stays
+        // draggable anywhere once the library closes.
+        if drop_center.is_none() && self.gallery.open && target_index == self.active_display_index()
+        {
+            let panel = self.gallery.panel_rect;
+            let gap = display.gap_px();
+            blocked.push(Rect::new(
+                panel.x - gap,
+                panel.y - gap,
+                panel.w + gap * 2.0,
+                panel.h + gap * 2.0,
+            ));
+        }
         let (col, row) = nearest_free_slot_avoiding(display, kind, size, target, &others, &blocked)
             .or_else(|| nearest_free_slot(display, kind, size, target, &others))
             .ok_or_else(|| "No room on the desktop for another widget".to_string())?;
@@ -2967,66 +3029,9 @@ impl Host {
             return self.start_widget_drag(&id, x, y, rect);
         }
 
-        // Normal desktop mode: widgets cannot be picked up; only interactive controls respond.
-        if kind == WidgetKind::NowPlaying && self.media.has_media {
-            let (dx, dy) = display.to_design_coords(size, lx, ly);
-            if let Some(part) = media_view::hit_media_part(size, dx, dy) {
-                self.on_media_down(&id, part, dx)?;
-                return Ok(());
-            }
-        }
-        if kind == WidgetKind::Calendar {
-            let (dx, dy) = display.to_design_coords(size, lx, ly);
-            if let CalendarHit::Action(action) = calendar_view::hit_calendar(size, dx, dy) {
-                return self.apply_calendar_action(index, action);
-            }
-        }
-        if kind == WidgetKind::Todo {
-            let (dx, dy) = display.to_design_coords(size, lx, ly);
-            let state = TodoState::from_value(&self.views[index].state);
-            let adding = self
-                .text_edit
-                .as_ref()
-                .is_some_and(|edit| edit.widget_id == id && edit.target == TextTarget::TodoAdd);
-            if let Some(hit) = todo_view::hit_todo(size, dx, dy, &state, adding) {
-                match hit {
-                    TodoHit::Add => {
-                        return self.begin_text_edit(&id, TextTarget::TodoAdd, "");
-                    }
-                    TodoHit::Toggle(item) => {
-                        let mut next = state;
-                        next.toggle(item);
-                        return self.write_view_state(index, next.to_value());
-                    }
-                    TodoHit::Delete(item) => {
-                        let mut next = state;
-                        next.remove(item);
-                        return self.write_view_state(index, next.to_value());
-                    }
-                    TodoHit::Edit(item) => {
-                        let Some(entry) = state.items.get(item) else {
-                            return Ok(());
-                        };
-                        let text = entry.text.clone();
-                        return self.begin_text_edit(&id, TextTarget::TodoItem(item), &text);
-                    }
-                }
-            }
-        }
-        if kind == WidgetKind::Notes {
-            let (dx, dy) = display.to_design_coords(size, lx, ly);
-            if notes_view::hit_notes(size, dx, dy) {
-                let state = NotesState::from_value(&self.views[index].state);
-                self.begin_text_edit(&id, TextTarget::Notes, &state.text)?;
-                let cursor =
-                    notes_view::caret_from_point(&self.gfx.dwrite, size, &state.text, dx, dy);
-                if let Some(edit) = self.text_edit.as_mut() {
-                    edit.cursor = cursor;
-                }
-                return self.repaint_view_by_id(&id);
-            }
-        }
-        Ok(())
+        // Normal desktop mode: defer control activation and allow press/drag to move the card,
+        // like macOS desktop widgets.
+        self.begin_normal_press(x, y)
     }
 
     fn on_media_down(&mut self, id: &str, part: MediaPart, design_x: f32) -> Result<(), String> {
@@ -3115,6 +3120,7 @@ impl Host {
         let Some(drag) = self.drag.take() else {
             return Ok(());
         };
+        self.set_cursor_mode(0);
         unsafe {
             let _ = ReleaseCapture();
         }
@@ -3321,9 +3327,221 @@ impl Host {
         self.gallery.panel_rect.contains(x, y)
     }
 
+    /// Cancels a pending normal-mode press (e.g. before entering edit mode or when settings/layout
+    /// change mid-press), clearing any deferred media press visuals.
+    fn cancel_normal_press(&mut self) {
+        let Some(press) = self.normal_press.take() else {
+            return;
+        };
+        unsafe {
+            let _ = KillTimer(Some(self.input), PRESS_TIMER_ID);
+            let _ = ReleaseCapture();
+        }
+        self.set_cursor_mode(0);
+        if matches!(press.click, NormalClick::Media(part) if part != MediaPart::Volume) {
+            self.media_pressed = None;
+            self.media_hover = None;
+            self.media_anim_id = None;
+            self.reset_media_interaction();
+            let _ = self.repaint_now_playing();
+        }
+    }
+
+    /// Starts a normal desktop-mode press on a widget. Non-volume controls keep their action until
+    /// release; moving past a small threshold or holding arms a move drag instead.
+    fn begin_normal_press(&mut self, x: f32, y: f32) -> Result<(), String> {
+        if self.gallery.open || self.drag.is_some() || self.photo_pan.is_some() {
+            return Ok(());
+        }
+        let Some(index) = self.view_at(x, y) else {
+            return Ok(());
+        };
+        let (id, kind, size, rect, display, state) = {
+            let view = &self.views[index];
+            (
+                view.id.clone(),
+                view.kind,
+                view.size,
+                view.rect,
+                view.display,
+                view.state.clone(),
+            )
+        };
+        let scale = display.scale;
+        let lx = (x - rect.x) / scale;
+        let ly = (y - rect.y) / scale;
+        let (dx, dy) = display.to_design_coords(size, lx, ly);
+        let mut click = NormalClick::None;
+        match kind {
+            WidgetKind::NowPlaying if self.media.has_media => {
+                if let Some(part) = media_view::hit_media_part(size, dx, dy) {
+                    if part == MediaPart::Volume {
+                        // The volume slider is a continuous drag control; it never moves the card.
+                        self.on_media_down(&id, part, dx)?;
+                        return Ok(());
+                    }
+                    // Keep the press spring/visual feedback; the command fires on release.
+                    self.on_media_down(&id, part, dx)?;
+                    click = NormalClick::Media(part);
+                }
+            }
+            WidgetKind::Calendar => {
+                if let CalendarHit::Action(action) = calendar_view::hit_calendar(size, dx, dy) {
+                    click = NormalClick::Calendar(action);
+                }
+            }
+            WidgetKind::Todo => {
+                let state = TodoState::from_value(&state);
+                let adding = self
+                    .text_edit
+                    .as_ref()
+                    .is_some_and(|edit| edit.widget_id == id && edit.target == TextTarget::TodoAdd);
+                if let Some(hit) = todo_view::hit_todo(size, dx, dy, &state, adding) {
+                    click = NormalClick::Todo(hit);
+                }
+            }
+            WidgetKind::Notes if notes_view::hit_notes(size, dx, dy) => {
+                click = NormalClick::Notes;
+            }
+            _ => {}
+        }
+        self.normal_press = Some(NormalPress {
+            id,
+            start_x: x,
+            start_y: y,
+            rect,
+            scale,
+            design: (dx, dy),
+            click,
+            hold_armed: false,
+        });
+        unsafe {
+            let _ = SetCapture(self.input);
+            let _ = SetTimer(Some(self.input), PRESS_TIMER_ID, PRESS_HOLD_MS, None);
+        }
+        Ok(())
+    }
+
+    fn on_normal_press_move(&mut self, x: f32, y: f32) -> Result<(), String> {
+        let Some(press) = self.normal_press.as_ref() else {
+            return Ok(());
+        };
+        if !normal_press_passed_threshold(
+            press.hold_armed,
+            x - press.start_x,
+            y - press.start_y,
+            press.scale,
+        ) {
+            return Ok(());
+        }
+        self.start_drag_from_normal_press(x, y)
+    }
+
+    /// Converts an active normal-mode press into a widget drag once the pointer moved (or the press
+    /// was held). Any deferred media click feedback is cancelled first.
+    fn start_drag_from_normal_press(&mut self, x: f32, y: f32) -> Result<(), String> {
+        let Some(press) = self.normal_press.take() else {
+            return Ok(());
+        };
+        unsafe {
+            let _ = KillTimer(Some(self.input), PRESS_TIMER_ID);
+        }
+        if matches!(press.click, NormalClick::Media(part) if part != MediaPart::Volume) {
+            self.media_pressed = None;
+            self.media_hover = None;
+            self.media_anim_id = None;
+            self.reset_media_interaction();
+            self.repaint_now_playing()?;
+        }
+        self.set_cursor_mode(1);
+        self.start_widget_drag(&press.id, press.start_x, press.start_y, press.rect)?;
+        if let Some(drag) = self.drag.as_mut() {
+            drag.moved = true;
+        }
+        self.on_widget_move(x, y)
+    }
+
+    /// Completes a normal-mode press that did not become a drag. A held press with no movement is
+    /// treated as an aborted drag (no control action); a normal click runs the deferred action.
+    fn finish_normal_press(&mut self, press: NormalPress, x: f32, y: f32) -> Result<(), String> {
+        self.set_cursor_mode(0);
+        if press.hold_armed {
+            if matches!(press.click, NormalClick::Media(part) if part != MediaPart::Volume) {
+                self.media_pressed = None;
+                self.media_hover = None;
+                self.media_anim_id = None;
+                self.reset_media_interaction();
+                self.repaint_now_playing()?;
+            }
+            return Ok(());
+        }
+        match press.click {
+            NormalClick::None => Ok(()),
+            NormalClick::Media(_) => self.on_media_up(x, y),
+            NormalClick::Calendar(action) => {
+                if let Some(index) = self.view_index(&press.id) {
+                    self.apply_calendar_action(index, action)
+                } else {
+                    Ok(())
+                }
+            }
+            NormalClick::Todo(hit) => {
+                let Some(index) = self.view_index(&press.id) else {
+                    return Ok(());
+                };
+                let state = TodoState::from_value(&self.views[index].state);
+                match hit {
+                    TodoHit::Add => self.begin_text_edit(&press.id, TextTarget::TodoAdd, ""),
+                    TodoHit::Toggle(item) => {
+                        let mut next = state;
+                        next.toggle(item);
+                        self.write_view_state(index, next.to_value())
+                    }
+                    TodoHit::Delete(item) => {
+                        let mut next = state;
+                        next.remove(item);
+                        self.write_view_state(index, next.to_value())
+                    }
+                    TodoHit::Edit(item) => {
+                        let Some(entry) = state.items.get(item) else {
+                            return Ok(());
+                        };
+                        let text = entry.text.clone();
+                        self.begin_text_edit(&press.id, TextTarget::TodoItem(item), &text)
+                    }
+                }
+            }
+            NormalClick::Notes => {
+                let Some(index) = self.view_index(&press.id) else {
+                    return Ok(());
+                };
+                let size = self.views[index].size;
+                let state = NotesState::from_value(&self.views[index].state);
+                let (dx, dy) = (press.design.0, press.design.1);
+                self.begin_text_edit(&press.id, TextTarget::Notes, &state.text)?;
+                let cursor =
+                    notes_view::caret_from_point(&self.gfx.dwrite, size, &state.text, dx, dy);
+                if let Some(edit) = self.text_edit.as_mut() {
+                    edit.cursor = cursor;
+                }
+                self.repaint_view_by_id(&press.id)
+            }
+        }
+    }
+
     fn on_input(&mut self, event: InputEvent) -> Result<(), String> {
         match event {
             InputEvent::Timer => Ok(()),
+            InputEvent::PressHold => {
+                unsafe {
+                    let _ = KillTimer(Some(self.input), PRESS_TIMER_ID);
+                }
+                if let Some(press) = self.normal_press.as_mut() {
+                    press.hold_armed = true;
+                    self.set_cursor_mode(1);
+                }
+                Ok(())
+            }
             InputEvent::CleanupMorph => {
                 self.cleanup_morphs();
                 Ok(())
@@ -3353,6 +3571,7 @@ impl Host {
             InputEvent::Char(code) => self.handle_text_char(code),
             InputEvent::Key(vk) => self.handle_text_key(vk),
             InputEvent::Blur => {
+                self.cancel_normal_press();
                 if self.text_edit.is_some() {
                     self.finish_text_edit(true, false)?;
                 }
@@ -3415,8 +3634,11 @@ impl Host {
                     self.set_cursor_mode(2);
                     return self.on_media_volume_move(fx, fy);
                 }
+                if self.normal_press.is_some() {
+                    return self.on_normal_press_move(fx, fy);
+                }
                 if self.gallery.drag.is_some() || self.drag.is_some() {
-                    self.set_cursor_mode(0);
+                    self.set_cursor_mode(if !self.gallery.open { 1 } else { 0 });
                     if self.gallery.drag.is_some() {
                         return self.on_gallery_move(fx, fy);
                     }
@@ -3459,7 +3681,10 @@ impl Host {
                 if self.drag.is_some() || self.gallery.drag.is_some() || self.photo_pan.is_some() {
                     return Ok(());
                 }
-                if self.media_pressed.is_some() || self.media_volume_drag.is_some() {
+                if self.media_pressed.is_some()
+                    || self.media_volume_drag.is_some()
+                    || self.normal_press.is_some()
+                {
                     return Ok(());
                 }
                 self.gallery_press = None;
@@ -3492,6 +3717,13 @@ impl Host {
             }
             InputEvent::LUp(x, y) => {
                 let (fx, fy) = (x as f32, y as f32);
+                if let Some(press) = self.normal_press.take() {
+                    unsafe {
+                        let _ = KillTimer(Some(self.input), PRESS_TIMER_ID);
+                        let _ = ReleaseCapture();
+                    }
+                    return self.finish_normal_press(press, fx, fy);
+                }
                 let press = self.gallery_press.take();
                 if self.media_pressed.is_some() || self.media_volume_drag.is_some() {
                     return self.on_media_up(fx, fy);
@@ -3647,6 +3879,7 @@ impl Host {
         // Painters are scale-agnostic DIPs: re-sync moves every card to the new DPI-scaled slot
         // and repaints each surface at the new pixel size.
         self.reset_media_interaction();
+        self.cancel_normal_press();
         let cancelled = self.photo_pan.take().is_some()
             | self.drag.take().is_some()
             | self.gallery.drag.take().is_some();
@@ -3691,6 +3924,7 @@ impl Host {
             display.metrics = display.metrics.with_widget_scale(widget_scale);
         }
         if scale_changed {
+            self.cancel_normal_press();
             let cancelled = self.drag.take().is_some()
                 | self.photo_pan.take().is_some()
                 | self.gallery.drag.take().is_some();
@@ -3790,6 +4024,7 @@ impl Host {
     fn apply_command(&mut self, command: Command) -> Result<bool, String> {
         match command {
             Command::SetLayout(layout) => {
+                self.cancel_normal_press();
                 if self.text_edit.is_some() {
                     self.finish_text_edit(true, true)?;
                 }
@@ -3986,6 +4221,7 @@ impl Host {
                 Ok(false)
             }
             Command::ResetLayout => {
+                self.cancel_normal_press();
                 if self.text_edit.is_some() {
                     self.finish_text_edit(true, true)?;
                 }
@@ -4002,6 +4238,7 @@ impl Host {
                 Ok(false)
             }
             Command::Shutdown => {
+                self.cancel_normal_press();
                 if self.text_edit.is_some() {
                     self.finish_text_edit(false, false)?;
                 }
@@ -4224,6 +4461,7 @@ fn run_inner(
         gallery_press: None,
         hover: None,
         edit_hover: None,
+        normal_press: None,
         drag: None,
         photo_pan: None,
         now,
@@ -4388,6 +4626,7 @@ fn run_inner(
     unsafe {
         let _ = KillTimer(Some(input), TIMER_ID);
         let _ = KillTimer(Some(input), MEDIA_ANIM_TIMER_ID);
+        let _ = KillTimer(Some(input), PRESS_TIMER_ID);
     }
     let _ = host.close_gallery();
     host.emit(WidgetEvent::Stopped);
@@ -4420,6 +4659,16 @@ mod tests {
                 .with_widget_scale(1.0),
             is_primary: primary,
         }
+    }
+
+    #[test]
+    fn normal_press_drag_thresholds_scale_with_dpi_and_tighten_after_hold() {
+        assert!(!normal_press_passed_threshold(false, 4.0, 0.0, 1.0));
+        assert!(normal_press_passed_threshold(false, 6.0, 0.0, 1.0));
+        assert!(!normal_press_passed_threshold(false, 6.0, 0.0, 1.5));
+        assert!(normal_press_passed_threshold(false, 8.0, 0.0, 1.5));
+        assert!(!normal_press_passed_threshold(true, 1.5, 0.0, 1.0));
+        assert!(normal_press_passed_threshold(true, 2.5, 0.0, 1.0));
     }
 
     #[test]
