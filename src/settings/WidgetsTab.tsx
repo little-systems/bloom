@@ -39,7 +39,36 @@ interface WidgetInstance {
 	id: string;
 	kind: string;
 	size: WidgetSize;
-	state?: Record<string, unknown> & { slideshow?: Partial<WidgetSlideshowState> };
+	state?: Record<string, unknown> & {
+		slideshow?: Partial<WidgetSlideshowState>;
+		clockStyle?: string;
+	};
+}
+
+const CLOCK_STYLES = ["signature", "analog", "editorial", "split"] as const;
+
+const CLOCK_STYLE_LABEL_KEYS: Record<(typeof CLOCK_STYLES)[number], string> = {
+	signature: "settings.desktopWidgets.clockStyleSignature",
+	analog: "settings.desktopWidgets.clockStyleAnalog",
+	editorial: "settings.desktopWidgets.clockStyleEditorial",
+	split: "settings.desktopWidgets.clockStyleSplit"
+};
+
+function clockStyleFor(widget: WidgetInstance): string {
+	const raw = typeof widget.state?.clockStyle === "string" ? widget.state.clockStyle : "";
+	switch (raw.trim().toLowerCase()) {
+		case "analog":
+		case "analogue":
+			return "analog";
+		case "editorial":
+			return "editorial";
+		case "split":
+		case "mono":
+		case "monospace":
+			return "split";
+		default:
+			return "signature";
+	}
 }
 
 const DEFAULT_SLIDESHOW: WidgetSlideshowState = {
@@ -219,6 +248,29 @@ export function WidgetsTab({
 		}
 	};
 
+	const updateClockStyle = async (widget: WidgetInstance, style: string) => {
+		setError("");
+		setWidgets((current) =>
+			current.map((item) =>
+				item.id === widget.id
+					? {
+							...item,
+							state: {
+								...(item.state ?? {}),
+								clockStyle: style
+							}
+						}
+					: item
+			)
+		);
+		try {
+			await invoke("widgets_set_clock_style", { id: widget.id, style });
+		} catch (e) {
+			setError(String(e));
+			void refresh();
+		}
+	};
+
 	return (
 		<>
 			<div className="setting-group-label">{t("settings.groups.widgets")}</div>
@@ -334,6 +386,8 @@ export function WidgetsTab({
 								? t(meta.labelKey)
 								: (catalogEntry?.name ?? widget.kind);
 							const isPhotos = widget.kind === "photos";
+							const isClock = widget.kind === "clock";
+							const clockStyle = isClock ? clockStyleFor(widget) : "signature";
 							const slideshow = isPhotos ? slideshowFor(widget) : null;
 							const intervals = slideshow
 								? Array.from(
@@ -345,7 +399,7 @@ export function WidgetsTab({
 									<SettingRow
 										icon={Icon}
 										label={label}
-										divider={index < widgets.length - 1 || isPhotos}
+										divider={index < widgets.length - 1 || isPhotos || isClock}
 									>
 										<div
 											className="widget-size-toggle"
@@ -378,6 +432,38 @@ export function WidgetsTab({
 											))}
 										</div>
 									</SettingRow>
+									{isClock && (
+										<div className="widget-slideshow widget-clock-style">
+											<div className="widget-slideshow-head">
+												<div>
+													<div className="widget-slideshow-title">
+														{t("settings.desktopWidgets.clockStyle")}
+													</div>
+													<div className="widget-slideshow-desc">
+														{t("settings.desktopWidgets.clockStyleDesc")}
+													</div>
+												</div>
+											</div>
+											<div
+												className="widget-size-toggle widget-clock-style-options"
+												role="group"
+												aria-label={t("settings.desktopWidgets.clockStyle")}
+											>
+												{CLOCK_STYLES.map((style) => (
+													<button
+														key={style}
+														type="button"
+														aria-pressed={clockStyle === style}
+														onClick={() =>
+															void updateClockStyle(widget, style)
+														}
+													>
+														<span>{t(CLOCK_STYLE_LABEL_KEYS[style])}</span>
+													</button>
+												))}
+											</div>
+										</div>
+									)}
 									{isPhotos && slideshow && (
 										<div className="widget-slideshow">
 											<div className="widget-slideshow-head">

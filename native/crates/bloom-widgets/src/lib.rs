@@ -65,5 +65,7 @@ pub use devices::{BudsLevels, DeviceBattery};
 pub use layout::{Placement, WidgetInstance, WidgetKind, WidgetLayout, WidgetSize};
 pub use media::{MediaAction, MediaData};
 pub use service::{Command, StartConfig, WidgetEvent, WidgetsHandle, WidgetsStatus};
-pub use settings::{ThemeMode, WeatherCondition, WeatherData, WidgetSettings, WidgetUiStrings};
+pub use settings::{
+    ClockStyle, ThemeMode, WeatherCondition, WeatherData, WidgetSettings, WidgetUiStrings,
+};
 pub use settings::{ENABLED_KEY, LAYOUT_KEY};

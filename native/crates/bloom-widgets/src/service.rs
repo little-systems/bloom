@@ -94,6 +94,11 @@ pub enum Command {
     PickSlideshowFolders {
         id: String,
     },
+    /// Switch a Clock widget's visual style (`signature`, `analog`, `editorial`, `split`).
+    SetClockStyle {
+        id: String,
+        style: String,
+    },
     /// Restore the starter Calendar tile + Clock square layout (persisted through LayoutChanged).
     ResetLayout,
     /// Stop the host thread and destroy its native windows.

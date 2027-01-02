@@ -10,6 +10,69 @@ pub const LAYOUT_KEY: &str = "bloom-widgets";
 pub const SCALE_KEY: &str = "bloom-widgets-scale";
 pub const SCALE_MATCH_KEY: &str = "bloom-widgets-scale-match";
 
+/// Visual styles available for Clock widgets, persisted in `WidgetInstance.state.clockStyle`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ClockStyle {
+    /// Current Bloom style: calm digital clock square, digital + analog dial tile.
+    #[default]
+    Signature,
+    /// Analog watch face on both footprints.
+    Analog,
+    /// Typographic layout with a highlighted date block.
+    Editorial,
+    /// Split-panel digital display with separated hour and minute cards.
+    Split,
+}
+
+impl ClockStyle {
+    pub const ALL: [ClockStyle; 4] = [
+        ClockStyle::Signature,
+        ClockStyle::Analog,
+        ClockStyle::Editorial,
+        ClockStyle::Split,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ClockStyle::Signature => "signature",
+            ClockStyle::Analog => "analog",
+            ClockStyle::Editorial => "editorial",
+            ClockStyle::Split => "split",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "signature" | "default" | "classic" => Some(ClockStyle::Signature),
+            "analog" | "analogue" => Some(ClockStyle::Analog),
+            "editorial" => Some(ClockStyle::Editorial),
+            "split" | "mono" | "monospace" | "splitmono" => Some(ClockStyle::Split),
+            _ => None,
+        }
+    }
+
+    pub fn from_widget_state(state: &serde_json::Value) -> Self {
+        state
+            .get("clockStyle")
+            .and_then(serde_json::Value::as_str)
+            .and_then(Self::parse)
+            .unwrap_or_default()
+    }
+
+    /// Writes `clockStyle` into widget state, preserving any other per-widget state.
+    pub fn write_into_state(self, state: &mut serde_json::Value) {
+        if !state.is_object() {
+            *state = serde_json::Value::Object(serde_json::Map::new());
+        }
+        if let Some(obj) = state.as_object_mut() {
+            obj.insert(
+                "clockStyle".to_string(),
+                serde_json::Value::String(self.as_str().to_string()),
+            );
+        }
+    }
+}
+
 /// Weather condition categories used by the native Weather widget; mapped to the same
 /// `weather.conditions.*` catalog keys as the React UI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -509,6 +572,30 @@ mod tests {
             settings_from_pairs(&[("bloom-widgets-scale", "bogus")]).widget_scale,
             1.0
         );
+    }
+
+    #[test]
+    fn clock_style_parses_aliases_and_round_trips_through_widget_state() {
+        assert_eq!(ClockStyle::default(), ClockStyle::Signature);
+        for style in ClockStyle::ALL {
+            assert_eq!(ClockStyle::parse(style.as_str()), Some(style));
+        }
+        assert_eq!(ClockStyle::parse(" MONO "), Some(ClockStyle::Split));
+        assert_eq!(ClockStyle::parse("monospace"), Some(ClockStyle::Split));
+        assert_eq!(ClockStyle::parse("default"), Some(ClockStyle::Signature));
+        assert_eq!(ClockStyle::parse("unknown"), None);
+        assert_eq!(
+            ClockStyle::from_widget_state(&serde_json::json!({ "clockStyle": "nope" })),
+            ClockStyle::Signature
+        );
+        let mut state = serde_json::json!({ "note": 1 });
+        ClockStyle::Editorial.write_into_state(&mut state);
+        assert_eq!(state["note"], 1);
+        assert_eq!(state["clockStyle"], "editorial");
+        assert_eq!(ClockStyle::from_widget_state(&state), ClockStyle::Editorial);
+        let mut empty = serde_json::Value::Null;
+        ClockStyle::Analog.write_into_state(&mut empty);
+        assert_eq!(ClockStyle::from_widget_state(&empty), ClockStyle::Analog);
     }
 
     #[test]

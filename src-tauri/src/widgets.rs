@@ -1060,6 +1060,12 @@ pub fn widgets_pick_slideshow_folders(id: String) -> Result<(), String> {
     with_host(|handle| handle.send(bloom_widgets::Command::PickSlideshowFolders { id }))
 }
 
+/// Switches a Clock widget between its Signature, Analog, Editorial and Split styles.
+#[tauri::command]
+pub fn widgets_set_clock_style(id: String, style: String) -> Result<(), String> {
+    with_host(|handle| handle.send(bloom_widgets::Command::SetClockStyle { id, style }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::notch_exclusion_rect;

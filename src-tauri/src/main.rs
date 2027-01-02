@@ -291,6 +291,7 @@ fn main() {
             widgets::widgets_set_size,
             widgets::widgets_set_slideshow,
             widgets::widgets_pick_slideshow_folders,
+            widgets::widgets_set_clock_style,
             startup::complete_startup,
             startup::startup_complete,
             startup::startup_window_ready

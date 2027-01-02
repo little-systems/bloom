@@ -75,7 +75,7 @@ use crate::photo::{self, ImageFrame};
 use crate::photos::{self, SlideshowState};
 use crate::registry::{self, WidgetPaintCtx};
 use crate::service::{Command, StartConfig, WidgetEvent};
-use crate::settings::WidgetSettings;
+use crate::settings::{ClockStyle, WidgetSettings};
 use crate::text_edit::{TextEdit, TextTarget};
 use crate::theme::Palette;
 use crate::todo_view::{self, TodoHit, TodoState};
@@ -2072,6 +2072,25 @@ impl Host {
         Ok(())
     }
 
+    fn set_clock_style(&mut self, id: &str, style: &str) -> Result<(), String> {
+        let Some(style) = ClockStyle::parse(style) else {
+            return Err(format!("Unknown clock style: {style}"));
+        };
+        let Some(widget) = self.layout.get(id) else {
+            return Ok(());
+        };
+        if widget.kind != WidgetKind::Clock {
+            return Ok(());
+        }
+        let mut state = widget.state.clone();
+        style.write_into_state(&mut state);
+        self.layout.set_state(id, state);
+        self.sync_views()?;
+        self.refresh_region();
+        self.commit_layout();
+        Ok(())
+    }
+
     fn pick_slideshow_folders(&mut self, id: &str) -> Result<(), String> {
         let Some(widget) = self.layout.get(id) else {
             return Ok(());
@@ -3960,6 +3979,10 @@ impl Host {
             }
             Command::PickSlideshowFolders { id } => {
                 self.pick_slideshow_folders(&id)?;
+                Ok(false)
+            }
+            Command::SetClockStyle { id, style } => {
+                self.set_clock_style(&id, &style)?;
                 Ok(false)
             }
             Command::ResetLayout => {

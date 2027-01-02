@@ -362,6 +362,12 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.desktopWidgets.slideshowShuffle` | Shuffle |
 | `settings.desktopWidgets.slideshowFade` | Crossfade |
 | `settings.desktopWidgets.slideshowPaused` | Paused |
+| `settings.desktopWidgets.clockStyle` | Clock Style |
+| `settings.desktopWidgets.clockStyleDesc` | Choose how this clock looks. |
+| `settings.desktopWidgets.clockStyleSignature` | Signature |
+| `settings.desktopWidgets.clockStyleAnalog` | Analog |
+| `settings.desktopWidgets.clockStyleEditorial` | Editorial |
+| `settings.desktopWidgets.clockStyleSplit` | Split |
 | `settings.desktopWidgets.onDesktop` | On your desktop |
 | `settings.desktopWidgets.widgetClock` | Clock |
 | `settings.desktopWidgets.widgetCalendar` | Calendar |

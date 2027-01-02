@@ -2171,7 +2171,6 @@ button.widget-pill--available:disabled {
 /* Per-widget Photos slideshow controls inside the Desktop Widgets group. */
 .widget-slideshow {
 	padding: 0 16px 12px 48px;
-	border-top: 1px solid var(--bloom-border, rgba(255, 255, 255, 0.08));
 }
 
 .widget-slideshow-head {
@@ -2192,6 +2191,10 @@ button.widget-pill--available:disabled {
 	margin-top: 2px;
 	font-size: 11px;
 	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.55));
+}
+
+.widget-clock-style-options {
+	margin-top: 10px;
 }
 
 .widget-slideshow-body {
