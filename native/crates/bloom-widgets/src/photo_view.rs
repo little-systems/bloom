@@ -51,6 +51,7 @@ fn paint_placeholder(
     dw: &IDWriteFactory,
     gfx: &Gfx,
     size: WidgetSize,
+    settings: &WidgetSettings,
     palette: Palette,
 ) {
     let (icon_cx, icon_cy, icon_size, label_y, hint_y, label_size) = match size {
@@ -110,7 +111,9 @@ fn paint_placeholder(
     text(
         dc,
         dw,
-        "Photos",
+        settings
+            .strings
+            .widget_name(crate::layout::WidgetKind::Photos, "Photos"),
         20.0,
         label_y,
         box_w,
@@ -123,7 +126,7 @@ fn paint_placeholder(
     text(
         dc,
         dw,
-        "Pick a photo in Widget Library",
+        &settings.strings.photos_empty_hint,
         20.0,
         hint_y,
         box_w,
@@ -152,7 +155,7 @@ pub fn paint_photos(
         WidgetSize::Tile => (412.0, 200.0),
     };
     let Some(photo) = photo else {
-        paint_placeholder(dc, dw, gfx, size, palette);
+        paint_placeholder(dc, dw, gfx, size, settings, palette);
         return;
     };
     let props = D2D1_BITMAP_PROPERTIES1 {
@@ -175,7 +178,7 @@ pub fn paint_photos(
             photo.width * 4,
             &props,
         ) else {
-            paint_placeholder(dc, dw, gfx, size, palette);
+            paint_placeholder(dc, dw, gfx, size, settings, palette);
             return;
         };
         let (sx, sy, sw, sh) = cover_crop(photo, w, h, focus, zoom);

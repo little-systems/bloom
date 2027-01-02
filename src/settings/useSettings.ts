@@ -169,6 +169,16 @@ export function useSettings() {
 		const value = (localStorage.getItem("bloom-widgets-blur") ?? "").toLowerCase();
 		return value === "true" || value === "on" || value === "frosted" || value === "blur";
 	});
+	const [widgetsScale, setWidgetsScale] = useState(() => {
+		const value = parseFloat(localStorage.getItem("bloom-widgets-scale") ?? "1.0");
+		return Number.isFinite(value) ? Math.min(1.3, Math.max(0.8, value)) : 1.0;
+	});
+	const [widgetsScaleMatch, setWidgetsScaleMatch] = useState(() => {
+		const match = (localStorage.getItem("bloom-widgets-scale-match") ?? "").toLowerCase();
+		if (match === "true") return true;
+		const value = (localStorage.getItem("bloom-widgets-scale") ?? "").toLowerCase();
+		return value === "match" || value === "auto" || value === "interface" || value === "follow";
+	});
 	const [timeFormat24h, setTimeFormat24h] = useState(
 		() => localStorage.getItem("bloom-time-format-24h") === "true"
 	);
@@ -340,6 +350,19 @@ export function useSettings() {
 			apply(getVal("bloom-time-format-24h"), setTimeFormat24h, readBool);
 			apply(getVal("bloom-show-update-indicator"), setShowUpdateIndicator, readBool);
 			apply(getVal("bloom-widgets-enabled"), setWidgetsEnabled, readBool);
+			apply(getVal("bloom-widgets-scale-match"), setWidgetsScaleMatch, readBool);
+			const rawWidgetScale = getVal("bloom-widgets-scale");
+			if (rawWidgetScale !== null) {
+				const normalized = rawWidgetScale.trim().toLowerCase();
+				if (["match", "auto", "interface", "follow"].includes(normalized)) {
+					setWidgetsScaleMatch(true);
+				} else {
+					const parsed = parseFloat(normalized);
+					if (Number.isFinite(parsed)) {
+						setWidgetsScale(Math.min(1.3, Math.max(0.8, parsed)));
+					}
+				}
+			}
 			apply(getVal("bloom-auto-update"), setAutoUpdate, readBool);
 			apply(getVal("bloom-volume-edge-enabled"), setVolumeEdgeEnabled, readBool);
 			apply(getVal("bloom-brightness-edge-enabled"), setBrightnessEdgeEnabled, readBool);
@@ -578,6 +601,11 @@ export function useSettings() {
 		"bloom-edge-shine-enabled": setEdgeShineEnabled,
 		"bloom-show-update-indicator": setShowUpdateIndicator,
 		"bloom-widgets-enabled": setWidgetsEnabled,
+		"bloom-widgets-scale": (value) => {
+			const parsed = Number(value);
+			if (Number.isFinite(parsed)) setWidgetsScale(Math.min(1.3, Math.max(0.8, parsed)));
+		},
+		"bloom-widgets-scale-match": setWidgetsScaleMatch,
 		"bloom-time-format-24h": setTimeFormat24h,
 		"bloom-low-battery-threshold": setLowBatteryThreshold,
 		"bloom-scale": setScale,
@@ -904,6 +932,18 @@ export function useSettings() {
 		const next = !widgetsBlur;
 		setWidgetsBlur(next);
 		saveSetting("bloom-widgets-blur", String(next));
+	};
+
+	const handleWidgetsScaleChange = (value: number) => {
+		const next = Math.min(1.3, Math.max(0.8, parseFloat(value.toFixed(2))));
+		setWidgetsScale(next);
+		saveSetting("bloom-widgets-scale", next.toString());
+	};
+
+	const toggleWidgetsScaleMatch = () => {
+		const next = !widgetsScaleMatch;
+		setWidgetsScaleMatch(next);
+		saveSetting("bloom-widgets-scale-match", String(next));
 	};
 
 	const toggleTempUnit = () => {
@@ -1307,6 +1347,10 @@ export function useSettings() {
 		toggleWidgets,
 		widgetsBlur,
 		toggleWidgetsBlur,
+		widgetsScale,
+		handleWidgetsScaleChange,
+		widgetsScaleMatch,
+		toggleWidgetsScaleMatch,
 		scale,
 		handleScaleChange,
 		cornersEnabled,

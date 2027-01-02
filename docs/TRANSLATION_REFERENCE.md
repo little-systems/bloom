@@ -274,9 +274,87 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.desktopWidgets.enableDesc` | Native desktop widgets that stay on your desktop, behind open apps. |
 | `settings.desktopWidgets.gallery` | Widget Library |
 | `settings.desktopWidgets.galleryDesc` | Show the desktop and open the widget library. Drag widgets out, arrange them, then click Done. |
+| `settings.desktopWidgets.galleryTitle` | Widgets |
+| `settings.desktopWidgets.galleryHint` | Drag out or click to add · right-click a widget resizes |
+| `settings.desktopWidgets.done` | Done |
 | `settings.desktopWidgets.addWidgets` | Add Widgets… |
 | `settings.desktopWidgets.blur` | Widget Blur |
 | `settings.desktopWidgets.blurDesc` | Frosted blur behind widgets. Uses a little more GPU while visible. |
+| `settings.desktopWidgets.scale` | Widget Scale |
+| `settings.desktopWidgets.scaleDesc` | Size of desktop widgets ({{percent}}%). |
+| `settings.desktopWidgets.scaleMatch` | Match Interface Scale |
+| `settings.desktopWidgets.scaleMatchDesc` | Follow the global Interface Scale ({{percent}}%) instead of a separate widget size. |
+| `settings.desktopWidgets.scaleMatchActive` | Following the global Interface Scale ({{percent}}%). |
+| `settings.desktopWidgets.photosEmptyHint` | Pick a photo in Widget Library |
+| `settings.desktopWidgets.mediaEmptyTitle` | Nothing playing |
+| `settings.desktopWidgets.mediaEmptyArtist` | Play something to see it here |
+| `settings.desktopWidgets.notesPlaceholder` | Write a note… |
+| `settings.desktopWidgets.todoEmptyTitle` | No tasks yet |
+| `settings.desktopWidgets.todoEmptySquareHint` | Click + to add a task |
+| `settings.desktopWidgets.todoEmptyTileHint` | Click + to add your first task |
+| `settings.desktopWidgets.todoNewTaskPlaceholder` | New task… |
+| `settings.desktopWidgets.calendarToday` | Today |
+| `settings.desktopWidgets.weatherUnknown` | Weather |
+| `settings.desktopWidgets.dateFormat` | {{weekday}}, {{month}} {{day}} |
+| `settings.desktopWidgets.monthYearFormat` | {{month}} {{year}} |
+| `settings.desktopWidgets.monthJanuary` | January |
+| `settings.desktopWidgets.monthFebruary` | February |
+| `settings.desktopWidgets.monthMarch` | March |
+| `settings.desktopWidgets.monthApril` | April |
+| `settings.desktopWidgets.monthMay` | May |
+| `settings.desktopWidgets.monthJune` | June |
+| `settings.desktopWidgets.monthJuly` | July |
+| `settings.desktopWidgets.monthAugust` | August |
+| `settings.desktopWidgets.monthSeptember` | September |
+| `settings.desktopWidgets.monthOctober` | October |
+| `settings.desktopWidgets.monthNovember` | November |
+| `settings.desktopWidgets.monthDecember` | December |
+| `settings.desktopWidgets.monthShortJanuary` | Jan |
+| `settings.desktopWidgets.monthShortFebruary` | Feb |
+| `settings.desktopWidgets.monthShortMarch` | Mar |
+| `settings.desktopWidgets.monthShortApril` | Apr |
+| `settings.desktopWidgets.monthShortMay` | May |
+| `settings.desktopWidgets.monthShortJune` | Jun |
+| `settings.desktopWidgets.monthShortJuly` | Jul |
+| `settings.desktopWidgets.monthShortAugust` | Aug |
+| `settings.desktopWidgets.monthShortSeptember` | Sep |
+| `settings.desktopWidgets.monthShortOctober` | Oct |
+| `settings.desktopWidgets.monthShortNovember` | Nov |
+| `settings.desktopWidgets.monthShortDecember` | Dec |
+| `settings.desktopWidgets.weekdayShortSunday` | Sun |
+| `settings.desktopWidgets.weekdayShortMonday` | Mon |
+| `settings.desktopWidgets.weekdayShortTuesday` | Tue |
+| `settings.desktopWidgets.weekdayShortWednesday` | Wed |
+| `settings.desktopWidgets.weekdayShortThursday` | Thu |
+| `settings.desktopWidgets.weekdayShortFriday` | Fri |
+| `settings.desktopWidgets.weekdayShortSaturday` | Sat |
+| `settings.desktopWidgets.weekdayLongSunday` | Sunday |
+| `settings.desktopWidgets.weekdayLongMonday` | Monday |
+| `settings.desktopWidgets.weekdayLongTuesday` | Tuesday |
+| `settings.desktopWidgets.weekdayLongWednesday` | Wednesday |
+| `settings.desktopWidgets.weekdayLongThursday` | Thursday |
+| `settings.desktopWidgets.weekdayLongFriday` | Friday |
+| `settings.desktopWidgets.weekdayLongSaturday` | Saturday |
+| `settings.desktopWidgets.sampleTrackTitle` | Morning Light |
+| `settings.desktopWidgets.sampleTodo1` | Plan the week |
+| `settings.desktopWidgets.sampleTodo2` | Buy groceries |
+| `settings.desktopWidgets.sampleTodo3` | Call Alex |
+| `settings.desktopWidgets.sampleNote` | Ideas for this week… |
+| `settings.desktopWidgets.slideshow` | Slideshow |
+| `settings.desktopWidgets.slideshowDesc` | Rotate photos from your chosen folders. |
+| `settings.desktopWidgets.slideshowAddFolders` | Add Folders… |
+| `settings.desktopWidgets.slideshowNoFolders` | No folders selected |
+| `settings.desktopWidgets.slideshowRemoveFolder` | Remove {{folder}} |
+| `settings.desktopWidgets.slideshowInterval` | Interval |
+| `settings.desktopWidgets.slideshowInterval10` | 10 seconds |
+| `settings.desktopWidgets.slideshowInterval30` | 30 seconds |
+| `settings.desktopWidgets.slideshowInterval60` | 1 minute |
+| `settings.desktopWidgets.slideshowInterval300` | 5 minutes |
+| `settings.desktopWidgets.slideshowInterval900` | 15 minutes |
+| `settings.desktopWidgets.slideshowInterval3600` | 1 hour |
+| `settings.desktopWidgets.slideshowShuffle` | Shuffle |
+| `settings.desktopWidgets.slideshowFade` | Crossfade |
+| `settings.desktopWidgets.slideshowPaused` | Paused |
 | `settings.desktopWidgets.onDesktop` | On your desktop |
 | `settings.desktopWidgets.widgetClock` | Clock |
 | `settings.desktopWidgets.widgetCalendar` | Calendar |

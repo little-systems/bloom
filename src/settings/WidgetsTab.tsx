@@ -9,6 +9,8 @@ import {
 	Image as ImageIcon,
 	LayoutGrid,
 	ListTodo,
+	Maximize2,
+	Monitor,
 	Music2,
 	RectangleHorizontal,
 	Sparkles,
@@ -48,6 +50,11 @@ interface WidgetsTabProps {
 	toggleWidgets: () => void;
 	blurEnabled: boolean;
 	toggleBlur: () => void;
+	widgetsScale: number;
+	handleWidgetsScaleChange: (value: number) => void;
+	widgetsScaleMatch: boolean;
+	toggleWidgetsScaleMatch: () => void;
+	interfaceScale: number;
 }
 
 const WIDGET_META: Record<string, { icon: LucideIcon; labelKey: string }> = {
@@ -65,7 +72,12 @@ export function WidgetsTab({
 	widgetsEnabled,
 	toggleWidgets,
 	blurEnabled,
-	toggleBlur
+	toggleBlur,
+	widgetsScale,
+	handleWidgetsScaleChange,
+	widgetsScaleMatch,
+	toggleWidgetsScaleMatch,
+	interfaceScale
 }: WidgetsTabProps) {
 	useTranslation();
 	const [error, setError] = useState("");
@@ -159,10 +171,65 @@ export function WidgetsTab({
 					icon={Blend}
 					label={t("settings.desktopWidgets.blur")}
 					desc={t("settings.desktopWidgets.blurDesc")}
-					divider={false}
+					divider={true}
 				>
 					<label className="toggle-switch">
 						<input type="checkbox" checked={blurEnabled} onChange={toggleBlur} />
+						<span className="slider"></span>
+					</label>
+				</SettingRow>
+				<SettingRow
+					previewId="desktop-widgets-scale"
+					icon={Maximize2}
+					label={t("settings.desktopWidgets.scale")}
+					desc={
+						widgetsScaleMatch
+							? t("settings.desktopWidgets.scaleMatchActive", {
+									percent: Math.round(interfaceScale * 100)
+								})
+							: t("settings.desktopWidgets.scaleDesc", {
+									percent: Math.round(widgetsScale * 100)
+								})
+					}
+					divider={true}
+				>
+					<div className="scale-button-container">
+						<button
+							type="button"
+							onClick={() => handleWidgetsScaleChange(widgetsScale - 0.1)}
+							disabled={widgetsScaleMatch || widgetsScale <= 0.8}
+							className="scale-adjust-btn"
+						>
+							—
+						</button>
+						<span className="scale-display-value">
+							{Math.round((widgetsScaleMatch ? interfaceScale : widgetsScale) * 100)}%
+						</span>
+						<button
+							type="button"
+							onClick={() => handleWidgetsScaleChange(widgetsScale + 0.1)}
+							disabled={widgetsScaleMatch || widgetsScale >= 1.3}
+							className="scale-adjust-btn"
+						>
+							+
+						</button>
+					</div>
+				</SettingRow>
+				<SettingRow
+					previewId="desktop-widgets-scale-match"
+					icon={Monitor}
+					label={t("settings.desktopWidgets.scaleMatch")}
+					desc={t("settings.desktopWidgets.scaleMatchDesc", {
+						percent: Math.round(interfaceScale * 100)
+					})}
+					divider={false}
+				>
+					<label className="toggle-switch">
+						<input
+							type="checkbox"
+							checked={widgetsScaleMatch}
+							onChange={toggleWidgetsScaleMatch}
+						/>
 						<span className="slider"></span>
 					</label>
 				</SettingRow>

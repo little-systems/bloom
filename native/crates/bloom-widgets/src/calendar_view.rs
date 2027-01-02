@@ -5,9 +5,7 @@
 use windows::Win32::Graphics::Direct2D::ID2D1DeviceContext;
 use windows::Win32::Graphics::DirectWrite::IDWriteFactory;
 
-use crate::calendar::{
-    calendar_offset, days_in_month, LocalTime, MONTHS, MONTHS_SHORT, WEEKDAYS_SHORT_SUN0,
-};
+use crate::calendar::{calendar_offset, days_in_month, LocalTime};
 use crate::geometry::{design_size_dip, Rect};
 use crate::gfx::Gfx;
 use crate::layout::WidgetSize;
@@ -135,12 +133,13 @@ pub fn paint_calendar(
     let nav = nav_rect(m);
     let today = today_rect(m);
     let heading_right = if current { nav.x - 6.0 } else { today.x - 4.0 };
-    let month_name = if m.small {
-        MONTHS_SHORT[(view_month.clamp(1, 12) - 1) as usize]
+    let heading = if m.small {
+        settings
+            .strings
+            .format_month_year_short(view_year, view_month)
     } else {
-        MONTHS[(view_month.clamp(1, 12) - 1) as usize]
+        settings.strings.format_month_year(view_year, view_month)
     };
-    let heading = format!("{month_name} {view_year}");
     text(
         dc,
         dw,
@@ -170,7 +169,7 @@ pub fn paint_calendar(
         text(
             dc,
             dw,
-            "Today",
+            &settings.strings.calendar_today,
             today.x,
             today.y,
             today.w,
@@ -226,7 +225,7 @@ pub fn paint_calendar(
     // Weekday heading.
     let first_col = if settings.monday_first { 1 } else { 0 };
     for i in 0..7 {
-        let name = WEEKDAYS_SHORT_SUN0[(i + first_col) % 7];
+        let name = settings.strings.weekday_short((i + first_col) % 7);
         text(
             dc,
             dw,

@@ -689,8 +689,16 @@ pub fn paint_media(
 ) {
     let palette = Palette::from_settings(settings);
     let l = layout_for(size);
-    let title = media.title_label();
-    let artist = media.artist_label();
+    let title = if media.has_media {
+        media.title_label()
+    } else {
+        settings.strings.media_empty_title.as_str()
+    };
+    let artist = if media.has_media {
+        media.artist_label()
+    } else {
+        settings.strings.media_empty_artist.as_str()
+    };
     let image = image.map(|frame| (frame, image_cover));
 
     if !media.has_media {

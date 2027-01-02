@@ -20,7 +20,8 @@ use std::sync::{Mutex, OnceLock};
 use bloom_widgets::geometry::Rect as WidgetRect;
 use bloom_widgets::{
     BudsLevels, DeviceBattery, MediaAction, MediaData, WidgetEvent, WidgetKind, WidgetLayout,
-    WidgetSettings, WidgetSize, WidgetsHandle, WidgetsStatus, ENABLED_KEY, LAYOUT_KEY,
+    WidgetSettings, WidgetSize, WidgetUiStrings, WidgetsHandle, WidgetsStatus, ENABLED_KEY,
+    LAYOUT_KEY,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -38,10 +39,14 @@ static MEDIA_ICONS_PENDING: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 static BUDS_BY_ID: OnceLock<Mutex<HashMap<String, BudsLevels>>> = OnceLock::new();
 static LAST_NOTCH_EXCLUSION: OnceLock<Mutex<Option<WidgetRect>>> = OnceLock::new();
 
-const RELEVANT_SETTINGS: [&str; 14] = [
+const RELEVANT_SETTINGS: [&str; 18] = [
     ENABLED_KEY,
     LAYOUT_KEY,
     "bloom-widgets-blur",
+    "bloom-widgets-scale",
+    "bloom-widgets-scale-match",
+    "bloom-scale",
+    "bloom-language",
     "bloom-time-format-24h",
     "bloom-calendar-monday-first",
     "bloom-theme-mode",
@@ -339,7 +344,112 @@ fn widget_settings() -> WidgetSettings {
             values.insert("bloom-theme-color".to_string(), accent);
         }
     }
-    WidgetSettings::from_getter(|key| values.get(key).cloned())
+    let mut settings = WidgetSettings::from_getter(|key| values.get(key).cloned());
+    let locale = crate::i18n::current_locale();
+    let tr = |key: &str| crate::i18n::text(&locale, key);
+    let pattern = |key: &str| crate::i18n::text_pattern(&locale, key);
+    const MONTH_KEYS: [&str; 12] = [
+        "/settings/desktopWidgets/monthJanuary",
+        "/settings/desktopWidgets/monthFebruary",
+        "/settings/desktopWidgets/monthMarch",
+        "/settings/desktopWidgets/monthApril",
+        "/settings/desktopWidgets/monthMay",
+        "/settings/desktopWidgets/monthJune",
+        "/settings/desktopWidgets/monthJuly",
+        "/settings/desktopWidgets/monthAugust",
+        "/settings/desktopWidgets/monthSeptember",
+        "/settings/desktopWidgets/monthOctober",
+        "/settings/desktopWidgets/monthNovember",
+        "/settings/desktopWidgets/monthDecember",
+    ];
+    const MONTH_SHORT_KEYS: [&str; 12] = [
+        "/settings/desktopWidgets/monthShortJanuary",
+        "/settings/desktopWidgets/monthShortFebruary",
+        "/settings/desktopWidgets/monthShortMarch",
+        "/settings/desktopWidgets/monthShortApril",
+        "/settings/desktopWidgets/monthShortMay",
+        "/settings/desktopWidgets/monthShortJune",
+        "/settings/desktopWidgets/monthShortJuly",
+        "/settings/desktopWidgets/monthShortAugust",
+        "/settings/desktopWidgets/monthShortSeptember",
+        "/settings/desktopWidgets/monthShortOctober",
+        "/settings/desktopWidgets/monthShortNovember",
+        "/settings/desktopWidgets/monthShortDecember",
+    ];
+    const WEEKDAY_SHORT_KEYS: [&str; 7] = [
+        "/settings/desktopWidgets/weekdayShortSunday",
+        "/settings/desktopWidgets/weekdayShortMonday",
+        "/settings/desktopWidgets/weekdayShortTuesday",
+        "/settings/desktopWidgets/weekdayShortWednesday",
+        "/settings/desktopWidgets/weekdayShortThursday",
+        "/settings/desktopWidgets/weekdayShortFriday",
+        "/settings/desktopWidgets/weekdayShortSaturday",
+    ];
+    const WEEKDAY_LONG_KEYS: [&str; 7] = [
+        "/settings/desktopWidgets/weekdayLongSunday",
+        "/settings/desktopWidgets/weekdayLongMonday",
+        "/settings/desktopWidgets/weekdayLongTuesday",
+        "/settings/desktopWidgets/weekdayLongWednesday",
+        "/settings/desktopWidgets/weekdayLongThursday",
+        "/settings/desktopWidgets/weekdayLongFriday",
+        "/settings/desktopWidgets/weekdayLongSaturday",
+    ];
+    settings.strings = Box::new(WidgetUiStrings {
+        gallery_title: tr("/settings/desktopWidgets/galleryTitle"),
+        gallery_hint: tr("/settings/desktopWidgets/galleryHint"),
+        done: tr("/settings/desktopWidgets/done"),
+        name_clock: tr("/settings/desktopWidgets/widgetClock"),
+        name_calendar: tr("/settings/desktopWidgets/widgetCalendar"),
+        name_battery: tr("/settings/desktopWidgets/widgetBattery"),
+        name_weather: tr("/settings/desktopWidgets/widgetWeather"),
+        name_now_playing: tr("/settings/desktopWidgets/widgetNowPlaying"),
+        name_photos: tr("/settings/desktopWidgets/widgetPhotos"),
+        name_todo: tr("/settings/desktopWidgets/widgetTodo"),
+        name_notes: tr("/settings/desktopWidgets/widgetNotes"),
+        photos_empty_hint: tr("/settings/desktopWidgets/photosEmptyHint"),
+        media_empty_title: tr("/settings/desktopWidgets/mediaEmptyTitle"),
+        media_empty_artist: tr("/settings/desktopWidgets/mediaEmptyArtist"),
+        notes_placeholder: tr("/settings/desktopWidgets/notesPlaceholder"),
+        todo_empty_title: tr("/settings/desktopWidgets/todoEmptyTitle"),
+        todo_empty_square_hint: tr("/settings/desktopWidgets/todoEmptySquareHint"),
+        todo_empty_tile_hint: tr("/settings/desktopWidgets/todoEmptyTileHint"),
+        todo_new_task_placeholder: tr("/settings/desktopWidgets/todoNewTaskPlaceholder"),
+        calendar_today: tr("/settings/desktopWidgets/calendarToday"),
+        weather_clear: tr("/weather/conditions/clear"),
+        weather_mostly_clear: tr("/weather/conditions/mostlyClear"),
+        weather_partly_cloudy: tr("/weather/conditions/partlyCloudy"),
+        weather_overcast: tr("/weather/conditions/overcast"),
+        weather_fog: tr("/weather/conditions/fog"),
+        weather_drizzle: tr("/weather/conditions/drizzle"),
+        weather_rain: tr("/weather/conditions/rain"),
+        weather_showers: tr("/weather/conditions/showers"),
+        weather_snow: tr("/weather/conditions/snow"),
+        weather_thunderstorm: tr("/weather/conditions/thunderstorm"),
+        weather_unknown: tr("/settings/desktopWidgets/weatherUnknown"),
+        date_format: pattern("/settings/desktopWidgets/dateFormat"),
+        month_year_format: pattern("/settings/desktopWidgets/monthYearFormat"),
+        months: MONTH_KEYS.map(&tr),
+        months_short: MONTH_SHORT_KEYS.map(&tr),
+        weekdays_short: WEEKDAY_SHORT_KEYS.map(&tr),
+        weekdays_long: WEEKDAY_LONG_KEYS.map(&tr),
+        sample_track_title: tr("/settings/desktopWidgets/sampleTrackTitle"),
+        sample_todo_1: tr("/settings/desktopWidgets/sampleTodo1"),
+        sample_todo_2: tr("/settings/desktopWidgets/sampleTodo2"),
+        sample_todo_3: tr("/settings/desktopWidgets/sampleTodo3"),
+        sample_note: tr("/settings/desktopWidgets/sampleNote"),
+    });
+    settings
+}
+
+/// Rebuilds the host's localized native strings after the UI language changes.
+pub fn refresh_language(app: &AppHandle) {
+    let _ = app;
+    let settings = widget_settings();
+    if let Ok(slot) = host_slot().lock() {
+        if let Some(handle) = slot.as_ref().filter(|handle| handle.is_running()) {
+            let _ = handle.send(bloom_widgets::Command::SetSettings(settings));
+        }
+    }
 }
 
 pub fn widgets_status_impl() -> WidgetsStatus {

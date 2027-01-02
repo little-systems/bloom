@@ -3,8 +3,248 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::layout::WidgetKind;
+
 pub const ENABLED_KEY: &str = "bloom-widgets-enabled";
 pub const LAYOUT_KEY: &str = "bloom-widgets";
+pub const SCALE_KEY: &str = "bloom-widgets-scale";
+pub const SCALE_MATCH_KEY: &str = "bloom-widgets-scale-match";
+
+/// Weather condition categories used by the native Weather widget; mapped to the same
+/// `weather.conditions.*` catalog keys as the React UI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WeatherCondition {
+    Clear,
+    MostlyClear,
+    PartlyCloudy,
+    Overcast,
+    Fog,
+    Drizzle,
+    Rain,
+    Showers,
+    Snow,
+    Thunderstorm,
+    Unknown,
+}
+
+/// Localized strings painted by the native widget host (library panel, previews, widget labels and
+/// empty states). The embedding shell fills these from its bundled catalogs; defaults are English
+/// for standalone host usage and tests.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WidgetUiStrings {
+    pub gallery_title: String,
+    pub gallery_hint: String,
+    pub done: String,
+    pub name_clock: String,
+    pub name_calendar: String,
+    pub name_battery: String,
+    pub name_weather: String,
+    pub name_now_playing: String,
+    pub name_photos: String,
+    pub name_todo: String,
+    pub name_notes: String,
+    pub photos_empty_hint: String,
+    pub media_empty_title: String,
+    pub media_empty_artist: String,
+    pub notes_placeholder: String,
+    pub todo_empty_title: String,
+    pub todo_empty_square_hint: String,
+    pub todo_empty_tile_hint: String,
+    pub todo_new_task_placeholder: String,
+    pub calendar_today: String,
+    pub weather_clear: String,
+    pub weather_mostly_clear: String,
+    pub weather_partly_cloudy: String,
+    pub weather_overcast: String,
+    pub weather_fog: String,
+    pub weather_drizzle: String,
+    pub weather_rain: String,
+    pub weather_showers: String,
+    pub weather_snow: String,
+    pub weather_thunderstorm: String,
+    pub weather_unknown: String,
+    /// Standard `{{name}}` placeholder pattern for the Clock date line, e.g.
+    /// `"{{weekday}}, {{month}} {{day}}"`.
+    pub date_format: String,
+    /// Standard `{{name}}` placeholder pattern for Calendar headings.
+    pub month_year_format: String,
+    pub months: [String; 12],
+    pub months_short: [String; 12],
+    pub weekdays_short: [String; 7],
+    pub weekdays_long: [String; 7],
+    pub sample_track_title: String,
+    pub sample_todo_1: String,
+    pub sample_todo_2: String,
+    pub sample_todo_3: String,
+    pub sample_note: String,
+}
+
+impl Default for WidgetUiStrings {
+    fn default() -> Self {
+        Self {
+            gallery_title: "Widgets".into(),
+            gallery_hint: "Drag out or click to add · right-click a widget resizes".into(),
+            done: "Done".into(),
+            name_clock: "Clock".into(),
+            name_calendar: "Calendar".into(),
+            name_battery: "Battery".into(),
+            name_weather: "Weather".into(),
+            name_now_playing: "Now Playing".into(),
+            name_photos: "Photos".into(),
+            name_todo: "To-Do".into(),
+            name_notes: "Notes".into(),
+            photos_empty_hint: "Pick a photo in Widget Library".into(),
+            media_empty_title: "Nothing playing".into(),
+            media_empty_artist: "Play something to see it here".into(),
+            notes_placeholder: "Write a note…".into(),
+            todo_empty_title: "No tasks yet".into(),
+            todo_empty_square_hint: "Click + to add a task".into(),
+            todo_empty_tile_hint: "Click + to add your first task".into(),
+            todo_new_task_placeholder: "New task…".into(),
+            calendar_today: "Today".into(),
+            weather_clear: "Clear".into(),
+            weather_mostly_clear: "Mostly Clear".into(),
+            weather_partly_cloudy: "Partly Cloudy".into(),
+            weather_overcast: "Overcast".into(),
+            weather_fog: "Foggy".into(),
+            weather_drizzle: "Drizzle".into(),
+            weather_rain: "Rainy".into(),
+            weather_showers: "Rain Showers".into(),
+            weather_snow: "Snowy".into(),
+            weather_thunderstorm: "Stormy".into(),
+            weather_unknown: "Weather".into(),
+            date_format: "{{weekday}}, {{month}} {{day}}".into(),
+            month_year_format: "{{month}} {{year}}".into(),
+            months: crate::calendar::MONTHS.map(str::to_string),
+            months_short: crate::calendar::MONTHS_SHORT.map(str::to_string),
+            weekdays_short: crate::calendar::WEEKDAYS_SHORT_SUN0.map(str::to_string),
+            weekdays_long: crate::calendar::WEEKDAYS_LONG_SUN0.map(str::to_string),
+            sample_track_title: "Morning Light".into(),
+            sample_todo_1: "Plan the week".into(),
+            sample_todo_2: "Buy groceries".into(),
+            sample_todo_3: "Call Alex".into(),
+            sample_note: "Ideas for this week…".into(),
+        }
+    }
+}
+
+fn non_empty<'a>(value: &'a str, fallback: &'a str) -> &'a str {
+    if value.trim().is_empty() {
+        fallback
+    } else {
+        value
+    }
+}
+
+fn fill_pattern(pattern: &str, replacements: &[(&str, &str)]) -> String {
+    let mut out = pattern.to_string();
+    for (name, value) in replacements {
+        out = out.replace(&format!("{{{{{name}}}}}"), value);
+    }
+    out
+}
+
+impl WidgetUiStrings {
+    pub fn widget_name<'a>(&'a self, kind: WidgetKind, fallback: &'a str) -> &'a str {
+        let label = match kind {
+            WidgetKind::Clock => &self.name_clock,
+            WidgetKind::Calendar => &self.name_calendar,
+            WidgetKind::Battery => &self.name_battery,
+            WidgetKind::Weather => &self.name_weather,
+            WidgetKind::NowPlaying => &self.name_now_playing,
+            WidgetKind::Photos => &self.name_photos,
+            WidgetKind::Todo => &self.name_todo,
+            WidgetKind::Notes => &self.name_notes,
+        };
+        if label.trim().is_empty() {
+            fallback
+        } else {
+            label
+        }
+    }
+
+    pub fn weather_label(&self, condition: WeatherCondition) -> &str {
+        let (label, fallback) = match condition {
+            WeatherCondition::Clear => (&self.weather_clear, "Clear"),
+            WeatherCondition::MostlyClear => (&self.weather_mostly_clear, "Mostly Clear"),
+            WeatherCondition::PartlyCloudy => (&self.weather_partly_cloudy, "Partly Cloudy"),
+            WeatherCondition::Overcast => (&self.weather_overcast, "Overcast"),
+            WeatherCondition::Fog => (&self.weather_fog, "Foggy"),
+            WeatherCondition::Drizzle => (&self.weather_drizzle, "Drizzle"),
+            WeatherCondition::Rain => (&self.weather_rain, "Rainy"),
+            WeatherCondition::Showers => (&self.weather_showers, "Rain Showers"),
+            WeatherCondition::Snow => (&self.weather_snow, "Snowy"),
+            WeatherCondition::Thunderstorm => (&self.weather_thunderstorm, "Stormy"),
+            WeatherCondition::Unknown => (&self.weather_unknown, "Weather"),
+        };
+        non_empty(label, fallback)
+    }
+
+    pub fn month_name(&self, month: u32, short: bool) -> &str {
+        let index = month.clamp(1, 12) as usize - 1;
+        if short {
+            let fallback = crate::calendar::MONTHS_SHORT[index];
+            self.months_short
+                .get(index)
+                .map(String::as_str)
+                .map(|name| non_empty(name, fallback))
+                .unwrap_or(fallback)
+        } else {
+            let fallback = crate::calendar::MONTHS[index];
+            self.months
+                .get(index)
+                .map(String::as_str)
+                .map(|name| non_empty(name, fallback))
+                .unwrap_or(fallback)
+        }
+    }
+
+    pub fn weekday_short(&self, weekday: usize) -> &str {
+        let index = weekday % 7;
+        let fallback = crate::calendar::WEEKDAYS_SHORT_SUN0[index];
+        self.weekdays_short
+            .get(index)
+            .map(String::as_str)
+            .map(|name| non_empty(name, fallback))
+            .unwrap_or(fallback)
+    }
+
+    pub fn weekday_long(&self, weekday: usize) -> &str {
+        let index = weekday % 7;
+        let fallback = crate::calendar::WEEKDAYS_LONG_SUN0[index];
+        self.weekdays_long
+            .get(index)
+            .map(String::as_str)
+            .map(|name| non_empty(name, fallback))
+            .unwrap_or(fallback)
+    }
+
+    pub fn format_date(&self, now: &crate::calendar::LocalTime) -> String {
+        let weekday = self.weekday_long(now.weekday as usize);
+        let month = self.month_name(now.month, false);
+        let day = now.day.to_string();
+        let pattern = non_empty(&self.date_format, "{{weekday}}, {{month}} {{day}}");
+        fill_pattern(
+            pattern,
+            &[("weekday", weekday), ("month", month), ("day", &day)],
+        )
+    }
+
+    pub fn format_month_year(&self, year: i32, month: u32) -> String {
+        self.format_month_year_styled(year, month, false)
+    }
+
+    pub fn format_month_year_short(&self, year: i32, month: u32) -> String {
+        self.format_month_year_styled(year, month, true)
+    }
+
+    fn format_month_year_styled(&self, year: i32, month: u32, short: bool) -> String {
+        let month = self.month_name(month, short);
+        let year = year.to_string();
+        let pattern = non_empty(&self.month_year_format, "{{month}} {{year}}");
+        fill_pattern(pattern, &[("month", month), ("year", &year)])
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -56,6 +296,11 @@ pub struct WidgetSettings {
     pub weather: WeatherData,
     /// `bloom-widgets-blur` (default off): frosted host-backdrop blur behind widget cards.
     pub blur: bool,
+    /// Effective widget scale multiplier (from `bloom-widgets-scale`, or `bloom-scale` when the
+    /// setting is `"match"`). Default 1.0 keeps the macOS footprint sizes.
+    pub widget_scale: f32,
+    /// Localized native-host labels (boxed to keep `WidgetSettings`/`Command` small).
+    pub strings: Box<WidgetUiStrings>,
 }
 
 impl Default for WidgetSettings {
@@ -70,6 +315,8 @@ impl Default for WidgetSettings {
             brightness: 0.15,
             weather: WeatherData::default(),
             blur: false,
+            widget_scale: 1.0,
+            strings: Box::new(WidgetUiStrings::default()),
         }
     }
 }
@@ -105,6 +352,29 @@ impl WidgetSettings {
                 .map(|value| value.trim().to_string())
                 .unwrap_or_default(),
         };
+        let parse_scale = |value: &str| {
+            value
+                .trim()
+                .parse::<f32>()
+                .ok()
+                .filter(|scale| scale.is_finite())
+                .map(|scale| scale.clamp(0.5, 2.0))
+        };
+        let raw_scale = get(SCALE_KEY)
+            .map(|value| value.trim().to_ascii_lowercase())
+            .filter(|value| !value.is_empty());
+        let match_interface = get(SCALE_MATCH_KEY).as_deref() == Some("true")
+            || matches!(
+                raw_scale.as_deref(),
+                Some("match" | "interface" | "auto" | "follow")
+            );
+        let widget_scale = if match_interface {
+            get("bloom-scale")
+                .and_then(|value| parse_scale(&value))
+                .unwrap_or(1.0)
+        } else {
+            raw_scale.as_deref().and_then(parse_scale).unwrap_or(1.0)
+        };
         Self {
             time24h: get("bloom-time-format-24h").as_deref() == Some("true"),
             monday_first: get("bloom-calendar-monday-first").as_deref() == Some("true"),
@@ -120,6 +390,8 @@ impl WidgetSettings {
                     .as_deref(),
                 Some("true" | "on" | "frosted" | "blur")
             ),
+            widget_scale,
+            strings: default.strings,
         }
     }
 }
@@ -180,6 +452,70 @@ mod tests {
         assert!(!settings_from_pairs(&[("bloom-widgets-blur", "false")]).blur);
         // Legacy liquid-glass values are treated as off now that the option is removed.
         assert!(!settings_from_pairs(&[("bloom-widgets-blur", "liquid")]).blur);
+    }
+
+    #[test]
+    fn reads_widget_scale_independent_or_matched_to_interface_scale() {
+        assert_eq!(settings_from_pairs(&[]).widget_scale, 1.0);
+        assert_eq!(
+            settings_from_pairs(&[("bloom-widgets-scale", "1.15")]).widget_scale,
+            1.15
+        );
+        assert_eq!(
+            settings_from_pairs(&[
+                ("bloom-widgets-scale", "1.2"),
+                ("bloom-widgets-scale-match", "true"),
+                ("bloom-scale", "0.9"),
+            ])
+            .widget_scale,
+            0.9
+        );
+        assert_eq!(
+            settings_from_pairs(&[("bloom-widgets-scale", "match"), ("bloom-scale", "0.9"),])
+                .widget_scale,
+            0.9
+        );
+        assert_eq!(
+            settings_from_pairs(&[("bloom-widgets-scale", "0.1")]).widget_scale,
+            0.5
+        );
+        assert_eq!(
+            settings_from_pairs(&[("bloom-widgets-scale", "bogus")]).widget_scale,
+            1.0
+        );
+    }
+
+    #[test]
+    fn localized_strings_use_custom_patterns_names_and_fallbacks() {
+        let mut strings = WidgetUiStrings::default();
+        let now = crate::calendar::LocalTime::from_ymd_hms(2026, 12, 27, 9, 30, 0);
+        assert_eq!(strings.format_date(&now), "Sunday, December 27");
+        assert_eq!(strings.format_month_year(2026, 12), "December 2026");
+        assert_eq!(strings.format_month_year_short(2026, 12), "Dec 2026");
+        strings.date_format = "{{weekday}} {{day}} {{month}}".into();
+        strings.month_year_format = "{{year}} {{month}}".into();
+        strings.months[11] = "Décembre".into();
+        strings.months_short[11] = "Déc".into();
+        strings.weekdays_long[0] = "Dimanche".into();
+        strings.weekdays_short[2] = "Mar".into();
+        assert_eq!(strings.format_date(&now), "Dimanche 27 Décembre");
+        assert_eq!(strings.format_month_year(2026, 12), "2026 Décembre");
+        assert_eq!(strings.format_month_year_short(2026, 12), "2026 Déc");
+        assert_eq!(strings.weekday_short(2), "Mar");
+        // Empty translated names/patterns fall back to English defaults.
+        strings.months[0].clear();
+        strings.weekdays_long[0].clear();
+        strings.date_format.clear();
+        assert_eq!(strings.month_name(1, false), "January");
+        let now_jan = crate::calendar::LocalTime::from_ymd_hms(2026, 1, 4, 0, 0, 0);
+        assert_eq!(strings.format_date(&now_jan), "Sunday, January 4");
+        strings.weather_partly_cloudy = "Partiellement nuageux".into();
+        assert_eq!(
+            strings.weather_label(WeatherCondition::PartlyCloudy),
+            "Partiellement nuageux"
+        );
+        strings.weather_fog.clear();
+        assert_eq!(strings.weather_label(WeatherCondition::Fog), "Foggy");
     }
 
     #[test]

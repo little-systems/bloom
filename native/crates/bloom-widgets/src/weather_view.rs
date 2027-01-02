@@ -7,7 +7,7 @@ use windows::Win32::Graphics::DirectWrite::IDWriteFactory;
 use crate::gfx::Gfx;
 use crate::layout::WidgetSize;
 use crate::paint::{fill_circle, fill_round, line, stroke_ring, text, Align};
-use crate::settings::{WeatherData, WidgetSettings};
+use crate::settings::{WeatherCondition, WeatherData, WidgetSettings};
 use crate::theme::Palette;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,12 +23,14 @@ pub enum WeatherGlyph {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WeatherPresentation {
+    pub condition: WeatherCondition,
+    /// English fallback label (also used by tests and neutral previews).
     pub label: &'static str,
     pub glyph: WeatherGlyph,
 }
 
 /// Maps Bloom's condition key (`weather.conditions.partlyCloudy`) or legacy English label
-/// (`Partly Cloudy`) to a display label and vector glyph.
+/// (`Partly Cloudy`) to a condition category, display label and vector glyph.
 pub fn present_condition(condition: &str) -> WeatherPresentation {
     let trimmed = condition.trim();
     let trimmed = trimmed
@@ -39,20 +41,40 @@ pub fn present_condition(condition: &str) -> WeatherPresentation {
         .filter(|ch| ch.is_ascii_alphanumeric())
         .map(|ch| ch.to_ascii_lowercase())
         .collect();
-    let (label, glyph) = match normalized.as_str() {
-        "clear" | "sunny" => ("Clear", WeatherGlyph::Sun),
-        "mostlyclear" => ("Mostly Clear", WeatherGlyph::Sun),
-        "partlycloudy" => ("Partly Cloudy", WeatherGlyph::Cloud),
-        "overcast" | "cloudy" => ("Overcast", WeatherGlyph::Cloud),
-        "fog" | "foggy" => ("Fog", WeatherGlyph::Fog),
-        "drizzle" | "freezingdrizzle" => ("Drizzle", WeatherGlyph::Rain),
-        "rain" | "rainy" | "freezingrain" => ("Rain", WeatherGlyph::Rain),
-        "showers" | "rainshowers" => ("Rain Showers", WeatherGlyph::Rain),
-        "snow" | "snowy" | "snowshowers" => ("Snow", WeatherGlyph::Snow),
-        "thunderstorm" | "stormy" => ("Thunderstorm", WeatherGlyph::Storm),
-        _ => ("Weather", WeatherGlyph::Unknown),
+    let (condition, label, glyph) = match normalized.as_str() {
+        "clear" | "sunny" => (WeatherCondition::Clear, "Clear", WeatherGlyph::Sun),
+        "mostlyclear" => (
+            WeatherCondition::MostlyClear,
+            "Mostly Clear",
+            WeatherGlyph::Sun,
+        ),
+        "partlycloudy" => (
+            WeatherCondition::PartlyCloudy,
+            "Partly Cloudy",
+            WeatherGlyph::Cloud,
+        ),
+        "overcast" | "cloudy" => (WeatherCondition::Overcast, "Overcast", WeatherGlyph::Cloud),
+        "fog" | "foggy" => (WeatherCondition::Fog, "Foggy", WeatherGlyph::Fog),
+        "drizzle" | "freezingdrizzle" => (WeatherCondition::Drizzle, "Drizzle", WeatherGlyph::Rain),
+        "rain" | "rainy" | "freezingrain" => (WeatherCondition::Rain, "Rainy", WeatherGlyph::Rain),
+        "showers" | "rainshowers" => (
+            WeatherCondition::Showers,
+            "Rain Showers",
+            WeatherGlyph::Rain,
+        ),
+        "snow" | "snowy" | "snowshowers" => (WeatherCondition::Snow, "Snowy", WeatherGlyph::Snow),
+        "thunderstorm" | "stormy" => (
+            WeatherCondition::Thunderstorm,
+            "Stormy",
+            WeatherGlyph::Storm,
+        ),
+        _ => (WeatherCondition::Unknown, "Weather", WeatherGlyph::Unknown),
     };
-    WeatherPresentation { label, glyph }
+    WeatherPresentation {
+        condition,
+        label,
+        glyph,
+    }
 }
 
 pub fn temperature_label(weather: &WeatherData) -> String {
@@ -210,8 +232,11 @@ pub fn paint_weather(
     let palette = Palette::from_settings(settings);
     let temp = temperature_label(weather);
     let presentation = present_condition(&weather.condition);
+    let condition_label = settings.strings.weather_label(presentation.condition);
     let city = if weather.city.trim().is_empty() {
-        "Weather"
+        settings
+            .strings
+            .widget_name(crate::layout::WidgetKind::Weather, "Weather")
     } else {
         weather.city.trim()
     };
@@ -247,7 +272,7 @@ pub fn paint_weather(
             text(
                 dc,
                 dw,
-                presentation.label,
+                condition_label,
                 20.0,
                 134.0,
                 160.0,
@@ -288,7 +313,7 @@ pub fn paint_weather(
             text(
                 dc,
                 dw,
-                presentation.label,
+                condition_label,
                 30.0,
                 136.0,
                 220.0,

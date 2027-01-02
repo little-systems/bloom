@@ -326,7 +326,9 @@ pub fn paint(ctx: &WidgetPaintCtx) {
     text(
         ctx.dc,
         ctx.dw,
-        "To-Do",
+        ctx.settings
+            .strings
+            .widget_name(crate::layout::WidgetKind::Todo, "To-Do"),
         title_x,
         geo.header_y,
         110.0,
@@ -401,7 +403,7 @@ pub fn paint(ctx: &WidgetPaintCtx) {
         text(
             ctx.dc,
             ctx.dw,
-            "No tasks yet",
+            &ctx.settings.strings.todo_empty_title,
             empty_x,
             80.0,
             empty_w,
@@ -411,14 +413,15 @@ pub fn paint(ctx: &WidgetPaintCtx) {
             palette.ink(0.72),
             Align::Center,
         );
+        let empty_hint = if ctx.size == WidgetSize::Square {
+            &ctx.settings.strings.todo_empty_square_hint
+        } else {
+            &ctx.settings.strings.todo_empty_tile_hint
+        };
         text(
             ctx.dc,
             ctx.dw,
-            if ctx.size == WidgetSize::Square {
-                "Click + to add a task"
-            } else {
-                "Click + to add your first task"
-            },
+            empty_hint,
             empty_x,
             106.0,
             empty_w,
@@ -507,7 +510,7 @@ pub fn paint(ctx: &WidgetPaintCtx) {
                 geo.row_height,
                 geo.row_text_size,
                 edit,
-                "New task…",
+                &ctx.settings.strings.todo_new_task_placeholder,
                 palette,
             );
         }

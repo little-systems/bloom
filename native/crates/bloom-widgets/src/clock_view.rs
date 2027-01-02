@@ -4,7 +4,7 @@
 use windows::Win32::Graphics::Direct2D::ID2D1DeviceContext;
 use windows::Win32::Graphics::DirectWrite::IDWriteFactory;
 
-use crate::calendar::{format_clock, format_date, LocalTime};
+use crate::calendar::{format_clock, LocalTime};
 use crate::geometry::DESIGN_TILE_WIDTH_DIP;
 use crate::gfx::Gfx;
 use crate::layout::WidgetSize;
@@ -77,7 +77,7 @@ pub fn paint_clock(
 ) {
     let palette = Palette::from_settings(settings);
     let time = format_clock(now.hour, now.minute, settings.time24h);
-    let date = format_date(now);
+    let date = settings.strings.format_date(now);
     match size {
         WidgetSize::Square => {
             text(

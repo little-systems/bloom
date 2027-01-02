@@ -261,7 +261,7 @@ fn paint_widget_thumbnail(ctx: &PreviewCtx, kind: WidgetKind) {
             plugged_in: false,
         };
         let media = MediaData {
-            title: "Morning Light".to_string(),
+            title: preview_settings.strings.sample_track_title.clone(),
             artist: "Bloom".to_string(),
             playing: true,
             has_media: true,
@@ -270,12 +270,12 @@ fn paint_widget_thumbnail(ctx: &PreviewCtx, kind: WidgetKind) {
         let visualizer = [0.45, 0.78, 0.32, 0.68, 0.5];
         let todo_state = serde_json::json!({
             "items": [
-                { "text": "Plan the week", "done": true },
-                { "text": "Buy groceries", "done": false },
-                { "text": "Call Alex", "done": false }
+                { "text": preview_settings.strings.sample_todo_1, "done": true },
+                { "text": preview_settings.strings.sample_todo_2, "done": false },
+                { "text": preview_settings.strings.sample_todo_3, "done": false }
             ]
         });
-        let notes_state = serde_json::json!({ "text": "Ideas for this week…" });
+        let notes_state = serde_json::json!({ "text": preview_settings.strings.sample_note });
         let null_state = serde_json::Value::Null;
         let state = match kind {
             WidgetKind::Todo => &todo_state,
@@ -378,7 +378,7 @@ pub fn paint_gallery(
     text(
         dc,
         dw,
-        "Widgets",
+        &settings.strings.gallery_title,
         PAD,
         11.0,
         220.0,
@@ -391,7 +391,7 @@ pub fn paint_gallery(
     text(
         dc,
         dw,
-        "Drag out or click to add · right-click a widget resizes",
+        &settings.strings.gallery_hint,
         PAD,
         31.0,
         380.0,
@@ -415,7 +415,7 @@ pub fn paint_gallery(
     text(
         dc,
         dw,
-        "Done",
+        &settings.strings.done,
         done.x,
         done.y,
         done.w,
@@ -456,7 +456,9 @@ pub fn paint_gallery(
         text(
             dc,
             dw,
-            descriptor.name,
+            settings
+                .strings
+                .widget_name(descriptor.kind, descriptor.name),
             r.x + 2.0,
             r.y + PREVIEW_H + 2.0,
             r.w - 4.0,
@@ -485,7 +487,9 @@ pub fn paint_ghost(
     text(
         dc,
         dw,
-        descriptor.name,
+        settings
+            .strings
+            .widget_name(descriptor.kind, descriptor.name),
         14.0,
         60.0,
         GHOST_W - 28.0,

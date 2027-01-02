@@ -396,6 +396,11 @@ function SettingsApp() {
 							toggleWidgets={settings.toggleWidgets}
 							blurEnabled={settings.widgetsBlur}
 							toggleBlur={settings.toggleWidgetsBlur}
+							widgetsScale={settings.widgetsScale}
+							handleWidgetsScaleChange={settings.handleWidgetsScaleChange}
+							widgetsScaleMatch={settings.widgetsScaleMatch}
+							toggleWidgetsScaleMatch={settings.toggleWidgetsScaleMatch}
+							interfaceScale={settings.scale}
 						/>
 					)}
 					{activeTab === "overlays" && (

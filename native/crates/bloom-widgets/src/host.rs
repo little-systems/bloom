@@ -59,10 +59,10 @@ use crate::devices::DeviceBattery;
 use crate::fonts;
 use crate::gallery_view::{self, GalleryHit};
 use crate::geometry::{
-    default_new_position, design_scale, design_size_dip, free_drag_rect, legacy_widget_rect_px,
+    default_new_position, design_size_dip, free_drag_rect, legacy_widget_rect_px,
     legacy_widget_size_dip, nearest_free_slot, nearest_free_slot_avoiding, quantize_placement,
-    slot_placement, slot_rect, to_design_coords, widget_rect_px, widget_size_dip, widget_size_px,
-    DisplayMetrics, Rect, GAP_DIP, LEGACY_GAP_DIP, LEGACY_LAYOUT_SCALE,
+    slot_placement, slot_rect, widget_rect_px, widget_size_px, DisplayMetrics, Rect, GAP_DIP,
+    LEGACY_GAP_DIP, LEGACY_LAYOUT_SCALE,
 };
 use crate::gfx::{Gfx, Layer};
 use crate::glass::{Glass, Shape};
@@ -658,7 +658,7 @@ impl Host {
         let scale = self.display.scale;
         let lx = (x - view.rect.x) / scale;
         let ly = (y - view.rect.y) / scale;
-        let (w, _) = widget_size_dip(view.kind, view.size);
+        let (w, _) = self.display.scaled_widget_size_dip(view.kind, view.size);
         let r2 = REMOVE_BADGE_HIT_DIP * REMOVE_BADGE_HIT_DIP;
         let near = |cx: f32, cy: f32| (lx - cx) * (lx - cx) + (ly - cy) * (ly - cy) <= r2;
         !(near(REMOVE_BADGE_OFFSET_DIP, REMOVE_BADGE_OFFSET_DIP)
@@ -682,7 +682,7 @@ impl Host {
         let scale = self.display.scale;
         let lx = (x - view.rect.x) / scale;
         let ly = (y - view.rect.y) / scale;
-        let (dx, dy) = to_design_coords(view.size, lx, ly);
+        let (dx, dy) = self.display.to_design_coords(view.size, lx, ly);
         media_view::hit_media_part(view.size, dx, dy).map(|part| (view.id.clone(), part))
     }
 
@@ -908,7 +908,7 @@ impl Host {
             y: rect.y,
             w: rect.w,
             h: rect.h,
-            r: radius_dip * self.display.scale,
+            r: radius_dip * self.display.widget_scale * self.display.scale,
         }
     }
 
@@ -942,7 +942,7 @@ impl Host {
     }
 
     fn paint_view(&self, view: &WidgetView) -> Result<(), String> {
-        let (w, h) = crate::geometry::widget_size_dip(view.kind, view.size);
+        let (w, h) = self.display.scaled_widget_size_dip(view.kind, view.size);
         let hover = match (&self.hover, view.kind) {
             (Some((id, action)), WidgetKind::Calendar) if id == &view.id => Some(*action),
             _ => None,
@@ -977,7 +977,7 @@ impl Host {
             .filter(|edit| edit.widget_id == view.id);
         let show_remove = self.gallery.open && self.edit_hover.as_deref() == Some(view.id.as_str());
         let show_photo_badge = show_remove && kind == WidgetKind::Photos;
-        let (sx, sy) = design_scale(size);
+        let (sx, sy) = self.display.design_scale(size);
         err(view.content.paint(w, h, scale, |dc| {
             // Painters are authored on the 200×200 / 412×200 design canvas; map that canvas onto
             // the current macOS footprint so type, padding, art and controls scale proportionally.
@@ -1136,9 +1136,9 @@ impl Host {
             return false;
         }
         let display = self.display;
-        let scale = display.scale;
-        let width_dip = display.width as f32 / scale;
-        let height_dip = display.height as f32 / scale;
+        let old_scale = display.scale;
+        let width_dip = display.width as f32 / old_scale;
+        let height_dip = display.height as f32 / old_scale;
         let origin_x = display.origin_x as f32;
         let origin_y = display.origin_y as f32;
         let mut entries: Vec<(String, WidgetKind, WidgetSize, Rect)> = self
@@ -1159,15 +1159,15 @@ impl Host {
                 .total_cmp(&b.3.y)
                 .then_with(|| a.3.x.total_cmp(&b.3.x))
         });
-        let margin = GAP_DIP;
-        let k = LEGACY_LAYOUT_SCALE;
+        let margin = GAP_DIP * display.widget_scale;
+        let k = LEGACY_LAYOUT_SCALE * display.widget_scale;
         let blocked = self.blocked_rects();
         let mut placed: Vec<Rect> = Vec::with_capacity(entries.len());
         for (id, kind, size, old_rect) in entries {
             let (old_w_dip, old_h_dip) = legacy_widget_size_dip(size);
-            let (new_w_dip, new_h_dip) = widget_size_dip(kind, size);
-            let old_x = (old_rect.x - origin_x) / scale;
-            let old_y = (old_rect.y - origin_y) / scale;
+            let (new_w_dip, new_h_dip) = display.scaled_widget_size_dip(kind, size);
+            let old_x = (old_rect.x - origin_x) / old_scale;
+            let old_y = (old_rect.y - origin_y) / old_scale;
             let center_x = old_x + old_w_dip / 2.0;
             let center_y = old_y + old_h_dip / 2.0;
             let edge_tol = 1.0;
@@ -1195,10 +1195,10 @@ impl Host {
                 margin + (old_y - LEGACY_GAP_DIP) * k
             };
             let target = Rect::new(
-                origin_x + new_x * scale,
-                origin_y + new_y * scale,
-                new_w_dip * scale,
-                new_h_dip * scale,
+                origin_x + new_x * old_scale,
+                origin_y + new_y * old_scale,
+                new_w_dip * old_scale,
+                new_h_dip * old_scale,
             );
             if let Some((col, row)) =
                 nearest_free_slot_avoiding(display, kind, size, target, &placed, &blocked)
@@ -1494,7 +1494,7 @@ impl Host {
         let scale = self.display.scale;
         let lx = (x - view.rect.x) / scale;
         let ly = (y - view.rect.y) / scale;
-        let (dx, dy) = to_design_coords(view.size, lx, ly);
+        let (dx, dy) = self.display.to_design_coords(view.size, lx, ly);
         match calendar_view::hit_calendar(view.size, dx, dy) {
             CalendarHit::Action(action) => Some((view.id.clone(), action)),
             CalendarHit::Drag => None,
@@ -1939,7 +1939,7 @@ impl Host {
             )
         };
         let (w, h) = design_size_dip(size);
-        let (sx_scale, sy_scale) = design_scale(size);
+        let (sx_scale, sy_scale) = self.display.design_scale(size);
         let (iw, ih) = frame_dims;
         let dest_aspect = w / h;
         let (sw, sh) = if iw / ih > dest_aspect {
@@ -2072,7 +2072,7 @@ impl Host {
         let scale = self.display.scale;
         let lx = (x - view.rect.x) / scale;
         let ly = (y - view.rect.y) / scale;
-        let (dx, dy) = to_design_coords(view.size, lx, ly);
+        let (dx, dy) = self.display.to_design_coords(view.size, lx, ly);
         let id = view.id.clone();
         let size = view.size;
         let cursor = {
@@ -2098,7 +2098,7 @@ impl Host {
         let scale = self.display.scale;
         let lx = (x - view.rect.x) / scale;
         let ly = (y - view.rect.y) / scale;
-        let (dx, dy) = to_design_coords(view.size, lx, ly);
+        let (dx, dy) = self.display.to_design_coords(view.size, lx, ly);
         match edit.target {
             TextTarget::Notes => notes_view::hit_notes(view.size, dx, dy),
             TextTarget::TodoAdd => todo_view::add_input_rect(view.size).contains(dx, dy),
@@ -2279,7 +2279,7 @@ impl Host {
         let scale = self.display.scale;
         let lx = (x - view.rect.x) / scale;
         let ly = (y - view.rect.y) / scale;
-        let (dx, dy) = to_design_coords(view.size, lx, ly);
+        let (dx, dy) = self.display.to_design_coords(view.size, lx, ly);
         Some((index, view.kind, view.size, dx, dy))
     }
 
@@ -2332,7 +2332,7 @@ impl Host {
             // In edit mode the top-right badge removes the widget; Photos also gets a change-photo
             // badge to its left and a move badge at the top-left so dragging the photo can pan its
             // crop instead of moving the card.
-            let (w, _) = widget_size_dip(kind, size);
+            let (w, _) = self.display.scaled_widget_size_dip(kind, size);
             let hit_radius = REMOVE_BADGE_HIT_DIP * REMOVE_BADGE_HIT_DIP;
             if kind == WidgetKind::Photos {
                 let mx = lx - REMOVE_BADGE_OFFSET_DIP;
@@ -2388,20 +2388,20 @@ impl Host {
 
         // Normal desktop mode: widgets cannot be picked up; only interactive controls respond.
         if kind == WidgetKind::NowPlaying && self.media.has_media {
-            let (dx, dy) = to_design_coords(size, lx, ly);
+            let (dx, dy) = self.display.to_design_coords(size, lx, ly);
             if let Some(part) = media_view::hit_media_part(size, dx, dy) {
                 self.on_media_down(&id, part, dx)?;
                 return Ok(());
             }
         }
         if kind == WidgetKind::Calendar {
-            let (dx, dy) = to_design_coords(size, lx, ly);
+            let (dx, dy) = self.display.to_design_coords(size, lx, ly);
             if let CalendarHit::Action(action) = calendar_view::hit_calendar(size, dx, dy) {
                 return self.apply_calendar_action(index, action);
             }
         }
         if kind == WidgetKind::Todo {
-            let (dx, dy) = to_design_coords(size, lx, ly);
+            let (dx, dy) = self.display.to_design_coords(size, lx, ly);
             let state = TodoState::from_value(&self.views[index].state);
             let adding = self
                 .text_edit
@@ -2433,7 +2433,7 @@ impl Host {
             }
         }
         if kind == WidgetKind::Notes {
-            let (dx, dy) = to_design_coords(size, lx, ly);
+            let (dx, dy) = self.display.to_design_coords(size, lx, ly);
             if notes_view::hit_notes(size, dx, dy) {
                 let state = NotesState::from_value(&self.views[index].state);
                 self.begin_text_edit(&id, TextTarget::Notes, &state.text)?;
@@ -2488,7 +2488,7 @@ impl Host {
         let rect = self.views[index].rect;
         let size = self.views[index].size;
         let lx = (x - rect.x) / scale;
-        let (design_x, _) = to_design_coords(size, lx, 0.0);
+        let (design_x, _) = self.display.to_design_coords(size, lx, 0.0);
         self.media_hover = Some((id.clone(), MediaPart::Volume));
         self.apply_volume_from_x(&id, design_x)?;
         let _ = y;
@@ -2983,7 +2983,9 @@ impl Host {
         if self.text_edit.is_some() {
             self.finish_text_edit(true, true)?;
         }
-        let Ok(display) = primary_display() else {
+        let Ok(display) =
+            primary_display().map(|display| display.with_widget_scale(self.settings.widget_scale))
+        else {
             return Ok(());
         };
         if display == self.display {
@@ -3057,13 +3059,34 @@ impl Host {
     /// Applies theme and clock/calendar settings. Theme changes update the flat surface fill,
     /// opacity and text colours; calendar weekday ordering can change grid padding via repaint.
     fn apply_settings(&mut self, settings: WidgetSettings) -> Result<(), String> {
+        let scale_changed = (self.settings.widget_scale - settings.widget_scale).abs() > 0.0001;
         self.settings = settings;
-        self.sync_views()?;
+        self.display.widget_scale = self.settings.widget_scale;
+        if scale_changed {
+            if self.drag.take().is_some() || self.photo_pan.take().is_some() {
+                unsafe {
+                    let _ = ReleaseCapture();
+                }
+            }
+            self.gallery_press = None;
+            self.resolve_layout_overlaps();
+            self.sync_views()?;
+            self.refresh_region();
+            self.commit_layout();
+            if self.gallery.open {
+                self.gallery.panel_rect = self.gallery_panel_rect();
+                self.position_gallery_layer()?;
+            }
+        } else {
+            self.sync_views()?;
+        }
         self.paint_gallery()?;
         if let Some(drag) = &self.gallery.drag {
             self.paint_ghost(drag.kind)?;
         }
-        self.refresh_region();
+        if !scale_changed {
+            self.refresh_region();
+        }
         Ok(())
     }
 
@@ -3372,7 +3395,7 @@ fn run_inner(
     }
     .map_err(|e| format!("dispatcher queue: {e}"))?;
     let _font_installed = fonts::install();
-    let display = primary_display()?;
+    let display = primary_display()?.with_widget_scale(config.settings.widget_scale);
     let instance: HINSTANCE = err(unsafe { GetModuleHandleW(None) }).map(Into::into)?;
     register_class(SHOW_CLASS, Some(wnd_proc), instance)?;
     register_class(INPUT_CLASS, Some(wnd_proc), instance)?;

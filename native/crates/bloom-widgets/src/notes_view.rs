@@ -216,7 +216,9 @@ fn paint_header(ctx: &WidgetPaintCtx, palette: Palette, layout: &Layout, editing
     text(
         ctx.dc,
         ctx.dw,
-        "Notes",
+        ctx.settings
+            .strings
+            .widget_name(crate::layout::WidgetKind::Notes, "Notes"),
         layout.pad,
         layout.header_y,
         110.0,
@@ -298,7 +300,7 @@ pub fn paint(ctx: &WidgetPaintCtx) {
         text(
             ctx.dc,
             ctx.dw,
-            "Write a note…",
+            &ctx.settings.strings.notes_placeholder,
             x0,
             y0,
             text_w,

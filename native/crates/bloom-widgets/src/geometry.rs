@@ -31,7 +31,7 @@ pub fn design_size_dip(size: WidgetSize) -> (f32, f32) {
     }
 }
 
-/// Scale factors from the design canvas to the actual footprint in DIPs.
+/// Scale factors from the design canvas to the default (100%) footprint in DIPs.
 pub fn design_scale(size: WidgetSize) -> (f32, f32) {
     match size {
         WidgetSize::Tile => (
@@ -45,8 +45,7 @@ pub fn design_scale(size: WidgetSize) -> (f32, f32) {
     }
 }
 
-/// Converts a widget-local DIP point in the actual footprint into the painter's design space for
-/// hit-testing.
+/// Converts a widget-local DIP point in the default footprint into design space for hit-testing.
 pub fn to_design_coords(size: WidgetSize, x: f32, y: f32) -> (f32, f32) {
     let (sx, sy) = design_scale(size);
     (x / sx, y / sy)
@@ -132,6 +131,9 @@ pub struct DisplayMetrics {
     pub work_h: i32,
     /// Physical pixels per DIP (monitor DPI / 96).
     pub scale: f32,
+    /// User-facing widget scale multiplier (1.0 = macOS default footprints). Applied to widget
+    /// footprints, gaps, margins, grid steps and corner radii so layouts stay proportional.
+    pub widget_scale: f32,
 }
 
 impl DisplayMetrics {
@@ -162,7 +164,18 @@ impl DisplayMetrics {
             work_w: work_w.max(1),
             work_h: work_h.max(1),
             scale,
+            widget_scale: 1.0,
         }
+    }
+
+    /// Returns a copy of these metrics with the user-facing widget scale applied.
+    pub fn with_widget_scale(mut self, widget_scale: f32) -> Self {
+        self.widget_scale = if widget_scale.is_finite() {
+            widget_scale.clamp(0.5, 2.0)
+        } else {
+            1.0
+        };
+        self
     }
 
     /// The usable work area in host-window client pixels.
@@ -177,17 +190,35 @@ impl DisplayMetrics {
 
     /// Physical pixels per layout grid step on this display.
     pub fn grid_px(self) -> f32 {
-        (GRID_DIP * self.scale).max(1.0)
+        (GRID_DIP * self.widget_scale * self.scale).max(1.0)
     }
 
     /// Physical pixels of the consistent gap between widgets.
     pub fn gap_px(self) -> f32 {
-        (GAP_DIP * self.scale).max(1.0)
+        (GAP_DIP * self.widget_scale * self.scale).max(1.0)
     }
 
     /// Margin kept to every work-area edge, in physical pixels.
     pub fn margin_px(self) -> f32 {
-        (EDGE_MARGIN_DIP * self.scale).max(1.0)
+        (EDGE_MARGIN_DIP * self.widget_scale * self.scale).max(1.0)
+    }
+
+    /// Footprint in DIPs after applying this display's widget scale.
+    pub fn scaled_widget_size_dip(self, _kind: WidgetKind, size: WidgetSize) -> (f32, f32) {
+        let (w, h) = widget_size_dip(_kind, size);
+        (w * self.widget_scale, h * self.widget_scale)
+    }
+
+    /// Design-canvas to scaled-footprint scale factors.
+    pub fn design_scale(self, size: WidgetSize) -> (f32, f32) {
+        let (sx, sy) = design_scale(size);
+        (sx * self.widget_scale, sy * self.widget_scale)
+    }
+
+    /// Converts a widget-local scaled-footprint DIP point into design space.
+    pub fn to_design_coords(self, size: WidgetSize, x: f32, y: f32) -> (f32, f32) {
+        let (sx, sy) = self.design_scale(size);
+        (x / sx, y / sy)
     }
 
     /// Full monitor rectangle inset by the edge margin: the rectangle widgets are placed and
@@ -215,7 +246,7 @@ pub fn widget_size_dip(_kind: WidgetKind, size: WidgetSize) -> (f32, f32) {
 
 /// Physical size of a widget on `display`.
 pub fn widget_size_px(display: DisplayMetrics, kind: WidgetKind, size: WidgetSize) -> (f32, f32) {
-    let (w, h) = widget_size_dip(kind, size);
+    let (w, h) = display.scaled_widget_size_dip(kind, size);
     ((w * display.scale).round(), (h * display.scale).round())
 }
 
@@ -756,6 +787,57 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn widget_scale_scales_footprints_gaps_margins_and_design_mapping() {
+        let base = display();
+        let scaled = base.with_widget_scale(1.3);
+        assert_eq!(base.widget_scale, 1.0);
+        assert_eq!(scaled.widget_scale, 1.3);
+        assert_eq!(
+            scaled.scaled_widget_size_dip(WidgetKind::Clock, WidgetSize::Square),
+            (164.0 * 1.3, 164.0 * 1.3)
+        );
+        assert_eq!(
+            widget_size_px(scaled, WidgetKind::Clock, WidgetSize::Tile),
+            (
+                (344.0_f32 * 1.3 * 1.25).round(),
+                (164.0_f32 * 1.3 * 1.25).round()
+            )
+        );
+        assert!((scaled.grid_px() - base.grid_px() * 1.3).abs() < 0.001);
+        assert!((scaled.gap_px() - base.gap_px() * 1.3).abs() < 0.001);
+        assert!((scaled.margin_px() - base.margin_px() * 1.3).abs() < 0.001);
+        let (sx, sy) = scaled.design_scale(WidgetSize::Tile);
+        assert!((sx - 344.0 / 412.0 * 1.3).abs() < 0.001);
+        assert!((sy - 164.0 / 200.0 * 1.3).abs() < 0.001);
+        let (w, h) = scaled.scaled_widget_size_dip(WidgetKind::Clock, WidgetSize::Tile);
+        let (dx, dy) = scaled.to_design_coords(WidgetSize::Tile, w, h);
+        assert!((dx - 412.0).abs() < 0.001 && (dy - 200.0).abs() < 0.001);
+        // Out-of-range scale requests clamp to the supported range.
+        assert_eq!(base.with_widget_scale(9.0).widget_scale, 2.0);
+        assert_eq!(base.with_widget_scale(0.1).widget_scale, 0.5);
+        assert_eq!(base.with_widget_scale(f32::NAN).widget_scale, 1.0);
+    }
+
+    #[test]
+    fn widget_scale_keeps_layouts_inside_the_monitor_and_non_overlapping() {
+        let d = display().with_widget_scale(1.3);
+        for size in WidgetSize::ALL {
+            let left = widget_rect_px(d, WidgetKind::Clock, size, &Placement::floating(0.0, 0.0));
+            let right = widget_rect_px(d, WidgetKind::Clock, size, &Placement::floating(1.0, 1.0));
+            assert_eq!(left.x, d.margin_px());
+            assert_eq!(left.y, d.margin_px());
+            assert!((d.width as f32 - right.right() - d.margin_px()).abs() < 0.01);
+            assert!((d.height as f32 - right.bottom() - d.margin_px()).abs() < 0.01);
+        }
+        let first = slot_rect(d, WidgetKind::Clock, WidgetSize::Square, 40, 20);
+        let (col, row) =
+            nearest_free_slot(d, WidgetKind::Clock, WidgetSize::Square, first, &[first])
+                .expect("a free slot exists");
+        let placed = slot_rect(d, WidgetKind::Clock, WidgetSize::Square, col, row);
+        assert!(!rects_conflict(placed, first, d.gap_px()));
     }
 
     #[test]
