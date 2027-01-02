@@ -49,6 +49,8 @@ pub struct WidgetPaintCtx<'a> {
     pub photo: Option<&'a ImageFrame>,
     pub photo_focus: [f32; 2],
     pub photo_zoom: f32,
+    /// Split-style clock flip frame while the minute changes.
+    pub clock_flip: Option<&'a crate::clock_view::ClockFlipFrame>,
     pub state: &'a serde_json::Value,
     pub edit: Option<&'a TextEdit>,
 }

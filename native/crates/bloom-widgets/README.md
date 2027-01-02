@@ -48,14 +48,17 @@ surface.
   dock context menu (`Add Widgets…`); both auto-enable widgets if they were off and send
   `Command::OpenGallery`. Entering edit mode minimizes ordinary visible app windows and remembers
   those exact HWNDs; existing widgets stay visible on the desktop. A bottom-center library drawer
-  (492×218 DIPs, 76 DIPs above the work-area bottom to clear the dock) shows Clock, Calendar and
-  Battery cards plus a **Done** pill. Drag a card onto the desktop or click it to add it at the next
-  free slot; the drawer stays open so several widgets can be added and existing widgets can still
-  be moved or right-click resized. Hovering an existing widget shows a neutral top-right **×**
-  badge that removes it on click. **Done** or clicking empty desktop leaves edit mode, returns the
-  host to the desktop layer and restores the windows edit mode minimized. While edit mode is open
-  the host is kept at the top of the topmost band (a short edit-mode-only timer re-raises it), so
-  the always-on-top dock/notch windows can never steal clicks or open Settings by accident.
+  shows Clock, Calendar, Battery, Weather, Now Playing, Photos, To-Do and Notes cards plus a
+  **Done** pill. Drag a card onto the desktop or click it to add it at the next free slot; the
+  drawer stays open so several widgets can be added and existing widgets can still be dragged.
+  Hovering an existing widget shows neutral top-right **×** (remove) and bottom-right resize
+  badges; Photos also exposes a top-left move badge, change-photo badge and edit-mode slideshow
+  pause badge. **Done** or clicking empty desktop leaves edit mode, returns the host to the desktop
+  layer and restores the windows edit mode minimized. While edit mode is open the host is kept at
+  the top of the topmost band (a short edit-mode-only timer re-raises it), so the always-on-top
+  dock/notch windows can never steal clicks or open Settings by accident. Desktop widgets can also
+  be dragged between grid slots at any time in normal desktop mode; click-added widgets avoid the
+  open library drawer.
 - **Persistence through the embedding shell:** `bloom-widgets` is a versioned JSON string under the
   flat settings key `bloom-widgets`; `bloom-widgets-enabled` is a string boolean. Placements are
   stored as normalized floating coordinates so layouts survive DPI and resolution changes. The
@@ -76,8 +79,8 @@ cargo run --release -p bloom-widgets -- --settings "C:\path\to\settings.json" --
 
 `--gallery` starts in desktop edit mode with the library raised, `--duration SECS` quits
 automatically, `--settings` loads widget settings/layout from a flat settings file. The demo prints
-runtime events as JSON. Right-click any widget to morph between square and tile; drag it freely and
-release to snap to the nearest free slot.
+runtime events as JSON. Drag any widget at any time and release to snap to the nearest free slot;
+hover it in edit mode to use its resize/remove badges.
 
 Measured on this machine (Windows 11 1920×1080 @ 125%, release build, two visible widgets): ~14 MB
 private / ~27 MB working set, **0 ms CPU over a 4-second idle window** between the once-a-minute

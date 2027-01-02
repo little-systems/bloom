@@ -1,17 +1,40 @@
-//! Clock widget painter for the square (200×200) and tile (412×200) footprints. Four visual
-//! styles are authored on the fixed design canvas and selected per widget via state.clockStyle;
-//! Signature keeps the original calm digital + analog-dial look as the default.
+//! Clock widget painter for the square (200×200) and tile (412×200) footprints. Five visual styles
+//! are authored on the fixed design canvas and selected per widget via state.clockStyle:
+//! Signature (default digital + analog dial), Ticks (minimal digital ringed by 60 minute ticks),
+//! Analog (watch face), Editorial (serif magazine typography), and Split (clean split-flap panels
+//! with digit flip animations).
+
+use std::f32::consts::PI;
 
 use windows::Win32::Graphics::Direct2D::ID2D1DeviceContext;
 use windows::Win32::Graphics::DirectWrite::IDWriteFactory;
+use windows_numerics::Matrix3x2;
 
 use crate::calendar::LocalTime;
 use crate::geometry::DESIGN_TILE_WIDTH_DIP;
 use crate::gfx::Gfx;
 use crate::layout::WidgetSize;
-use crate::paint::{fill_circle, fill_round, line, stroke_ring, stroke_round, text, Align};
+use crate::paint::{
+    fill_circle, fill_round, line, stroke_ring, stroke_round, text, text_family, Align,
+};
 use crate::settings::{ClockStyle, WidgetSettings};
 use crate::theme::Palette;
+
+/// Duration of the Split-style digit flip animation in milliseconds.
+pub const FLIP_DURATION_MS: u64 = 460;
+
+/// Frame data painted by the Split style during a minute rollover.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClockFlipFrame {
+    pub from_hour: String,
+    pub from_minute: String,
+    pub from_suffix: String,
+    pub hour_changed: bool,
+    pub minute_changed: bool,
+    pub suffix_changed: bool,
+    /// 0.0 at the start of the flip, 1.0 when the new digits are settled.
+    pub progress: f32,
+}
 
 fn hand_end(cx: f32, cy: f32, len: f32, deg_from_noon: f32) -> (f32, f32) {
     let rad = (deg_from_noon - 90.0).to_radians();
@@ -66,6 +89,24 @@ fn paint_analog_clock(
     line(dc, gfx, m_tail_x, m_tail_y, mx, my, 2.6, palette.ink(0.96));
     fill_circle(dc, cx, cy, 4.4, palette.ink(0.95));
     fill_circle(dc, cx, cy, 1.7, palette.bg);
+}
+
+/// Splits the formatted clock into hour, minute and optional AM/PM suffix.
+pub fn split_time_parts(settings: &WidgetSettings, now: &LocalTime) -> (String, String, String) {
+    let rendered = settings
+        .strings
+        .format_clock(now.hour, now.minute, settings.time24h);
+    if settings.time24h {
+        let (hour, minute) = rendered.split_once(':').unwrap_or((&rendered, "00"));
+        return (hour.to_string(), minute.to_string(), String::new());
+    }
+    let (clock, suffix) = rendered.rsplit_once(' ').unwrap_or((rendered.as_str(), ""));
+    let (hour, minute) = clock.split_once(':').unwrap_or((clock, "00"));
+    (hour.to_string(), minute.to_string(), suffix.to_string())
+}
+
+fn core_time(hour: &str, minute: &str) -> String {
+    format!("{hour}:{minute}")
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -148,6 +189,180 @@ fn paint_signature(
     }
 }
 
+/// Position and inward normal of a point along a rounded-rectangle path at normalized path
+/// position `t` (0 = top centre, clockwise).
+fn tick_point(left: f32, top: f32, w: f32, h: f32, radius: f32, t: f32) -> (f32, f32, f32, f32) {
+    let r = radius.min(w / 2.0).min(h / 2.0).max(0.001);
+    let hlen = (w - 2.0 * r).max(0.0);
+    let vlen = (h - 2.0 * r).max(0.0);
+    let arc = PI * r / 2.0;
+    let perim = 2.0 * hlen + 2.0 * vlen + 4.0 * arc;
+    if perim <= 0.0 {
+        return (left + w / 2.0, top + h / 2.0, 0.0, 1.0);
+    }
+    // Offset the path start so minute 0 sits at the top centre.
+    let mut s = ((t + (hlen / 2.0) / perim).rem_euclid(1.0)) * perim;
+    if s < hlen {
+        return (left + r + s, top, 0.0, 1.0);
+    }
+    s -= hlen;
+    if s < arc {
+        let angle = -PI / 2.0 + (s / arc) * (PI / 2.0);
+        let (cos, sin) = angle.sin_cos();
+        let center = (left + w - r, top + r);
+        return (center.0 + cos * r, center.1 + sin * r, -cos, -sin);
+    }
+    s -= arc;
+    if s < vlen {
+        return (left + w, top + r + s, -1.0, 0.0);
+    }
+    s -= vlen;
+    if s < arc {
+        let angle = (s / arc) * (PI / 2.0);
+        let (cos, sin) = angle.sin_cos();
+        let center = (left + w - r, top + h - r);
+        return (center.0 + cos * r, center.1 + sin * r, -cos, -sin);
+    }
+    s -= arc;
+    if s < hlen {
+        return (left + w - r - s, top + h, 0.0, -1.0);
+    }
+    s -= hlen;
+    if s < arc {
+        let angle = PI / 2.0 + (s / arc) * (PI / 2.0);
+        let (cos, sin) = angle.sin_cos();
+        let center = (left + r, top + h - r);
+        return (center.0 + cos * r, center.1 + sin * r, -cos, -sin);
+    }
+    s -= arc;
+    if s < vlen {
+        return (left, top + h - r - s, 1.0, 0.0);
+    }
+    s -= vlen;
+    let angle = PI + (s / arc).min(1.0) * (PI / 2.0);
+    let (cos, sin) = angle.sin_cos();
+    let center = (left + r, top + r);
+    (center.0 + cos * r, center.1 + sin * r, -cos, -sin)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_tick_frame(
+    dc: &ID2D1DeviceContext,
+    gfx: &Gfx,
+    left: f32,
+    top: f32,
+    w: f32,
+    h: f32,
+    radius: f32,
+    palette: Palette,
+) {
+    for minute in 0..60 {
+        let (px, py, nx, ny) = tick_point(left, top, w, h, radius, minute as f32 / 60.0);
+        let major = minute % 5 == 0;
+        let offset = 1.4;
+        let len = if major { 5.2 } else { 3.4 };
+        let width = if major { 1.5 } else { 1.0 };
+        line(
+            dc,
+            gfx,
+            px + nx * offset,
+            py + ny * offset,
+            px + nx * (offset + len),
+            py + ny * (offset + len),
+            width,
+            palette.ink(if major { 0.78 } else { 0.38 }),
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_ticks(
+    dc: &ID2D1DeviceContext,
+    dw: &IDWriteFactory,
+    gfx: &Gfx,
+    now: &LocalTime,
+    size: WidgetSize,
+    settings: &WidgetSettings,
+    palette: Palette,
+) {
+    let (hour, minute, suffix) = split_time_parts(settings, now);
+    let time = core_time(&hour, &minute);
+    match size {
+        WidgetSize::Square => {
+            paint_tick_frame(dc, gfx, 17.0, 17.0, 166.0, 166.0, 38.0, palette);
+            let (time_y, time_h) = if suffix.is_empty() {
+                (54.0, 92.0)
+            } else {
+                (48.0, 86.0)
+            };
+            text(
+                dc,
+                dw,
+                &time,
+                22.0,
+                time_y,
+                156.0,
+                time_h,
+                54.0,
+                600,
+                palette.ink(0.96),
+                Align::Center,
+            );
+            if !suffix.is_empty() {
+                text(
+                    dc,
+                    dw,
+                    &suffix,
+                    60.0,
+                    132.0,
+                    80.0,
+                    14.0,
+                    8.5,
+                    600,
+                    palette.muted(),
+                    Align::Center,
+                );
+            }
+        }
+        WidgetSize::Tile => {
+            paint_tick_frame(dc, gfx, 18.0, 18.0, 376.0, 164.0, 44.0, palette);
+            let (time_y, time_h) = if suffix.is_empty() {
+                (54.0, 92.0)
+            } else {
+                (48.0, 86.0)
+            };
+            text(
+                dc,
+                dw,
+                &time,
+                80.0,
+                time_y,
+                252.0,
+                time_h,
+                72.0,
+                600,
+                palette.ink(0.96),
+                Align::Center,
+            );
+            if !suffix.is_empty() {
+                text(
+                    dc,
+                    dw,
+                    &suffix,
+                    146.0,
+                    136.0,
+                    120.0,
+                    14.0,
+                    9.0,
+                    600,
+                    palette.muted(),
+                    Align::Center,
+                );
+            }
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn paint_analog(
     dc: &ID2D1DeviceContext,
@@ -163,8 +378,6 @@ fn paint_analog(
         WidgetSize::Tile => (206.0, 100.0, 82.0),
     };
     paint_analog_clock(dc, gfx, now, cx, cy, radius, palette);
-    // Quiet abbreviated weekday + day under the dial? Keep the tile symmetrical and clean, with a
-    // small centered date on the square's bottom edge for readability.
     if size == WidgetSize::Square {
         let date = settings.strings.format_date(now);
         text(
@@ -192,194 +405,58 @@ fn paint_editorial(
     size: WidgetSize,
     settings: &WidgetSettings,
     palette: Palette,
-    time: &str,
 ) {
+    const SERIF: &str = "Georgia";
     let strings = &settings.strings;
-    let date = strings.format_date(now);
-    let month_year = strings.format_month_year(now.year, now.month);
+    let (hour, minute, suffix) = split_time_parts(settings, now);
+    let time = core_time(&hour, &minute);
     let weekday = strings.weekday_long(now.weekday as usize);
+    let month = strings.month_name(now.month, false);
+    let month_short = strings.month_name(now.month, true);
+    let short_date = format!("{month_short} {}", now.day);
+    let year = now.year.to_string();
     match size {
         WidgetSize::Square => {
-            text(
-                dc,
-                dw,
-                &date,
-                20.0,
-                22.0,
-                160.0,
-                18.0,
-                9.5,
-                500,
-                palette.muted(),
-                Align::Left,
-            );
-            line(dc, gfx, 20.0, 48.0, 180.0, 48.0, 1.0, palette.ink(0.16));
-            text(
-                dc,
-                dw,
-                time,
-                20.0,
-                60.0,
-                160.0,
-                58.0,
-                42.0,
-                600,
-                palette.ink(0.95),
-                Align::Left,
-            );
-            text(
-                dc,
-                dw,
-                &month_year,
-                20.0,
-                138.0,
-                160.0,
-                18.0,
-                10.0,
-                500,
-                palette.muted(),
-                Align::Left,
-            );
-        }
-        WidgetSize::Tile => {
-            let day = now.day.to_string();
-            line(dc, gfx, 258.0, 34.0, 258.0, 166.0, 1.0, palette.ink(0.14));
-            text(
-                dc,
-                dw,
-                time,
-                30.0,
-                58.0,
-                212.0,
-                76.0,
-                56.0,
-                600,
-                palette.ink(0.95),
-                Align::Left,
-            );
-            text(
-                dc,
-                dw,
-                &date,
-                32.0,
-                136.0,
-                210.0,
-                20.0,
-                10.5,
-                500,
-                palette.muted(),
-                Align::Left,
-            );
             text(
                 dc,
                 dw,
                 weekday,
-                282.0,
-                34.0,
-                110.0,
-                20.0,
-                12.5,
-                500,
-                palette.muted(),
+                18.0,
+                15.0,
+                94.0,
+                18.0,
+                9.8,
+                600,
+                palette.ink(0.68),
                 Align::Left,
             );
             text(
                 dc,
                 dw,
-                &day,
-                280.0,
-                58.0,
-                110.0,
+                &short_date,
+                106.0,
+                15.0,
+                76.0,
+                18.0,
+                9.8,
+                600,
+                palette.ink(0.68),
+                Align::Right,
+            );
+            line(dc, gfx, 18.0, 38.0, 182.0, 38.0, 1.0, palette.ink(0.20));
+            line(dc, gfx, 18.0, 41.0, 182.0, 41.0, 0.8, palette.ink(0.07));
+            text_family(
+                dc,
+                dw,
+                SERIF,
+                &time,
+                4.0,
+                53.0,
+                192.0,
                 78.0,
                 58.0,
-                600,
-                palette.ink(0.95),
-                Align::Left,
-            );
-            text(
-                dc,
-                dw,
-                &month_year,
-                282.0,
-                142.0,
-                110.0,
-                20.0,
-                10.5,
-                500,
-                palette.muted(),
-                Align::Left,
-            );
-        }
-    }
-}
-
-/// Splits the formatted clock into hour, minute and optional AM/PM suffix for the Split style.
-pub fn split_time_parts(settings: &WidgetSettings, now: &LocalTime) -> (String, String, String) {
-    let rendered = settings
-        .strings
-        .format_clock(now.hour, now.minute, settings.time24h);
-    if settings.time24h {
-        let (hour, minute) = rendered.split_once(':').unwrap_or((&rendered, "00"));
-        return (hour.to_string(), minute.to_string(), String::new());
-    }
-    let (clock, suffix) = rendered.rsplit_once(' ').unwrap_or((rendered.as_str(), ""));
-    let (hour, minute) = clock.split_once(':').unwrap_or((clock, "00"));
-    (hour.to_string(), minute.to_string(), suffix.to_string())
-}
-
-#[allow(clippy::too_many_arguments)]
-fn split_panel(
-    dc: &ID2D1DeviceContext,
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    radius: f32,
-    palette: Palette,
-) {
-    fill_round(dc, x, y, w, h, radius, palette.ink(0.065));
-    stroke_round(dc, x, y, w, h, radius, 1.0, palette.ink(0.10));
-}
-
-#[allow(clippy::too_many_arguments)]
-fn paint_split(
-    dc: &ID2D1DeviceContext,
-    dw: &IDWriteFactory,
-    now: &LocalTime,
-    size: WidgetSize,
-    settings: &WidgetSettings,
-    palette: Palette,
-) {
-    let (hour, minute, suffix) = split_time_parts(settings, now);
-    let date = settings.strings.format_date(now);
-    match size {
-        WidgetSize::Square => {
-            split_panel(dc, 34.0, 28.0, 132.0, 64.0, 12.0, palette);
-            split_panel(dc, 34.0, 104.0, 132.0, 64.0, 12.0, palette);
-            text(
-                dc,
-                dw,
-                &hour,
-                34.0,
-                28.0,
-                132.0,
-                64.0,
-                40.0,
-                600,
-                palette.ink(0.95),
-                Align::Center,
-            );
-            text(
-                dc,
-                dw,
-                &minute,
-                34.0,
-                104.0,
-                132.0,
-                64.0,
-                40.0,
-                600,
-                palette.ink(0.95),
+                700,
+                palette.ink(0.96),
                 Align::Center,
             );
             if !suffix.is_empty() {
@@ -387,16 +464,340 @@ fn paint_split(
                     dc,
                     dw,
                     &suffix,
-                    12.0,
-                    8.0,
-                    60.0,
+                    20.0,
+                    126.0,
+                    160.0,
+                    14.0,
+                    8.5,
+                    600,
+                    palette.muted(),
+                    Align::Center,
+                );
+            }
+            line(dc, gfx, 18.0, 150.0, 182.0, 150.0, 1.0, palette.ink(0.16));
+            text(
+                dc,
+                dw,
+                &year,
+                18.0,
+                157.0,
+                164.0,
+                18.0,
+                9.5,
+                500,
+                palette.ink(0.52),
+                Align::Center,
+            );
+        }
+        WidgetSize::Tile => {
+            text(
+                dc,
+                dw,
+                weekday,
+                28.0,
+                21.0,
+                210.0,
+                18.0,
+                11.0,
+                600,
+                palette.ink(0.68),
+                Align::Left,
+            );
+            line(dc, gfx, 28.0, 44.0, 240.0, 44.0, 1.0, palette.ink(0.20));
+            line(dc, gfx, 28.0, 47.0, 240.0, 47.0, 0.8, palette.ink(0.07));
+            text_family(
+                dc,
+                dw,
+                SERIF,
+                &time,
+                23.0,
+                57.0,
+                218.0,
+                82.0,
+                66.0,
+                700,
+                palette.ink(0.96),
+                Align::Left,
+            );
+            if !suffix.is_empty() {
+                text(
+                    dc,
+                    dw,
+                    &suffix,
+                    28.0,
+                    140.0,
+                    160.0,
                     16.0,
-                    9.0,
+                    9.5,
                     600,
                     palette.muted(),
                     Align::Left,
                 );
             }
+            line(dc, gfx, 258.0, 28.0, 258.0, 172.0, 1.0, palette.ink(0.16));
+            text(
+                dc,
+                dw,
+                month,
+                275.0,
+                29.0,
+                112.0,
+                18.0,
+                12.0,
+                600,
+                palette.ink(0.68),
+                Align::Left,
+            );
+            let day = now.day.to_string();
+            text_family(
+                dc,
+                dw,
+                SERIF,
+                &day,
+                271.0,
+                50.0,
+                122.0,
+                86.0,
+                74.0,
+                700,
+                palette.ink(0.96),
+                Align::Left,
+            );
+            text(
+                dc,
+                dw,
+                &year,
+                275.0,
+                144.0,
+                112.0,
+                18.0,
+                11.0,
+                500,
+                palette.ink(0.55),
+                Align::Left,
+            );
+        }
+    }
+}
+
+/// Draws text vertically scaled around the vertical centre of its box (used for the split-flap
+/// flip frame). Restores the caller's D2D transform afterwards.
+#[allow(clippy::too_many_arguments)]
+fn text_with_vertical_scale(
+    dc: &ID2D1DeviceContext,
+    dw: &IDWriteFactory,
+    s: &str,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    size: f32,
+    weight: u16,
+    color: crate::paint::Color,
+    scale_y: f32,
+) {
+    if scale_y <= 0.03 {
+        return;
+    }
+    let mut base = Matrix3x2::default();
+    unsafe {
+        dc.GetTransform(&mut base);
+    }
+    let center_y = y + h / 2.0;
+    let scaled = Matrix3x2 {
+        M11: base.M11,
+        M12: base.M12,
+        M21: base.M21,
+        M22: base.M22 * scale_y,
+        M31: base.M31,
+        M32: base.M32 + base.M22 * (1.0 - scale_y) * center_y,
+    };
+    unsafe {
+        dc.SetTransform(&scaled);
+    }
+    text(dc, dw, s, x, y, w, h, size, weight, color, Align::Center);
+    unsafe {
+        dc.SetTransform(&base);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_split_panel(
+    dc: &ID2D1DeviceContext,
+    dw: &IDWriteFactory,
+    gfx: &Gfx,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    radius: f32,
+    digit_size: f32,
+    current: &str,
+    previous: &str,
+    changed: bool,
+    progress: f32,
+    palette: Palette,
+) {
+    let animating = changed && progress < 1.0;
+    let pulse = if animating {
+        (progress * PI).sin().max(0.0)
+    } else {
+        0.0
+    };
+    fill_round(dc, x, y, w, h, radius, palette.ink(0.048 + 0.012 * pulse));
+    stroke_round(
+        dc,
+        x,
+        y,
+        w,
+        h,
+        radius,
+        1.0,
+        palette.ink(0.07 + 0.025 * pulse),
+    );
+    if animating {
+        if progress < 0.5 {
+            let sy = (progress * PI).cos().clamp(0.0, 1.0);
+            text_with_vertical_scale(
+                dc,
+                dw,
+                previous,
+                x,
+                y,
+                w,
+                h,
+                digit_size,
+                600,
+                palette.ink(0.95),
+                sy,
+            );
+        } else {
+            let sy = ((progress - 0.5) * PI).sin().clamp(0.0, 1.0);
+            text_with_vertical_scale(
+                dc,
+                dw,
+                current,
+                x,
+                y,
+                w,
+                h,
+                digit_size,
+                600,
+                palette.ink(0.95),
+                sy,
+            );
+        }
+    } else {
+        text(
+            dc,
+            dw,
+            current,
+            x,
+            y,
+            w,
+            h,
+            digit_size,
+            600,
+            palette.ink(0.95),
+            Align::Center,
+        );
+    }
+    let hinge_y = y + h / 2.0;
+    line(
+        dc,
+        gfx,
+        x + 12.0,
+        hinge_y,
+        x + w - 12.0,
+        hinge_y,
+        1.0,
+        palette.ink(0.09 + 0.09 * pulse),
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_split(
+    dc: &ID2D1DeviceContext,
+    dw: &IDWriteFactory,
+    gfx: &Gfx,
+    now: &LocalTime,
+    size: WidgetSize,
+    settings: &WidgetSettings,
+    palette: Palette,
+    flip: Option<&ClockFlipFrame>,
+) {
+    let (hour, minute, suffix) = split_time_parts(settings, now);
+    let date = settings.strings.format_date(now);
+    let progress = flip
+        .map(|frame| frame.progress.clamp(0.0, 1.0))
+        .unwrap_or(1.0);
+    let hour_changed = flip.is_some_and(|frame| frame.hour_changed);
+    let minute_changed = flip.is_some_and(|frame| frame.minute_changed);
+    let suffix_changed = flip.is_some_and(|frame| frame.suffix_changed);
+    let previous_hour = flip
+        .map(|frame| frame.from_hour.as_str())
+        .unwrap_or(hour.as_str());
+    let previous_minute = flip
+        .map(|frame| frame.from_minute.as_str())
+        .unwrap_or(minute.as_str());
+    let previous_suffix = flip
+        .map(|frame| frame.from_suffix.as_str())
+        .unwrap_or(suffix.as_str());
+    let suffix_changing = suffix_changed && progress < 0.5;
+    let shown_suffix = if suffix_changing {
+        previous_suffix
+    } else {
+        suffix.as_str()
+    };
+    match size {
+        WidgetSize::Square => {
+            if !shown_suffix.is_empty() {
+                text(
+                    dc,
+                    dw,
+                    shown_suffix,
+                    126.0,
+                    7.0,
+                    58.0,
+                    14.0,
+                    8.5,
+                    600,
+                    palette.muted(),
+                    Align::Right,
+                );
+            }
+            draw_split_panel(
+                dc,
+                dw,
+                gfx,
+                38.0,
+                26.0,
+                124.0,
+                64.0,
+                14.0,
+                40.0,
+                &hour,
+                previous_hour,
+                hour_changed,
+                progress,
+                palette,
+            );
+            draw_split_panel(
+                dc,
+                dw,
+                gfx,
+                38.0,
+                102.0,
+                124.0,
+                64.0,
+                14.0,
+                40.0,
+                &minute,
+                previous_minute,
+                minute_changed,
+                progress,
+                palette,
+            );
             text(
                 dc,
                 dw,
@@ -405,7 +806,7 @@ fn paint_split(
                 174.0,
                 184.0,
                 16.0,
-                9.0,
+                8.8,
                 500,
                 palette.muted(),
                 Align::Center,
@@ -416,60 +817,64 @@ fn paint_split(
                 dc,
                 dw,
                 &date,
-                42.0,
+                44.0,
                 14.0,
-                220.0,
-                18.0,
-                10.5,
+                230.0,
+                16.0,
+                10.2,
                 500,
                 palette.muted(),
                 Align::Left,
             );
-            if !suffix.is_empty() {
+            if !shown_suffix.is_empty() {
                 text(
                     dc,
                     dw,
-                    &suffix,
-                    300.0,
+                    shown_suffix,
+                    320.0,
                     14.0,
-                    70.0,
-                    18.0,
-                    10.5,
+                    48.0,
+                    16.0,
+                    9.5,
                     600,
                     palette.muted(),
-                    Align::Center,
+                    Align::Right,
                 );
             }
-            split_panel(dc, 42.0, 42.0, 150.0, 112.0, 16.0, palette);
-            split_panel(dc, 220.0, 42.0, 150.0, 112.0, 16.0, palette);
-            text(
+            draw_split_panel(
                 dc,
                 dw,
+                gfx,
+                44.0,
+                46.0,
+                150.0,
+                110.0,
+                18.0,
+                64.0,
                 &hour,
-                42.0,
-                42.0,
-                150.0,
-                112.0,
-                64.0,
-                600,
-                palette.ink(0.95),
-                Align::Center,
+                previous_hour,
+                hour_changed,
+                progress,
+                palette,
             );
-            text(
+            draw_split_panel(
                 dc,
                 dw,
-                &minute,
-                220.0,
-                42.0,
+                gfx,
+                218.0,
+                46.0,
                 150.0,
-                112.0,
+                110.0,
+                18.0,
                 64.0,
-                600,
-                palette.ink(0.95),
-                Align::Center,
+                &minute,
+                previous_minute,
+                minute_changed,
+                progress,
+                palette,
             );
-            fill_circle(dc, 206.0, 82.0, 4.4, palette.ink(0.72));
-            fill_circle(dc, 206.0, 114.0, 4.4, palette.ink(0.72));
+            fill_circle(dc, 206.0, 88.0, 3.4, palette.ink(0.48));
+            fill_circle(dc, 206.0, 114.0, 3.4, palette.ink(0.48));
         }
     }
 }
@@ -483,6 +888,7 @@ pub fn paint_clock(
     size: WidgetSize,
     settings: &WidgetSettings,
     style: ClockStyle,
+    flip: Option<&ClockFlipFrame>,
 ) {
     let palette = Palette::from_settings(settings);
     let time = settings
@@ -493,14 +899,17 @@ pub fn paint_clock(
         ClockStyle::Signature => {
             paint_signature(dc, dw, gfx, now, size, palette, &time, &date);
         }
+        ClockStyle::Ticks => {
+            paint_ticks(dc, dw, gfx, now, size, settings, palette);
+        }
         ClockStyle::Analog => {
             paint_analog(dc, dw, gfx, now, size, settings, palette);
         }
         ClockStyle::Editorial => {
-            paint_editorial(dc, dw, gfx, now, size, settings, palette, &time);
+            paint_editorial(dc, dw, gfx, now, size, settings, palette);
         }
         ClockStyle::Split => {
-            paint_split(dc, dw, now, size, settings, palette);
+            paint_split(dc, dw, gfx, now, size, settings, palette, flip);
         }
     }
 }
@@ -516,6 +925,7 @@ pub fn paint(ctx: &crate::registry::WidgetPaintCtx) {
         ctx.size,
         ctx.settings,
         style,
+        ctx.clock_flip,
     );
 }
 
@@ -558,5 +968,18 @@ mod tests {
                 settings.strings.time_am.clone()
             )
         );
+    }
+
+    #[test]
+    fn tick_frame_starts_at_top_center_and_progresses_clockwise() {
+        let (x, y, nx, ny) = tick_point(17.0, 17.0, 166.0, 166.0, 38.0, 0.0);
+        assert!((x - 100.0).abs() < 0.01 && (y - 17.0).abs() < 0.01);
+        assert!(nx.abs() < 0.01 && (ny - 1.0).abs() < 0.01);
+        let (x, y, nx, ny) = tick_point(17.0, 17.0, 166.0, 166.0, 38.0, 0.25);
+        assert!((x - 183.0).abs() < 0.01 && (y - 100.0).abs() < 0.01);
+        assert!((nx + 1.0).abs() < 0.01 && ny.abs() < 0.01);
+        let (x, y, nx, ny) = tick_point(17.0, 17.0, 166.0, 166.0, 38.0, 0.5);
+        assert!((x - 100.0).abs() < 0.01 && (y - 183.0).abs() < 0.01);
+        assert!(nx.abs() < 0.01 && (ny + 1.0).abs() < 0.01);
     }
 }

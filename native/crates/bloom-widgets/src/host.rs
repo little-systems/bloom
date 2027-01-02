@@ -39,9 +39,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOWNOACTIVATE, WINDOWPOS,
     WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CHAR, WM_DESTROY, WM_DISPLAYCHANGE,
     WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_RBUTTONUP, WM_SETCURSOR,
-    WM_SETTINGCHANGE, WM_TIMER, WM_WINDOWPOSCHANGING, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
+    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_SETCURSOR, WM_SETTINGCHANGE,
+    WM_TIMER, WM_WINDOWPOSCHANGING, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::UI::Composition::{ContainerVisual, Visual};
 use windows_numerics::{Matrix3x2, Vector3};
@@ -49,6 +49,7 @@ use windows_numerics::{Matrix3x2, Vector3};
 use crate::battery_view::BatteryInfo;
 use crate::calendar::{move_month, next_minute_delay_ms, same_day, LocalTime};
 use crate::calendar_view::{self, CalAction, CalendarHit};
+use crate::clock_view;
 use crate::desktop::{
     desktop_above_anchor, desktop_layout, enable_host_backdrop, foreground_is_desktop_or_own,
     hiword_y, is_capture_ui_present, load_window_pointer, loword_x, minimize_windows_for_edit_mode,
@@ -89,8 +90,10 @@ const MORPH_TIMER_ID: usize = 3;
 const GALLERY_TOP_TIMER_ID: usize = 4;
 const MEDIA_ANIM_TIMER_ID: usize = 5;
 const PRESS_TIMER_ID: usize = 6;
+const CLOCK_FLIP_TIMER_ID: usize = 7;
 /// Press-and-hold duration before a widget press shows the move cursor / arms dragging.
 const PRESS_HOLD_MS: u32 = 340;
+const CLOCK_FLIP_TICK_MS: u32 = 24;
 /// Remove badge centre offset from the card's top-right rounded corner (DIPs), and its hit radius.
 const REMOVE_BADGE_OFFSET_DIP: f32 = 20.0;
 const REMOVE_BADGE_HIT_DIP: f32 = 14.0;
@@ -165,7 +168,6 @@ enum InputEvent {
     Leave,
     LDown(i32, i32),
     LUp(i32, i32),
-    RUp(i32, i32),
     Wheel(i32, i32, i32),
     Timer,
     /// Retire finished square/tile morph snapshots.
@@ -176,6 +178,8 @@ enum InputEvent {
     MediaAnimTick,
     /// Press-and-hold elapsed on a desktop widget press: arm the move gesture.
     PressHold,
+    /// Advance the Split-style clock digit flip animation.
+    ClockFlipTick,
     /// Monitor resolution/DPI (or display settings) changed; re-read metrics and repaint at scale.
     DisplayChanged,
     /// WM_CHAR from the active inline text editor.
@@ -352,10 +356,6 @@ unsafe extern "system" fn wnd_proc(
             push_event(hwnd, InputEvent::LUp(loword_x(lparam), hiword_y(lparam)));
             LRESULT(0)
         }
-        WM_RBUTTONUP => {
-            push_event(hwnd, InputEvent::RUp(loword_x(lparam), hiword_y(lparam)));
-            LRESULT(0)
-        }
         WM_MOUSEWHEEL => {
             let delta = ((wparam.0 >> 16) & 0xffff) as u16 as i16 as i32;
             // WM_MOUSEWHEEL carries screen coordinates; convert them to host-client coordinates.
@@ -380,6 +380,8 @@ unsafe extern "system" fn wnd_proc(
                 push_event(hwnd, InputEvent::MediaAnimTick);
             } else if wparam.0 == PRESS_TIMER_ID {
                 push_event(hwnd, InputEvent::PressHold);
+            } else if wparam.0 == CLOCK_FLIP_TIMER_ID {
+                push_event(hwnd, InputEvent::ClockFlipTick);
             }
             LRESULT(0)
         }
@@ -504,8 +506,20 @@ struct WidgetView {
     photo_zoom: f32,
     /// Photos slideshow mirror of `state.slideshow` plus scanned playlist and next tick deadline.
     slideshow: SlideshowRuntime,
+    /// Split-style clock minute rollover animation state.
+    clock_flip: Option<ClockFlipState>,
     /// Widget-owned JSON state mirrored from `WidgetInstance::state` (To-Do/Notes/etc.).
     state: Value,
+}
+
+struct ClockFlipState {
+    from_hour: String,
+    from_minute: String,
+    from_suffix: String,
+    hour_changed: bool,
+    minute_changed: bool,
+    suffix_changed: bool,
+    started: Instant,
 }
 
 struct SlideshowRuntime {
@@ -971,6 +985,7 @@ impl Host {
                 w - REMOVE_BADGE_OFFSET_DIP - PHOTO_BADGE_SPACING_DIP,
                 REMOVE_BADGE_OFFSET_DIP,
             )
+            || near(w - REMOVE_BADGE_OFFSET_DIP, h - REMOVE_BADGE_OFFSET_DIP)
             || (view.slideshow.badge_visible()
                 && near(REMOVE_BADGE_OFFSET_DIP, h - REMOVE_BADGE_OFFSET_DIP)))
     }
@@ -1287,6 +1302,20 @@ impl Host {
         let show_photo_badge = show_remove && kind == WidgetKind::Photos;
         let show_pause_badge = show_photo_badge && view.slideshow.badge_visible();
         let (sx, sy) = display.design_scale(size);
+        let clock_flip_frame = view.clock_flip.as_ref().map(|flip| {
+            let progress = (flip.started.elapsed().as_secs_f32() * 1000.0
+                / crate::clock_view::FLIP_DURATION_MS as f32)
+                .clamp(0.0, 1.0);
+            crate::clock_view::ClockFlipFrame {
+                from_hour: flip.from_hour.clone(),
+                from_minute: flip.from_minute.clone(),
+                from_suffix: flip.from_suffix.clone(),
+                hour_changed: flip.hour_changed,
+                minute_changed: flip.minute_changed,
+                suffix_changed: flip.suffix_changed,
+                progress,
+            }
+        });
         err(layer.paint(w, h, scale, |dc| {
             // Painters are authored on the 200×200 / 412×200 design canvas; map that canvas onto
             // the current macOS footprint so type, padding, art and controls scale proportionally.
@@ -1324,6 +1353,7 @@ impl Host {
                 photo,
                 photo_focus,
                 photo_zoom,
+                clock_flip: clock_flip_frame.as_ref(),
                 state,
                 edit,
             };
@@ -1368,6 +1398,15 @@ impl Host {
                     gfx,
                     w - REMOVE_BADGE_OFFSET_DIP,
                     REMOVE_BADGE_OFFSET_DIP,
+                    BADGE_RADIUS_DIP,
+                    palette.ink(0.92),
+                    palette.bg,
+                );
+                crate::paint::resize_badge(
+                    dc,
+                    gfx,
+                    w - REMOVE_BADGE_OFFSET_DIP,
+                    h - REMOVE_BADGE_OFFSET_DIP,
                     BADGE_RADIUS_DIP,
                     palette.ink(0.92),
                     palette.bg,
@@ -1446,6 +1485,7 @@ impl Host {
             photo_focus: instance.photo_focus.unwrap_or([0.5, 0.5]),
             photo_zoom: instance.photo_zoom.unwrap_or(1.0).clamp(1.0, 4.0),
             slideshow: SlideshowRuntime::new(&instance.id),
+            clock_flip: None,
             state: instance.state.clone(),
         })
     }
@@ -2956,7 +2996,7 @@ impl Host {
             // In edit mode the top-right badge removes the widget; Photos also gets a change-photo
             // badge to its left and a move badge at the top-left so dragging the photo can pan its
             // crop instead of moving the card.
-            let (w, _) = display.scaled_widget_size_dip(kind, size);
+            let (w, h) = display.scaled_widget_size_dip(kind, size);
             let hit_radius = REMOVE_BADGE_HIT_DIP * REMOVE_BADGE_HIT_DIP;
             if kind == WidgetKind::Photos {
                 let mx = lx - REMOVE_BADGE_OFFSET_DIP;
@@ -3006,6 +3046,12 @@ impl Host {
             let dy = ly - REMOVE_BADGE_OFFSET_DIP;
             if dx * dx + dy * dy <= hit_radius {
                 return self.remove_widget(&id);
+            }
+            let rx = lx - (w - REMOVE_BADGE_OFFSET_DIP);
+            let ry = ly - (h - REMOVE_BADGE_OFFSET_DIP);
+            if rx * rx + ry * ry <= hit_radius {
+                self.gallery_press = None;
+                return self.set_widget_size(&id, size.toggled(), true);
             }
             if kind == WidgetKind::Photos && has_photo {
                 // Crop dragging lives in edit mode (widget library open); the move badge repositions
@@ -3200,20 +3246,6 @@ impl Host {
             self.set_hover(next)?;
         }
         Ok(())
-    }
-
-    /// Right-click toggles a widget between its square and wide-tile footprints while edit mode
-    /// (the widget library) is open. Outside edit mode widgets never resize from a right-click.
-    fn on_widget_right_click(&mut self, x: f32, y: f32) -> Result<(), String> {
-        if !self.gallery.open || self.drag.is_some() {
-            return Ok(());
-        }
-        let Some(index) = self.view_at(x, y) else {
-            return Ok(());
-        };
-        let id = self.views[index].id.clone();
-        let size = self.views[index].size.toggled();
-        self.set_widget_size(&id, size, true)
     }
 
     /// Morphs a widget between square and tile: the old content fades out while the new content
@@ -3542,6 +3574,36 @@ impl Host {
                 }
                 Ok(())
             }
+            InputEvent::ClockFlipTick => {
+                let now = Instant::now();
+                let mut active = false;
+                for index in 0..self.views.len() {
+                    let Some(flip) = self.views[index].clock_flip.as_ref() else {
+                        continue;
+                    };
+                    let elapsed = now.saturating_duration_since(flip.started).as_millis() as u64;
+                    if elapsed >= crate::clock_view::FLIP_DURATION_MS {
+                        self.views[index].clock_flip = None;
+                        self.paint_view(&self.views[index])?;
+                    } else {
+                        active = true;
+                        self.paint_view(&self.views[index])?;
+                    }
+                }
+                unsafe {
+                    if active {
+                        let _ = SetTimer(
+                            Some(self.input),
+                            CLOCK_FLIP_TIMER_ID,
+                            CLOCK_FLIP_TICK_MS,
+                            None,
+                        );
+                    } else {
+                        let _ = KillTimer(Some(self.input), CLOCK_FLIP_TIMER_ID);
+                    }
+                }
+                Ok(())
+            }
             InputEvent::CleanupMorph => {
                 self.cleanup_morphs();
                 Ok(())
@@ -3754,29 +3816,57 @@ impl Host {
                     Ok(())
                 }
             }
-            InputEvent::RUp(x, y) => {
-                let (fx, fy) = (x as f32, y as f32);
-                if self.gallery.open
-                    && self.drag.is_none()
-                    && self.photo_pan.is_none()
-                    && self.view_at(fx, fy).is_some()
-                {
-                    self.on_widget_right_click(fx, fy)
-                } else {
-                    Ok(())
-                }
-            }
             InputEvent::Wheel(x, y, delta) => self.on_wheel(x as f32, y as f32, delta),
         }
     }
 
     /// Checks the wall clock and battery, repainting only what changed (minute/day boundaries).
     fn update_time(&mut self) -> Result<(), String> {
+        let old_now = self.now;
         let now = now_local();
-        let minute_changed = now.minute != self.now.minute
-            || now.hour != self.now.hour
-            || !same_day(&now, &self.now);
-        let day_changed = !same_day(&now, &self.now);
+        let minute_changed =
+            now.minute != old_now.minute || now.hour != old_now.hour || !same_day(&now, &old_now);
+        let day_changed = !same_day(&now, &old_now);
+        if minute_changed {
+            let (old_hour, old_minute, old_suffix) =
+                clock_view::split_time_parts(&self.settings, &old_now);
+            let (new_hour, new_minute, new_suffix) =
+                clock_view::split_time_parts(&self.settings, &now);
+            let started = Instant::now();
+            let time_changed =
+                old_hour != new_hour || old_minute != new_minute || old_suffix != new_suffix;
+            let mut flip_active = false;
+            for view in &mut self.views {
+                if view.kind != WidgetKind::Clock {
+                    continue;
+                }
+                let split = ClockStyle::from_widget_state(&view.state) == ClockStyle::Split;
+                if split && time_changed {
+                    view.clock_flip = Some(ClockFlipState {
+                        from_hour: old_hour.clone(),
+                        from_minute: old_minute.clone(),
+                        from_suffix: old_suffix.clone(),
+                        hour_changed: old_hour != new_hour,
+                        minute_changed: old_minute != new_minute,
+                        suffix_changed: old_suffix != new_suffix,
+                        started,
+                    });
+                    flip_active = true;
+                } else {
+                    view.clock_flip = None;
+                }
+            }
+            if flip_active {
+                unsafe {
+                    let _ = SetTimer(
+                        Some(self.input),
+                        CLOCK_FLIP_TIMER_ID,
+                        CLOCK_FLIP_TICK_MS,
+                        None,
+                    );
+                }
+            }
+        }
         self.now = now;
         let battery = read_battery();
         let battery_changed = battery != self.battery;
@@ -4627,6 +4717,7 @@ fn run_inner(
         let _ = KillTimer(Some(input), TIMER_ID);
         let _ = KillTimer(Some(input), MEDIA_ANIM_TIMER_ID);
         let _ = KillTimer(Some(input), PRESS_TIMER_ID);
+        let _ = KillTimer(Some(input), CLOCK_FLIP_TIMER_ID);
     }
     let _ = host.close_gallery();
     host.emit(WidgetEvent::Stopped);

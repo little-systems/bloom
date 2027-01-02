@@ -45,10 +45,11 @@ interface WidgetInstance {
 	};
 }
 
-const CLOCK_STYLES = ["signature", "analog", "editorial", "split"] as const;
+const CLOCK_STYLES = ["signature", "ticks", "analog", "editorial", "split"] as const;
 
 const CLOCK_STYLE_LABEL_KEYS: Record<(typeof CLOCK_STYLES)[number], string> = {
 	signature: "settings.desktopWidgets.clockStyleSignature",
+	ticks: "settings.desktopWidgets.clockStyleTicks",
 	analog: "settings.desktopWidgets.clockStyleAnalog",
 	editorial: "settings.desktopWidgets.clockStyleEditorial",
 	split: "settings.desktopWidgets.clockStyleSplit"
@@ -57,6 +58,12 @@ const CLOCK_STYLE_LABEL_KEYS: Record<(typeof CLOCK_STYLES)[number], string> = {
 function clockStyleFor(widget: WidgetInstance): string {
 	const raw = typeof widget.state?.clockStyle === "string" ? widget.state.clockStyle : "";
 	switch (raw.trim().toLowerCase()) {
+		case "ticks":
+		case "tick":
+		case "minimal":
+		case "rim":
+		case "outline":
+			return "ticks";
 		case "analog":
 		case "analogue":
 			return "analog";

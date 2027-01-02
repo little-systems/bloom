@@ -275,7 +275,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.desktopWidgets.gallery` | Widget Library |
 | `settings.desktopWidgets.galleryDesc` | Show the desktop and open the widget library. Drag widgets out, arrange them, then click Done. |
 | `settings.desktopWidgets.galleryTitle` | Widgets |
-| `settings.desktopWidgets.galleryHint` | Drag out or click to add · right-click a widget resizes |
+| `settings.desktopWidgets.galleryHint` | Drag out or click to add · hover a widget to resize or remove |
 | `settings.desktopWidgets.done` | Done |
 | `settings.desktopWidgets.addWidgets` | Add Widgets… |
 | `settings.desktopWidgets.blur` | Widget Blur |
@@ -365,6 +365,7 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.desktopWidgets.clockStyle` | Clock Style |
 | `settings.desktopWidgets.clockStyleDesc` | Choose how this clock looks. |
 | `settings.desktopWidgets.clockStyleSignature` | Signature |
+| `settings.desktopWidgets.clockStyleTicks` | Ticks |
 | `settings.desktopWidgets.clockStyleAnalog` | Analog |
 | `settings.desktopWidgets.clockStyleEditorial` | Editorial |
 | `settings.desktopWidgets.clockStyleSplit` | Split |

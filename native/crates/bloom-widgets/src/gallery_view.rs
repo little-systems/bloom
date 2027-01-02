@@ -303,6 +303,7 @@ fn paint_widget_thumbnail(ctx: &PreviewCtx, kind: WidgetKind) {
             photo: None,
             photo_focus: [0.5, 0.5],
             photo_zoom: 1.0,
+            clock_flip: None,
             state,
             edit: None,
         };

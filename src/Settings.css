@@ -2195,6 +2195,7 @@ button.widget-pill--available:disabled {
 
 .widget-clock-style-options {
 	margin-top: 10px;
+	flex-wrap: wrap;
 }
 
 .widget-slideshow-body {

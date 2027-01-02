@@ -16,17 +16,20 @@ pub enum ClockStyle {
     /// Current Bloom style: calm digital clock square, digital + analog dial tile.
     #[default]
     Signature,
+    /// Minimal large digital time framed by 60 minute-tick marks around the card perimeter.
+    Ticks,
     /// Analog watch face on both footprints.
     Analog,
-    /// Typographic layout with a highlighted date block.
+    /// Magazine-style serif time with editorial date typography.
     Editorial,
-    /// Split-panel digital display with separated hour and minute cards.
+    /// Clean split-flap display with animated digit flips.
     Split,
 }
 
 impl ClockStyle {
-    pub const ALL: [ClockStyle; 4] = [
+    pub const ALL: [ClockStyle; 5] = [
         ClockStyle::Signature,
+        ClockStyle::Ticks,
         ClockStyle::Analog,
         ClockStyle::Editorial,
         ClockStyle::Split,
@@ -35,6 +38,7 @@ impl ClockStyle {
     pub fn as_str(self) -> &'static str {
         match self {
             ClockStyle::Signature => "signature",
+            ClockStyle::Ticks => "ticks",
             ClockStyle::Analog => "analog",
             ClockStyle::Editorial => "editorial",
             ClockStyle::Split => "split",
@@ -44,6 +48,7 @@ impl ClockStyle {
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "signature" | "default" | "classic" => Some(ClockStyle::Signature),
+            "ticks" | "tick" | "minimal" | "rim" | "outline" => Some(ClockStyle::Ticks),
             "analog" | "analogue" => Some(ClockStyle::Analog),
             "editorial" => Some(ClockStyle::Editorial),
             "split" | "mono" | "monospace" | "splitmono" => Some(ClockStyle::Split),
@@ -152,7 +157,7 @@ impl Default for WidgetUiStrings {
     fn default() -> Self {
         Self {
             gallery_title: "Widgets".into(),
-            gallery_hint: "Drag out or click to add · right-click a widget resizes".into(),
+            gallery_hint: "Drag out or click to add · hover a widget to resize or remove".into(),
             done: "Done".into(),
             name_clock: "Clock".into(),
             name_calendar: "Calendar".into(),
@@ -582,6 +587,7 @@ mod tests {
         }
         assert_eq!(ClockStyle::parse(" MONO "), Some(ClockStyle::Split));
         assert_eq!(ClockStyle::parse("monospace"), Some(ClockStyle::Split));
+        assert_eq!(ClockStyle::parse("minimal"), Some(ClockStyle::Ticks));
         assert_eq!(ClockStyle::parse("default"), Some(ClockStyle::Signature));
         assert_eq!(ClockStyle::parse("unknown"), None);
         assert_eq!(

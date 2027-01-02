@@ -51,6 +51,7 @@ impl Color {
 pub enum Align {
     Left,
     Center,
+    Right,
 }
 
 fn brush(dc: &ID2D1DeviceContext, c: Color) -> Option<ID2D1SolidColorBrush> {
@@ -144,15 +145,16 @@ pub fn line(
     }
 }
 
-fn make_format(
+fn make_format_with_family(
     dw: &IDWriteFactory,
+    family: &str,
     size: f32,
     weight: u16,
     align: Align,
 ) -> Result<IDWriteTextFormat> {
     unsafe {
         let f = dw.CreateTextFormat(
-            &HSTRING::from("Inter"),
+            &HSTRING::from(family),
             None,
             DWRITE_FONT_WEIGHT(weight as i32),
             DWRITE_FONT_STYLE_NORMAL,
@@ -163,11 +165,21 @@ fn make_format(
         let _ = f.SetTextAlignment(match align {
             Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
             Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
+            Align::Right => DWRITE_TEXT_ALIGNMENT_TRAILING,
         });
         let _ = f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
         Ok(f)
     }
+}
+
+fn make_format(
+    dw: &IDWriteFactory,
+    size: f32,
+    weight: u16,
+    align: Align,
+) -> Result<IDWriteTextFormat> {
+    make_format_with_family(dw, "Inter", size, weight, align)
 }
 
 /// One line, vertically centred in the `(x, y, w, h)` box.
@@ -185,6 +197,25 @@ pub fn text(
     c: Color,
     align: Align,
 ) {
+    text_family(dc, dw, "Inter", s, x, y, w, h, size, weight, c, align);
+}
+
+/// Like [`text`], with an explicit DirectWrite font family (used for editorial serif numerals).
+#[allow(clippy::too_many_arguments)]
+pub fn text_family(
+    dc: &ID2D1DeviceContext,
+    dw: &IDWriteFactory,
+    family: &str,
+    s: &str,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    size: f32,
+    weight: u16,
+    c: Color,
+    align: Align,
+) {
     if s.is_empty() || c.a <= 0.0 || w <= 0.0 || h <= 0.0 {
         return;
     }
@@ -192,7 +223,7 @@ pub fn text(
         return;
     };
     unsafe {
-        let Ok(fmt) = make_format(dw, size, weight, align) else {
+        let Ok(fmt) = make_format_with_family(dw, family, size, weight, align) else {
             return;
         };
         // Character ellipsis for clipped titles/artist/device names instead of a hard cut.
@@ -561,6 +592,75 @@ pub fn remove_badge(
     let h = radius * 0.32;
     line(dc, gfx, cx - h, cy - h, cx + h, cy + h, 1.8, glyph);
     line(dc, gfx, cx + h, cy - h, cx - h, cy + h, 1.8, glyph);
+}
+
+/// Neutral resize badge shown on every widget while edit mode is open: a filled circle with a
+/// diagonal double-headed arrow. Clicking it toggles the widget between square and tile.
+pub fn resize_badge(
+    dc: &ID2D1DeviceContext,
+    gfx: &Gfx,
+    cx: f32,
+    cy: f32,
+    radius: f32,
+    fill: Color,
+    glyph: Color,
+) {
+    fill_circle(dc, cx, cy, radius, fill);
+    let arm = radius * 0.38;
+    let head = radius * 0.24;
+    let stroke = (radius * 0.12).max(1.3);
+    line(
+        dc,
+        gfx,
+        cx - arm,
+        cy + arm,
+        cx + arm,
+        cy - arm,
+        stroke,
+        glyph,
+    );
+    // Arrowhead at the top-right end.
+    line(
+        dc,
+        gfx,
+        cx + arm,
+        cy - arm,
+        cx + arm - head,
+        cy - arm,
+        stroke,
+        glyph,
+    );
+    line(
+        dc,
+        gfx,
+        cx + arm,
+        cy - arm,
+        cx + arm,
+        cy - arm + head,
+        stroke,
+        glyph,
+    );
+    // Arrowhead at the bottom-left end.
+    line(
+        dc,
+        gfx,
+        cx - arm,
+        cy + arm,
+        cx - arm + head,
+        cy + arm,
+        stroke,
+        glyph,
+    );
+    line(
+        dc,
+        gfx,
+        cx - arm,
+        cy + arm,
+        cx - arm,
+        cy + arm - head,
+        stroke,
+        glyph,
+    );
 }
 
 /// Neutral pause badge shown on a Photos slideshow card while edit mode temporarily suspends the
